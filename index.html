@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#070910" />
+    <meta name="description" content="NEON BREACH — a minimal sketch-style open-world FPS. Breach five district beacons in Sector 09 and survive the outbreak." />
+    <title>NEON BREACH — Sketch Open-World FPS</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='6' fill='%23070910' stroke='%23e7e1d0' stroke-width='3'/%3E%3Cpath d='M20 46V18l24 28V18' fill='none' stroke='%23e7e1d0' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  </head>
+  <body data-state="menu">
+    <div id="app">
+      <canvas id="game" aria-label="Neon Breach 3D arena"></canvas>
+      <div id="damage-vignette" aria-hidden="true"></div>
+      <div id="low-health" aria-hidden="true"></div>
+      <div id="scope-overlay" class="scope-overlay" aria-hidden="true">
+        <div class="scope-lens">
+          <i class="scope-line sl-l"></i><i class="scope-line sl-r"></i>
+          <i class="scope-line sl-t"></i><i class="scope-line sl-b"></i>
+          <i class="scope-dot"></i>
+        </div>
+      </div>
+
+      <!-- ============================== HUD ============================== -->
+      <div id="hud" aria-hidden="true">
+        <div class="hud-top">
+          <div class="hud-block hud-left">
+            <div class="hud-kicker">SECTOR 09</div>
+            <div class="hud-wave"><span class="wave-word" id="wave-word">DISTRICTS</span><span id="wave-num">00</span><span class="wave-total" id="wave-total">/ 05</span></div>
+            <div class="hud-small"><span class="dot cyan"></span> INFECTED <b id="enemy-count">00</b></div>
+            <div id="objective" class="objective">
+              <div class="obj-kicker" id="objective-kicker">NEXT TARGET</div>
+              <div class="obj-row"><b id="objective-name">NEON QUARTER</b><span id="objective-dist"></span></div>
+              <div class="obj-sub" id="objective-sub">REACH BEACON + PRESS E</div>
+            </div>
+          </div>
+
+          <div class="hud-center">
+            <div id="boss-bar" class="boss-bar">
+              <div class="boss-head">
+                <span class="boss-tag"><i></i> BRUTE</span>
+                <span id="boss-name">THE BRUTE</span>
+                <span id="boss-hp">100%</span>
+              </div>
+              <div class="boss-track"><div id="boss-fill"></div><i></i><i></i><i></i></div>
+            </div>
+          </div>
+
+          <div class="hud-block hud-right">
+            <div class="hud-kicker">SCORE</div>
+            <div class="score-row"><span id="score">000000</span><span id="combo" class="combo">x1</span></div>
+            <div class="hud-small"><span id="fps">60</span> FPS <span class="dim">/</span> <span id="quality-tag">HIGH</span></div>
+          </div>
+        </div>
+
+        <div id="kill-feed" aria-live="off"></div>
+
+        <div id="wave-banner" class="wave-banner">
+          <div class="wb-kicker" id="wave-kicker">INCOMING BREACH</div>
+          <div class="wb-title" id="wave-title">FIRST CONTACT</div>
+          <div class="wb-sub" id="wave-sub">WAVE 01 / 05 — PURGE THE INFECTED</div>
+        </div>
+
+        <div id="notice" class="notice"></div>
+
+        <div id="crosshair" class="crosshair">
+          <i class="ch ch-t"></i><i class="ch ch-r"></i><i class="ch ch-b"></i><i class="ch ch-l"></i>
+          <i class="ch-dot"></i>
+          <div class="ch-hit"><i></i><i></i><i></i><i></i></div>
+          <svg class="ch-reload" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="19" /></svg>
+        </div>
+
+        <div id="buff-overdrive" class="buff-chip"><i></i>OVERDRIVE <b id="buff-timer">8.0</b>s</div>
+        <div id="waypoint" class="waypoint hidden" aria-hidden="true">
+          <i></i><b id="waypoint-name">NEON QUARTER</b><span id="waypoint-dist">0m</span>
+        </div>
+        <div id="interact" class="interact hidden"><kbd>E</kbd><span id="interact-name">BREACH NEON QUARTER</span></div>
+        <canvas id="minimap" width="160" height="160" aria-hidden="true"></canvas>
+
+        <div class="hud-bottom">
+          <div class="vitals hud-panel">
+            <div class="panel-head"><span class="hud-kicker">HEALTH</span><span id="health-status" class="status-ok">STABLE</span></div>
+            <div class="health-row">
+              <span id="health-value">100</span><span class="health-pct">%</span>
+              <div class="health-track"><div id="health-fill"></div><i></i><i></i><i></i><i></i><i></i></div>
+            </div>
+            <div class="vitals-foot">
+              <span>REPAIR</span><div class="bar-mini"><div id="regen-fill"></div></div>
+              <span class="dash-label">DASH</span><div class="bar-mini dash-mini"><div id="dash-fill"></div></div>
+            </div>
+          </div>
+
+          <div class="controls-hint" id="controls-hint">
+            <span><kbd>WASD</kbd> MOVE</span>
+            <span><kbd>LMB</kbd> FIRE</span>
+            <span><kbd>RMB</kbd> AIM</span>
+            <span><kbd>R</kbd> RELOAD</span>
+            <span><kbd>Q</kbd> DASH</span>
+            <span><kbd>E</kbd> BREACH</span>
+            <span><kbd>1-3</kbd> WEAPONS</span>
+          </div>
+
+          <div class="ammo hud-panel">
+            <div class="panel-head"><span class="hud-kicker" id="weapon-name">VK-7 PULSE RIFLE</span><span class="fire-mode"><i></i> <span id="weapon-mode">AUTO</span></span></div>
+            <div class="ammo-row"><span id="ammo-current">32</span><span class="ammo-slash">/</span><span class="ammo-max" id="ammo-max">32</span></div>
+            <div class="ammo-pips" id="ammo-pips"></div>
+            <div class="reload-track"><div id="reload-fill"></div></div>
+            <div class="ammo-foot"><span id="ammo-state">READY</span><span class="dim">[R] RELOAD</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============================== START MENU ============================== -->
+      <section id="menu" class="overlay overlay-menu">
+        <header class="menu-top">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true"><i></i><i></i></span>
+            <div><strong>NEON BREACH</strong><span>SECTOR 09 // OPEN CITY</span></div>
+          </div>
+          <div class="menu-top-right">
+            <span class="live-dot"></span> SECTOR 09
+          </div>
+        </header>
+
+        <div class="menu-content">
+          <div class="hero">
+            <div class="eyebrow"><i></i> OPEN-WORLD FPS <b>//</b> SECTOR 09</div>
+            <h1><span class="h1-neon">NEON</span><span class="h1-breach">BREACH</span></h1>
+            <p class="hero-copy">Breach five district beacons. Survive the outbreak.</p>
+
+            <div class="hero-actions">
+              <button id="btn-start" class="btn btn-primary">
+                <span class="btn-glow"></span>
+                <span class="btn-label">START RUN</span>
+                <span class="btn-arrow">→</span>
+              </button>
+              <button id="btn-endless" class="btn btn-ghost btn-endless"><span class="btn-label">∞ ENDLESS SIEGE</span></button>
+              <div class="lock-note">
+                <span class="mouse-icon" aria-hidden="true"></span>
+                <div>CLICK TO LOCK MOUSE</div>
+              </div>
+            </div>
+
+            <div class="hero-meta">
+              <div><b>05</b><span>DISTRICTS</span></div>
+              <div><b>01</b><span>BRUTE</span></div>
+              <div><b>∞</b><span>RETRIES</span></div>
+              <div><b id="menu-best">000000</b><span>BEST SCORE</span></div>
+            </div>
+          </div>
+
+          <aside class="brief">
+            <div class="brief-head"><span>HOW IT WORKS</span></div>
+
+            <div class="brief-list">
+              <div class="brief-item">
+                <span class="num">01</span>
+                <div><b>BREACH</b><p>Find each district beacon and press E.</p></div>
+              </div>
+              <div class="brief-item">
+                <span class="num">02</span>
+                <div><b>FIGHT</b><p>Swap weapons, dash, and chain kills for score.</p></div>
+              </div>
+              <div class="brief-item">
+                <span class="num">03</span>
+                <div><b>SURVIVE</b><p>Take four districts to draw out the Brute.</p></div>
+              </div>
+            </div>
+
+            <div class="quality-row">
+              <span>QUALITY</span>
+              <div class="segmented" id="menu-quality" role="group" aria-label="Render profile">
+                <button type="button" data-quality="ultra">ULTRA</button>
+                <button type="button" data-quality="high" class="active">HIGH</button>
+                <button type="button" data-quality="turbo">TURBO</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <footer class="menu-bottom">
+          <div class="control-strip">
+            <span><kbd>W A S D</kbd> MOVE</span>
+            <span><kbd>SHIFT</kbd> SPRINT</span>
+            <span><kbd>SPACE</kbd> JUMP</span>
+            <span><kbd>LMB</kbd> FIRE</span>
+            <span><kbd>RMB</kbd> AIM</span>
+            <span><kbd>R</kbd> RELOAD</span>
+            <span><kbd>Q</kbd> DASH</span>
+            <span><kbd>E</kbd> BREACH</span>
+            <span><kbd>1 2 3</kbd> WEAPONS</span>
+            <span><kbd>ESC</kbd> PAUSE</span>
+          </div>
+        </footer>
+      </section>
+
+      <!-- ============================== PAUSE ============================== -->
+      <section id="pause" class="overlay overlay-modal hidden" aria-hidden="true">
+        <div class="modal pause-modal">
+          <h2>PAUSED</h2>
+          <p class="modal-copy">Take a breath.</p>
+
+          <div class="pause-actions">
+            <button id="btn-resume" class="btn btn-primary"><span class="btn-label">RESUME</span><span class="btn-arrow">→</span></button>
+            <button id="btn-restart-pause" class="btn btn-ghost">RESTART RUN</button>
+          </div>
+
+          <div class="settings">
+            <label class="setting">
+              <span>MOUSE SENSITIVITY</span>
+              <input id="sens-range" type="range" min="0.3" max="2.5" step="0.05" value="1" />
+              <output id="sens-value">1.00</output>
+            </label>
+            <label class="setting">
+              <span>MASTER VOLUME</span>
+              <input id="vol-range" type="range" min="0" max="100" step="1" value="70" />
+              <output id="vol-value">70</output>
+            </label>
+            <div class="setting setting-row">
+              <span>QUALITY</span>
+              <div class="segmented" id="pause-quality" role="group" aria-label="Render profile">
+                <button type="button" data-quality="ultra">ULTRA</button>
+                <button type="button" data-quality="high" class="active">HIGH</button>
+                <button type="button" data-quality="turbo">TURBO</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pause-foot">
+            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> BREACH</span><span><kbd>1-3</kbd> WEAPONS</span><span><kbd>M</kbd> MUTE</span></div>
+            <button id="btn-quit" class="text-btn">QUIT TO TITLE</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================== END SCREEN ============================== -->
+      <section id="end" class="overlay overlay-modal hidden" aria-hidden="true">
+        <div class="modal end-modal">
+          <div class="end-kicker" id="end-kicker">OPERATION COMPLETE</div>
+          <h2 id="end-title">CITY HELD</h2>
+          <p class="modal-copy" id="end-sub">Sector 09 is secure.</p>
+
+          <div class="end-score">
+            <span>FINAL SCORE</span>
+            <b id="end-score">000000</b>
+            <em id="end-best"></em>
+          </div>
+
+          <div class="end-grid">
+            <div><span>KILLS</span><b id="end-kills">0</b></div>
+            <div><span>CRITS</span><b id="end-crits">0</b></div>
+            <div><span>ACCURACY</span><b id="end-accuracy">0%</b></div>
+            <div><span>BEST COMBO</span><b id="end-combo">x1</b></div>
+            <div><span>TIME</span><b id="end-time">00:00</b></div>
+            <div><span>DAMAGE TAKEN</span><b id="end-damage">0</b></div>
+          </div>
+
+          <div class="end-actions">
+            <button id="btn-again" class="btn btn-primary"><span class="btn-label">REDEPLOY</span><span class="btn-arrow">→</span></button>
+            <button id="btn-endless-end" class="btn btn-ghost">∞ ENDLESS SIEGE</button>
+            <button id="btn-to-title" class="btn btn-ghost">MAIN MENU</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="boot" class="boot"><span class="boot-mark"></span><span>LOADING</span></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,232 @@
+import * as THREE from 'three';
+
+/**
+ * NPR cel shader for characters (Three.js GLSL), tuned for this game's moonlit
+ * sketch look. One shared ShaderMaterial per colour — no per-frame allocation,
+ * no specular/PBR cost, single directional light + fresnel rim.
+ *
+ * Inspector-style tweaks (all uniforms on the returned ShaderMaterial):
+ * - uShadowThreshold / uShadowSoftness: shadow terminator position / sharpness.
+ *   Lower threshold = more of the model stays lit; smaller softness = harder step.
+ * - uShadowColor: teal tint multiplied into the base colour in shadow
+ *   (default ~(0.42, 0.6, 0.6)); lower = darker/cooler shadow side.
+ * - uRimColor / uRimStrength / uRimPower: emerald rim tint, intensity, and falloff
+ *   (higher power = thinner rim hugging the silhouette).
+ * - uRimDir: secondary light direction; the rim is masked to the surface side
+ *   facing it, so it never wraps the whole model.
+ * - uOutlineThickness (outline material): ink width in constant screen-space
+ *   units (~0.002–0.006), independent of camera distance and model scale.
+ * - uHatchStrength / uHatchScale / uHatchMap: cross-hatching density/size in
+ *   shadow; set uHatchStrength 0 to disable.
+ */
+
+export interface CelOptions {
+  baseColor?: number;
+  /** Teal multiplier applied to the base colour on the shadow side. */
+  shadowColor?: THREE.ColorRepresentation;
+  lightDir?: THREE.Vector3;
+  shadowThreshold?: number;
+  shadowSoftness?: number;
+  rimColor?: THREE.ColorRepresentation;
+  rimDir?: THREE.Vector3;
+  rimPower?: number;
+  rimStrength?: number;
+  hatchStrength?: number;
+  hatchScale?: number;
+  hatchMap?: THREE.Texture;
+}
+
+// Moon key light direction (toward the light), matching world.ts SUN_OFFSET.
+const DEFAULT_LIGHT_DIR = new THREE.Vector3(-18, 24, -34).normalize();
+const DEFAULT_RIM_DIR = new THREE.Vector3(0.65, 0.3, 0.45).normalize();
+// Shadow is a teal multiplier on the base colour (not an absolute colour), so
+// the unlit side stays readable — cool, desaturated dark teal vs. the lit base.
+const DEFAULT_SHADOW_TINT = new THREE.Color(0.42, 0.6, 0.6);
+
+let sharedHatch: THREE.Texture | null = null;
+
+/** Diagonal-line tile: white field, dark strokes (red channel = hatch mask). */
+function defaultHatchTexture(): THREE.Texture {
+  if (sharedHatch) return sharedHatch;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = '#202020';
+  ctx.lineWidth = 5;
+  for (let i = -size; i < size * 2; i += 18) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + size, size);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  sharedHatch = tex;
+  return tex;
+}
+
+const celVert = /* glsl */ `
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+  #include <fog_pars_vertex>
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vec4 mvPosition = viewMatrix * wp;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }
+`;
+
+const celFrag = /* glsl */ `
+  uniform vec3 uBaseColor;
+  uniform vec3 uShadowColor;
+  uniform vec3 uLightDir;
+  uniform float uShadowThreshold;
+  uniform float uShadowSoftness;
+  uniform vec3 uRimColor;
+  uniform vec3 uRimDir;
+  uniform float uRimPower;
+  uniform float uRimStrength;
+  uniform sampler2D uHatchMap;
+  uniform float uHatchScale;
+  uniform float uHatchStrength;
+
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+  #include <fog_pars_fragment>
+
+  void main() {
+    vec3 N = normalize(vNormalW);
+    vec3 L = normalize(uLightDir);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+
+    // Stepped two-tone cel shading: hard smoothstep band on N·L; shadow side
+    // keeps the base hue crushed through a cool desaturated teal tint.
+    float ndl = dot(N, L);
+    float lit = smoothstep(
+      uShadowThreshold - uShadowSoftness,
+      uShadowThreshold + uShadowSoftness,
+      ndl);
+    vec3 col = mix(uBaseColor * uShadowColor, uBaseColor, lit);
+
+    // Cross-hatching blended into the shadow mask; the perpendicular pass
+    // fades in as shadow deepens. Matte only — no specular term anywhere.
+    float shadowAmt = 1.0 - lit;
+    float hatchA = texture2D(uHatchMap, vUv * uHatchScale).r;
+    float hatchB = texture2D(uHatchMap, vec2(vUv.y, vUv.x) * uHatchScale).r;
+    float hatch = mix(hatchA, min(hatchA, hatchB), smoothstep(0.55, 0.9, shadowAmt));
+    col *= 1.0 - (1.0 - hatch) * uHatchStrength * shadowAmt;
+
+    // Fresnel rim, masked to the hemisphere facing the secondary light dir.
+    float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), uRimPower);
+    float rimMask = smoothstep(-0.35, 0.35, dot(N, normalize(uRimDir)));
+    col += uRimColor * fres * rimMask * uRimStrength;
+
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`;
+
+/** Flat matte cel material. Colours are hex; tweak via `material.uniforms`. */
+export function createCelMaterial(opts: CelOptions = {}): THREE.ShaderMaterial {
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.fog,
+    {
+      uBaseColor: { value: new THREE.Color(opts.baseColor ?? 0xffffff) },
+      uShadowColor: { value: new THREE.Color(opts.shadowColor ?? DEFAULT_SHADOW_TINT) },
+      uLightDir: { value: (opts.lightDir ?? DEFAULT_LIGHT_DIR).clone() },
+      uShadowThreshold: { value: opts.shadowThreshold ?? 0.05 },
+      uShadowSoftness: { value: opts.shadowSoftness ?? 0.08 },
+      uRimColor: { value: new THREE.Color(opts.rimColor ?? 0x18e07a) },
+      uRimDir: { value: (opts.rimDir ?? DEFAULT_RIM_DIR).clone() },
+      uRimPower: { value: opts.rimPower ?? 3.0 },
+      uRimStrength: { value: opts.rimStrength ?? 0.7 },
+      uHatchMap: { value: opts.hatchMap ?? defaultHatchTexture() },
+      uHatchScale: { value: opts.hatchScale ?? 3.0 },
+      uHatchStrength: { value: opts.hatchStrength ?? 0.55 },
+    },
+  ]);
+  return new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: celVert,
+    fragmentShader: celFrag,
+    fog: true,
+  });
+}
+
+const outlineVert = /* glsl */ `
+  uniform float uThickness;
+  #include <fog_pars_vertex>
+  void main() {
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    // Project the view-space normal onto XY and push the vertex along it by an
+    // amount proportional to depth: screen-space width stays constant at any
+    // camera distance / model scale (uThickness ~0.002–0.006 reads as 2–5 px).
+    vec3 mvNormal = normalize(normalMatrix * normal);
+    vec2 dir = mvNormal.xy;
+    float len = length(dir);
+    dir = len > 1e-4 ? dir / len : vec2(0.0, 1.0);
+    mvPosition.xy += dir * uThickness * max(0.001, -mvPosition.z);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }
+`;
+
+const outlineFrag = /* glsl */ `
+  #include <fog_pars_fragment>
+  void main() {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`;
+
+/** Pure-black inverted hull: BackSide only (front faces culled). */
+export function createOutlineMaterial(thickness = 0.0035): THREE.ShaderMaterial {
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.fog,
+    { uThickness: { value: thickness } },
+  ]);
+  return new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: outlineVert,
+    fragmentShader: outlineFrag,
+    side: THREE.BackSide,
+    fog: true,
+  });
+}
+
+/**
+ * Attach ink outlines to every mesh under `root` (or `root` itself if a mesh).
+ * Each outline is a child sharing the mesh geometry, so transforms/scale and
+ * animation follow for free. Apply selectively (head/torso masses) — outlining
+ * every thin limb part doubles draw calls and swallows detail.
+ */
+export function addInkOutline(root: THREE.Object3D, thickness = 0.0035, mat?: THREE.ShaderMaterial): THREE.Mesh[] {
+  const material = mat ?? createOutlineMaterial(thickness);
+  const added: THREE.Mesh[] = [];
+  const targets: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && !(o as THREE.Mesh).userData.inkOutline) targets.push(o as THREE.Mesh);
+  });
+  for (const m of targets) {
+    const outline = new THREE.Mesh(m.geometry, material);
+    outline.castShadow = false;
+    outline.receiveShadow = false;
+    outline.userData.inkOutline = true;
+    m.add(outline);
+    added.push(outline);
+  }
+  return added;
+}
