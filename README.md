@@ -3,6 +3,8 @@
 A sketch-style, open-world FPS set in Sector 09. Breach five district beacons,
 purge the infected, and survive the outbreak — ending with the Brute at Ground Zero.
 
+**Play online:** [yugal-07.github.io/neon-breach](https://yugal-07.github.io/neon-breach/)
+
 Built with [Three.js](https://threejs.org/), TypeScript, and [Vite](https://vite.dev/).
 Everything is procedural: the city, enemies, textures, effects, and audio are generated
 in code. There are no servers, accounts, or external assets to download at runtime.
