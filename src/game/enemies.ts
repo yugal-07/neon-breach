@@ -769,7 +769,6 @@ export class EnemyManager {
       put(torso, 'ball', cloth, 0.19, 0.49, 0.04, 0, -0.2, -0.08, 0.1, 0.2, 0.17);
       put(torso, 'rag', cloth, -0.16, 0.34, 0.18, 0.12, 0, 0.15, 0.9, 0.8, 0.8, false);
       put(torso, 'rag', cloth, 0.16, 0.35, -0.14, -0.1, 0, -0.12, 0.8, 0.85, 0.8, false);
-      put(torso, 'ball', boil, -0.31, 0.58, -0.06, 0, 0, 0, 0.026, 0.03, 0.026, false);
     } else if (bloater) {
       // distended corpse torso with a swollen belly and glowing toxic pustules
       put(torso, 'ball', skin, 0, 0.26, 0.1, 0, 0, 0, 0.31, 0.29, 0.27);
@@ -996,17 +995,48 @@ export class EnemyManager {
     }
 
     if (spitter) {
-      // full face-split fan: plates radiate over the face around a dark gore seam
-      put(head, 'ball', gore, 0, 0.165, 0.265, 0, 0, 0, 0.035, 0.17, 0.03, false);
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * TAU + Math.PI / 8;
-        const r = 0.11;
-        if (i % 2 === 0) {
-          put(head, 'spike', bone, Math.cos(a) * r, 0.17 + Math.sin(a) * r, 0.235, -0.08, 0, a - Math.PI / 2, 0.95, 1.15, 0.42, false);
-        } else {
-          put(head, 'ribBone', skin, Math.cos(a) * r, 0.17 + Math.sin(a) * r, 0.225, -0.08, 0, a - Math.PI / 2, 1.8, 1.5, 0.75, false);
-        }
+      // big fungal cap swallowing the whole head: cream dome over skull, gore rim underneath
+      put(head, 'capDome', bone, 0, 0.225, 0.05, 0.2, 0, 0, 0.3, 0.2, 0.3);
+      put(head, 'ball', gore, 0, 0.2, 0.05, 0.2, 0, 0, 0.29, 0.05, 0.29, false);
+      // ring of gill plates radiating under the cap edge
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * TAU + Math.PI / 10;
+        put(
+          head,
+          'gill',
+          i % 3 === 0 ? skin : bone,
+          Math.cos(a) * 0.215,
+          0.175,
+          0.05 + Math.sin(a) * 0.215,
+          -Math.sin(a) * 0.85,
+          0,
+          Math.PI + Math.cos(a) * 0.85,
+          0.8,
+          0.95,
+          0.34,
+          false,
+        );
       }
+      // neck growth collar connecting the cap to the shoulders
+      put(head, 'ball', bone, 0, -0.02, 0.04, 0.1, 0, 0, 0.2, 0.11, 0.17, false);
+      put(head, 'ball', skin, 0, -0.1, 0.05, 0.08, 0, 0, 0.18, 0.1, 0.16, false);
+      // bile strands streaming from the maw/jaw
+      put(jaw, 'drip', gore, -0.075, -0.15, 0.19, 0.12, 0, 0.1, 1, 1.5, 1, false);
+      put(jaw, 'drip', gore, -0.015, -0.17, 0.215, 0.05, 0, -0.05, 1, 1.9, 1, false);
+      put(jaw, 'drip', gore, 0.05, -0.145, 0.2, -0.08, 0, -0.08, 1, 1.3, 1, false);
+      put(jaw, 'ribBone', gore, 0.09, -0.155, 0.175, 0.1, 0, -0.15, 0.9, 1.5, 0.9, false);
+      put(head, 'drip', gore, 0.02, -0.02, 0.26, 0.15, 0, 0, 1, 1.1, 1, false);
+      // fungal pustules clustered on both shoulders and upper back
+      put(torso, 'ball', boil, -0.37, 0.645, 0, 0, 0, 0, 0.048, 0.042, 0.044, false);
+      put(torso, 'ball', boil, -0.39, 0.57, -0.04, 0, 0, 0, 0.034, 0.03, 0.032, false);
+      put(torso, 'ball', boil, -0.29, 0.665, -0.04, 0, 0, 0, 0.03, 0.028, 0.028, false);
+      put(torso, 'ball', boil, 0.365, 0.625, 0.01, 0, 0, 0, 0.052, 0.046, 0.048, false);
+      put(torso, 'ball', boil, 0.385, 0.55, -0.03, 0, 0, 0, 0.036, 0.032, 0.034, false);
+      put(torso, 'ball', boil, 0.28, 0.645, -0.04, 0, 0, 0, 0.028, 0.026, 0.026, false);
+      put(torso, 'ball', boil, -0.1, 0.67, -0.125, 0, 0, 0, 0.042, 0.038, 0.036, false);
+      put(torso, 'ball', boil, 0.1, 0.63, -0.135, 0, 0, 0, 0.05, 0.044, 0.04, false);
+      put(torso, 'ball', boil, 0.01, 0.55, -0.155, 0, 0, 0, 0.034, 0.03, 0.03, false);
+      put(torso, 'ball', boil, 0.17, 0.67, -0.07, 0, 0, 0, 0.027, 0.025, 0.025, false);
       put(jaw, 'spike', bone, -0.06, -0.035, 0.2, 0.2, 0, 0.8, 0.55, 0.7, 0.35, false);
       put(jaw, 'spike', bone, 0.06, -0.035, 0.2, 0.2, 0, -0.8, 0.55, 0.7, 0.35, false);
       put(torso, 'spike', bone, -0.24, 0.61, -0.1, -0.45, 0.2, -0.7, 0.8, 0.95, 0.42, false);
@@ -1080,7 +1110,7 @@ export class EnemyManager {
     e.bodyY = 1.08 * s;
     e.bodyR = 0.74 * s;
     e.critY = 1.95 * s;
-    e.critR = (heavy ? 0.3 : 0.27) * s;
+    e.critR = (heavy || spitter ? 0.3 : 0.27) * s;
     e.critFwd = 0.14 * s;
     e.radius = (heavy ? 0.95 : 0.62) * s;
 
