@@ -475,12 +475,12 @@ export class EnemyManager {
     e.scaleRoot = model;
     e.modelScale = 1;
     e.hitBaseY = 0;
-    e.bodyY = 0.45;
-    e.bodyR = 0.56;
-    e.critY = 0.5;
-    e.critR = 0.3;
-    e.critFwd = 0.42;
-    e.radius = 0.56;
+    e.bodyY = 0.42;
+    e.bodyR = 0.52;
+    e.critY = 0.45;
+    e.critR = 0.27;
+    e.critFwd = 0.43;
+    e.radius = 0.52;
 
     const K = this.kinds.crawler;
     const skin = K.skin;
@@ -511,97 +511,115 @@ export class EnemyManager {
       return m;
     };
 
-    // low slung, ragged torso: ribcage + haunches with torn shorts
-    const cBody = put(model, 'ball', skin, 0, 0.44, 0.02, 0.12, 0, 0, 0.23, 0.18, 0.33);
-    const cHaunch = put(model, 'ball', cloth, 0, 0.45, -0.22, -0.08, 0, 0, 0.195, 0.15, 0.17);
-    const cShorts = put(model, 'ball', pants, 0, 0.41, -0.31, 0, 0, 0, 0.17, 0.14, 0.16);
+    // low slung, skeletal torso: pinched waist between narrowed ribcage + haunches, torn shorts
+    const cBody = put(model, 'ball', skin, 0, 0.44, 0.02, 0.12, 0, 0, 0.205, 0.16, 0.31);
+    const cWaist = put(model, 'ball', skin, 0, 0.425, -0.11, 0, 0, 0, 0.125, 0.115, 0.14);
+    const cHaunch = put(model, 'ball', cloth, 0, 0.45, -0.22, -0.08, 0, 0, 0.175, 0.135, 0.16);
+    const cShorts = put(model, 'ball', pants, 0, 0.41, -0.31, 0, 0, 0, 0.155, 0.125, 0.15);
 
     // exposed ribs down both flanks
     for (let i = 0; i < 3; i++) {
       const z = 0.16 - i * 0.12;
-      put(model, 'ribBone', bone, -0.228, 0.45 - i * 0.015, z, 0.15, 0.35, 0.95, 1, 1.1 + i * 0.16, 1, false);
-      put(model, 'ribBone', bone, 0.228, 0.45 - i * 0.015, z, 0.15, -0.35, -0.95, 1, 1.1 + i * 0.16, 1, false);
+      put(model, 'ribBone', bone, -0.2, 0.44 - i * 0.015, z, 0.15, 0.35, 0.95, 1, 1.1 + i * 0.16, 1, false);
+      put(model, 'ribBone', bone, 0.2, 0.44 - i * 0.015, z, 0.15, -0.35, -0.95, 1, 1.1 + i * 0.16, 1, false);
     }
-    // spine ridge knobs along the arched back
-    for (let i = 0; i < 4; i++) {
-      const t = i / 3;
-      const z = -0.32 + t * 0.68;
-      const y = 0.51 + Math.sin(t * Math.PI) * 0.06 - t * 0.03;
-      put(model, 'ball', bone, 0, y, z, -0.2 + t * 0.5, 0, 0, 0.04, 0.032, 0.045, false);
+    // knobbly spine ridge of bone knobs along the arched back
+    for (let i = 0; i < 7; i++) {
+      const t = i / 6;
+      const z = -0.36 + t * 0.67;
+      const y = 0.52 + Math.sin(t * Math.PI) * 0.075 - t * 0.01;
+      const off = i % 2 === 0 ? -1 : 1;
+      put(
+        model,
+        'knob',
+        bone,
+        off * 0.02,
+        y,
+        z,
+        -0.25 + t * 0.55,
+        0,
+        off * 0.18,
+        1.1 + (i % 2) * 0.3,
+        1.6 + ((i + 1) % 2) * 0.45,
+        1.2 + (i % 2) * 0.2,
+        false,
+      );
     }
     // ragged cloth strips caught on the body
     put(model, 'rag', cloth, 0.07, 0.4, 0.1, 0.4, 0.35, 0.25, 0.8, 0.55, 0.8, false);
     put(model, 'rag', cloth, -0.05, 0.37, -0.17, -0.25, -0.4, 0.35, 0.7, 0.45, 0.8, false);
     put(model, 'rag', pants, 0.1, 0.35, -0.3, -0.2, 0.7, -0.3, 0.75, 0.5, 0.8, false);
     // raw wound + glowing infection sores
-    put(model, 'ball', gore, -0.19, 0.39, -0.08, 0, 0, 0.3, 0.045, 0.065, 0.085, false);
-    put(model, 'ball', boil, 0.16, 0.575, 0.1, 0, 0, 0, 0.028, 0.032, 0.028, false);
-    put(model, 'ball', boil, -0.1, 0.58, -0.2, 0, 0, 0, 0.024, 0.028, 0.024, false);
+    put(model, 'ball', gore, -0.175, 0.385, -0.08, 0, 0, 0.3, 0.042, 0.06, 0.08, false);
+    put(model, 'ball', boil, 0.145, 0.545, 0.1, 0, 0, 0, 0.026, 0.03, 0.026, false);
+    put(model, 'ball', boil, -0.09, 0.545, -0.19, 0, 0, 0, 0.022, 0.026, 0.022, false);
 
-    // sunken feral head at the front
+    // lowered skull-like head at the front
     const head = new THREE.Group();
-    head.position.set(0, 0.44, 0.34);
+    head.position.set(0, 0.42, 0.33);
     model.add(head);
     e.parts.head = head;
-    put(model, 'ball', skin, 0, 0.45, 0.32, 0.5, 0, 0, 0.1, 0.12, 0.12, false);
-    put(head, 'ball', skin, 0, 0.01, 0.13, 0.1, 0, 0.02, 0.145, 0.14, 0.19);
-    put(head, 'ball', skin, 0, 0.065, 0.24, 0.2, 0, 0, 0.125, 0.03, 0.04, false);
-    // asymmetric dark sockets + small dim milky eyes
-    put(head, 'ball', dark, -0.062, 0.035, 0.285, 0, 0, 0.1, 0.048, 0.038, 0.028, false);
-    put(head, 'ball', dark, 0.066, 0.018, 0.278, 0, 0, -0.12, 0.045, 0.04, 0.028, false);
-    put(head, 'ball', bone, -0.06, 0.035, 0.305, 0, 0, 0, 0.022, 0.016, 0.014, false);
-    put(head, 'ball', bone, 0.065, 0.02, 0.298, 0, 0, 0, 0.016, 0.012, 0.012, false);
-    // gaping maw + jagged teeth
-    put(head, 'ball', dark, 0, -0.035, 0.27, -0.12, 0, 0, 0.085, 0.045, 0.07, false);
-    for (let i = 0; i < 3; i++) {
-      if (i === 1) continue;
-      put(head, 'tooth', bone, (i - 1) * 0.052, -0.018, 0.315, Math.PI, 0, 0, 1, 1.05 + (i === 0 ? 0.15 : 0), 1, false);
+    put(model, 'ball', skin, 0, 0.43, 0.31, 0.5, 0, 0, 0.085, 0.105, 0.11, false);
+    put(head, 'ball', skin, 0, 0.01, 0.13, 0.1, 0, 0.02, 0.135, 0.135, 0.18);
+    // deep dark sockets, no eyes, under a bone brow ridge
+    put(head, 'ball', dark, -0.062, 0.032, 0.278, 0, 0, 0.12, 0.058, 0.046, 0.036, false);
+    put(head, 'ball', dark, 0.066, 0.016, 0.274, 0, 0, -0.14, 0.056, 0.046, 0.036, false);
+    put(head, 'ball', bone, -0.065, 0.082, 0.272, 0.12, 0, 0.3, 0.078, 0.026, 0.046, false);
+    put(head, 'ball', bone, 0.066, 0.08, 0.27, 0.12, 0, -0.3, 0.076, 0.026, 0.046, false);
+    put(head, 'ball', bone, 0, 0.094, 0.282, 0, 0, 0, 0.036, 0.02, 0.034, false);
+    // gaping maw + sharp jagged teeth
+    put(head, 'ball', dark, 0, -0.04, 0.265, -0.12, 0, 0, 0.095, 0.05, 0.075, false);
+    for (let i = 0; i < 5; i++) {
+      if (i === 2) continue;
+      const t = i - 2;
+      const a = Math.abs(t);
+      put(head, 'tooth', bone, t * 0.038, -0.022 + a * 0.003, 0.308 - a * 0.014, Math.PI, 0, 0, 0.82, a === 1 ? 1.55 : 1.3, 0.82, false);
     }
     const jaw = new THREE.Group();
     jaw.position.set(0, -0.04, 0.16);
     head.add(jaw);
     e.parts.jaw = jaw;
-    put(jaw, 'ball', skin, 0, -0.055, 0.15, 0.12, 0, 0, 0.1, 0.048, 0.14);
+    put(jaw, 'ball', skin, 0, -0.055, 0.15, 0.12, 0, 0, 0.092, 0.045, 0.135);
     for (let i = 0; i < 3; i++) {
-      if (i === 0) continue;
-      put(jaw, 'tooth', bone, (i - 1) * 0.05, -0.03, 0.26, 0.1, 0, 0, 0.95, 0.95, 0.95, false);
+      const t = i - 1;
+      put(jaw, 'tooth', bone, t * 0.042, -0.028, 0.255 - Math.abs(t) * 0.01, 0.1, 0, 0, 0.7, 1.15 + (t === 0 ? 0.2 : 0), 0.7, false);
     }
     put(jaw, 'ball', gore, 0.01, -0.005, 0.17, 0, 0, 0.1, 0.035, 0.02, 0.07, false);
 
-    // clawed crawl limbs
+    // long thin clawed crawl arms + shorter hind legs
     for (const side of [-1, 1]) {
       const front = new THREE.Group();
-      front.position.set(side * 0.25, 0.45, 0.26);
+      front.position.set(side * 0.225, 0.44, 0.25);
       model.add(front);
-      put(front, 'ball', skin, side * 0.02, 0.02, 0, 0, 0, side * -0.2, 0.095, 0.1, 0.1, false);
-      put(front, 'upperArm', skin, side * 0.03, -0.12, 0.02, 0.35, 0, side * 0.2, 0.92, 1.05, 0.92);
-      put(front, 'ball', skin, side * 0.06, -0.25, 0.08, 0, 0, 0, 0.06, 0.055, 0.06, false);
+      put(front, 'ball', skin, side * 0.02, 0.02, 0, 0, 0, side * -0.2, 0.088, 0.095, 0.095, false);
+      put(front, 'upperArm', skin, side * 0.03, -0.11, 0.02, 0.35, 0, side * 0.2, 0.86, 1.22, 0.86);
+      put(front, 'ball', skin, side * 0.06, -0.27, 0.08, 0, 0, 0, 0.055, 0.052, 0.055, false);
       const fore = new THREE.Group();
-      fore.position.set(side * 0.06, -0.25, 0.08);
+      fore.position.set(side * 0.06, -0.27, 0.08);
       fore.rotation.x = -1.15;
       front.add(fore);
-      put(fore, 'foreArm', skin, 0, -0.16, 0, 0, 0, 0, 0.85, 1.18, 0.85);
-      put(fore, 'spike', bone, side * 0.05, -0.16, 0.03, 0.35, 0, side * 0.55, 0.26, 0.95, 0.26, false);
-      put(fore, 'spike', bone, side * -0.02, -0.24, 0.05, -0.15, 0, side * -0.45, 0.22, 0.75, 0.22, false);
+      put(fore, 'foreArm', skin, 0, -0.17, 0, 0, 0, 0, 0.8, 1.42, 0.8);
+      put(fore, 'spike', bone, side * 0.05, -0.17, 0.03, 0.35, 0, side * 0.55, 0.26, 0.95, 0.26, false);
+      put(fore, 'spike', bone, side * -0.02, -0.27, 0.05, -0.15, 0, side * -0.45, 0.22, 0.75, 0.22, false);
       const hand = new THREE.Group();
-      hand.position.set(0, -0.35, 0.02);
+      hand.position.set(0, -0.4, 0.02);
       fore.add(hand);
-      put(hand, 'ball', skin, 0, 0, 0, 0, 0, 0, 0.06, 0.04, 0.07, false);
+      put(hand, 'ball', skin, 0, 0, 0, 0, 0, 0, 0.078, 0.05, 0.09, false);
       for (let i = 0; i < 3; i++) {
         const t = i - 1;
         const fg = new THREE.Group();
-        fg.position.set(t * 0.036, -0.005, 0.055);
-        fg.rotation.set(0.15, t * 0.22, 0);
+        fg.position.set(t * 0.046, -0.005, 0.065);
+        fg.rotation.set(0.15, t * 0.3, 0);
         hand.add(fg);
-        put(fg, 'finger', skin, 0, 0, 0.055, Math.PI / 2, 0, 0, 0.9, 0.9, 0.9, false);
-        put(fg, 'claw', bone, 0, 0, 0.13, Math.PI / 2, 0, 0, 0.9, 0.9, 0.9, false);
+        put(fg, 'finger', skin, 0, 0, 0.06, Math.PI / 2, 0, 0, 1.05, 1.3, 1.05, false);
+        put(fg, 'claw', bone, 0, 0, 0.15, Math.PI / 2, 0, 0, 1.05, 1.3, 1.05, false);
       }
 
       const hind = new THREE.Group();
-      hind.position.set(side * 0.23, 0.43, -0.25);
+      hind.position.set(side * 0.21, 0.43, -0.24);
       model.add(hind);
-      put(hind, 'ball', skin, side * 0.01, 0.02, 0, 0, 0, 0, 0.095, 0.1, 0.1, false);
-      put(hind, 'thigh', skin, side * 0.03, -0.1, -0.06, 0.62, 0, side * 0.25, 0.9, 1, 0.9);
+      put(hind, 'ball', skin, side * 0.01, 0.02, 0, 0, 0, 0, 0.088, 0.095, 0.095, false);
+      put(hind, 'thigh', skin, side * 0.03, -0.1, -0.06, 0.62, 0, side * 0.25, 0.86, 1, 0.86);
       const knee = new THREE.Group();
       knee.position.set(side * 0.05, -0.29, -0.2);
       hind.add(knee);
@@ -622,23 +640,18 @@ export class EnemyManager {
       }
     }
 
-    // small fungal shelf clusters + thin neck tendrils (stalker)
-    put(head, 'spike', bone, -0.1, 0.08, 0.08, 0.2, 0.5, -1.0, 0.72, 0.95, 0.42, false);
-    put(head, 'spike', bone, 0.09, 0.1, 0.03, 0.3, -0.4, 0.9, 0.62, 0.82, 0.38, false);
-    put(head, 'spike', bone, -0.12, 0.02, -0.04, 0.35, 0, -0.65, 0.26, 0.9, 0.26, false);
-    put(head, 'spike', bone, 0.12, 0.0, -0.05, 0.2, 0, 0.7, 0.23, 0.8, 0.23, false);
-    put(model, 'spike', bone, -0.12, 0.56, -0.15, -0.75, 0.25, -0.75, 0.82, 0.98, 0.44, false);
-    put(model, 'spike', bone, 0.13, 0.57, -0.17, -0.85, -0.15, 0.72, 0.78, 0.92, 0.42, false);
-    put(model, 'spike', bone, 0.0, 0.58, -0.24, -1.05, 0, 0.08, 0.95, 1.02, 0.48, false);
-    put(model, 'ribBone', bone, -0.2, 0.5, -0.06, 0.15, 0.15, -1.15, 1.4, 1.5, 1.4, false);
+    // 1-2 small shelf growths on the shoulders/back only
+    put(model, 'spike', bone, -0.12, 0.55, -0.15, -0.75, 0.25, -0.75, 0.82, 0.98, 0.44, false);
+    put(model, 'spike', bone, 0.13, 0.56, -0.17, -0.85, -0.15, 0.72, 0.78, 0.92, 0.42, false);
 
     e.sprite.scale.setScalar(2.5);
-    e.sprite.position.set(0, 0.45, 0);
-    e.chargeSprite.position.set(0, 0.46, 0.62);
+    e.sprite.position.set(0, 0.42, 0);
+    e.chargeSprite.position.set(0, 0.42, 0.64);
     e.chargeSprite.scale.setScalar(1.05);
 
     // Ink outlines on the main masses only (limb outlines would swallow detail).
     addInkOutline(cBody, undefined, this.inkMat);
+    addInkOutline(cWaist, undefined, this.inkMat);
     addInkOutline(cHaunch, undefined, this.inkMat);
     addInkOutline(cShorts, undefined, this.inkMat);
     addInkOutline(head, undefined, this.inkMat);
