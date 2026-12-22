@@ -444,7 +444,7 @@ export class EnemyManager {
     else
       this.buildZombie(
         e,
-        kind === 'brute' ? 1.9 : kind === 'bloater' ? 1.3 : kind === 'screamer' ? 1.12 : kind === 'spitter' ? 1.05 : 1.0,
+        kind === 'brute' ? 1.9 : kind === 'bloater' ? 1.5 : kind === 'screamer' ? 1.12 : kind === 'spitter' ? 1.05 : 1.0,
         kind,
       );
 
@@ -706,13 +706,15 @@ export class EnemyManager {
     };
 
     // ragged hips + hanging waist strips
-    put(model, 'ball', pants, 0, 0.94, 0, 0, 0, 0, heavy ? 0.27 : 0.22, 0.17, 0.19);
-    const strips = heavy ? 5 : 4;
+    put(model, 'ball', pants, 0, 0.94, 0, 0, 0, 0, bloater ? 0.4 : heavy ? 0.27 : 0.22, 0.17, bloater ? 0.3 : 0.19);
+    const strips = bloater ? 6 : heavy ? 5 : 4;
     for (let i = 0; i < strips; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const back = i >= strips - 2;
-      const sx = back ? (i % 2 === 0 ? -0.08 : 0.09) : side * (0.14 + (i % 2) * 0.02);
-      const sz = back ? -0.15 : i % 2 === 0 ? 0.12 : -0.1;
+      const sx = back
+        ? i % 2 === 0 ? -0.08 : 0.09
+        : bloater ? side * (0.27 + (i % 2) * 0.03) : side * (0.14 + (i % 2) * 0.02);
+      const sz = back ? -0.15 : bloater ? side * 0.06 : i % 2 === 0 ? 0.12 : -0.1;
       put(
         model,
         'rag',
@@ -731,7 +733,7 @@ export class EnemyManager {
     }
 
     // hunched torso group
-    const hunch = heavy ? 0.22 : spitter ? 0.16 : screamer ? 0.07 : shambler ? 0.18 : 0.13;
+    const hunch = heavy ? 0.22 : spitter ? 0.16 : screamer ? 0.07 : bloater ? 0.16 : shambler ? 0.18 : 0.13;
     const torso = new THREE.Group();
     torso.position.set(0, 0.98, 0.01);
     torso.rotation.x = hunch;
@@ -771,18 +773,47 @@ export class EnemyManager {
       put(torso, 'rag', cloth, -0.16, 0.34, 0.18, 0.12, 0, 0.15, 0.9, 0.8, 0.8, false);
       put(torso, 'rag', cloth, 0.16, 0.35, -0.14, -0.1, 0, -0.12, 0.8, 0.85, 0.8, false);
     } else if (bloater) {
-      // distended corpse torso with a swollen belly and glowing toxic pustules
-      put(torso, 'ball', skin, 0, 0.26, 0.1, 0, 0, 0, 0.31, 0.29, 0.27);
-      put(torso, 'ball', skin, 0, 0.5, 0.03, 0, 0, 0, 0.25, 0.22, 0.2);
-      put(torso, 'ball', skin, 0, 0.6, 0, 0, 0, 0, 0.24, 0.12, 0.16);
-      put(torso, 'ball', skin, 0, 0.2, 0.22, 0, 0, 0, 0.36, 0.34, 0.33);
-      put(torso, 'ball', cloth, -0.19, 0.49, 0.02, 0, 0.2, 0.08, 0.1, 0.2, 0.17);
-      put(torso, 'ball', cloth, 0.19, 0.49, 0.02, 0, -0.2, -0.08, 0.1, 0.2, 0.17);
-      put(torso, 'rag', cloth, -0.14, 0.38, 0.16, 0.12, 0, 0.15, 0.9, 0.8, 0.8, false);
-      put(torso, 'rag', cloth, 0.14, 0.37, -0.14, -0.1, 0, -0.12, 0.8, 0.85, 0.8, false);
+      // massively obese pear mass: sagging belly, wide hips/chest, rounded back hump
+      put(torso, 'ball', skin, 0, 0.12, 0.24, 0.12, 0, 0, 0.44, 0.4, 0.42);
+      put(torso, 'ball', skin, 0, 0.2, 0.04, 0, 0, 0, 0.42, 0.3, 0.33);
+      put(torso, 'ball', skin, 0, 0.46, 0.02, 0, 0, 0, 0.36, 0.28, 0.28);
+      put(torso, 'ball', skin, 0, 0.56, -0.16, -0.25, 0, 0, 0.34, 0.26, 0.26);
+      put(torso, 'ball', skin, 0, 0.6, 0.04, 0, 0, 0, 0.27, 0.16, 0.2);
+      // stained rags on the hips
+      put(torso, 'rag', cloth, -0.35, 0.08, 0.18, 0.1, 0.2, 0.18, 1.1, 0.8, 0.9, false);
+      put(torso, 'rag', cloth, 0.35, 0.06, 0.14, 0.1, 0.2, -0.16, 1.05, 0.75, 0.9, false);
+      // pustules: belly front, sides and back
+      for (let i = 0; i < 5; i++) {
+        const bx = ((i - 2) / 2.2) * 0.28;
+        const by = 0.12 + (i % 2) * 0.14;
+        const bz = 0.24 + Math.sqrt(Math.max(0, 1 - (bx / 0.44) ** 2 - ((by - 0.12) / 0.4) ** 2)) * 0.42 - 0.02;
+        const bs = 0.05 + (i % 3) * 0.015;
+        put(torso, 'ball', i === 2 ? gore : boil, bx, by, bz, 0, 0, 0, bs, bs * 0.9, bs * 0.62, false);
+      }
+      for (const side of [-1, 1]) {
+        put(torso, 'ball', boil, side * 0.4, 0.16, 0.14, 0, 0, 0, 0.06, 0.055, 0.045, false);
+        put(torso, 'ball', gore, side * 0.42, 0.3, 0.02, 0, 0, 0, 0.05, 0.055, 0.04, false);
+      }
       for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2 + 0.4;
-        put(torso, 'ball', boil, Math.cos(a) * 0.18, 0.24 + (i % 2) * 0.13, 0.35 + Math.sin(a) * 0.06, 0, 0, 0, 0.04, 0.046, 0.04, false);
+        put(torso, 'ball', i === 1 ? bone : boil, (i - 1.5) * 0.14, 0.56 + (i % 2) * 0.12 - 0.04, -0.4, 0, 0, 0, 0.055, 0.05, 0.035, false);
+      }
+      // slime drips hanging from the belly underside
+      for (let i = 0; i < 5; i++) {
+        put(
+          torso,
+          'drip',
+          i % 2 ? boil : gore,
+          (i - 2) * 0.11,
+          -0.3 - (i % 3) * 0.03,
+          0.3 + (i % 2) * 0.1,
+          0.06,
+          0,
+          0,
+          1 + (i % 2) * 0.4,
+          0.8 + (i % 3) * 0.35,
+          1,
+          false,
+        );
       }
     } else if (screamer) {
       // lean stretched torso: bare chest, exposed ribcage + gore muscle, minimal rags
@@ -822,16 +853,24 @@ export class EnemyManager {
     }
 
     // shoulders (asymmetric organic deltoids)
-    const shW = heavy ? 0.36 : 0.27;
+    const shW = heavy ? 0.36 : bloater ? 0.34 : 0.27;
     const shY = 0.57;
-    const shoulderDrop = shambler ? 0.035 : heavy ? 0.03 : 0.015;
-    const armLx = -(shW + (heavy ? 0.08 : 0.03));
-    const armRx = shW + (heavy ? 0.07 : 0.03);
+    const shoulderDrop = shambler ? 0.035 : heavy ? 0.03 : bloater ? 0.02 : 0.015;
+    const armLx = -(shW + (heavy ? 0.08 : bloater ? 0.05 : 0.03));
+    const armRx = shW + (heavy ? 0.07 : bloater ? 0.05 : 0.03);
     const armLy = shY + 0.02;
     const armRy = shY - shoulderDrop;
-    const deltoid = heavy ? 0.21 : 0.09;
+    const deltoid = heavy ? 0.21 : bloater ? 0.14 : 0.09;
     put(torso, 'ball', skin, armLx, armLy, 0, 0, 0, 0, deltoid, deltoid * 1.05, deltoid);
     put(torso, 'ball', skin, armRx, armRy, 0.01, 0, 0, 0, deltoid * (heavy ? 1.08 : 0.92), deltoid, deltoid);
+    if (bloater) {
+      // fat shoulder humps with the arms sunk in, plus shoulder pustules
+      put(torso, 'ball', skin, armLx, armLy + 0.05, -0.04, 0, 0, 0, 0.16, 0.13, 0.15, false);
+      put(torso, 'ball', skin, armRx, armRy + 0.04, -0.04, 0, 0, 0, 0.15, 0.12, 0.14, false);
+      put(torso, 'ball', boil, armLx - 0.05, armLy + 0.1, 0.04, 0, 0, 0, 0.055, 0.05, 0.045, false);
+      put(torso, 'ball', gore, armRx + 0.06, armRy + 0.08, 0.05, 0, 0, 0, 0.05, 0.055, 0.04, false);
+      put(torso, 'ball', boil, armRx - 0.02, armRy + 0.12, -0.06, 0, 0, 0, 0.04, 0.04, 0.035, false);
+    }
 
     const armL = new THREE.Group();
     armL.position.set(armLx, armLy, 0);
@@ -843,13 +882,18 @@ export class EnemyManager {
     e.parts.armR = armR;
 
     const buildArm = (arm: THREE.Group, side: number, sleeve: boolean, thick: number, handScale: number): THREE.Group => {
-      const longArm = heavy ? 1.14 : shambler || screamer ? 1.1 : 1;
-      put(arm, 'upperArm', sleeve ? cloth : skin, 0, -0.2 * longArm, 0, 0.02, 0, side * (heavy ? 0.1 : 0.04), thick, longArm, thick);
+      const longArm = heavy ? 1.14 : shambler || screamer ? 1.1 : bloater ? 0.84 : 1;
+      put(arm, 'upperArm', sleeve ? cloth : skin, 0, -0.2 * longArm, 0, 0.02, 0, side * (heavy ? 0.1 : bloater ? 0.16 : 0.04), thick, longArm, thick);
       if (sleeve) {
         put(arm, 'rag', cloth, side * 0.02, -0.34 * longArm, 0.01, 0.1, 0.2, side * 0.15, 0.85, 0.45, 0.9, false);
       } else if (!heavy) {
         // ragged bandage/wrap around upper arm
         put(arm, 'rag', cloth, side * 0.015, -0.26, 0.01, 0.15, 0.25, side * 0.28, 0.8, 0.3, 0.85, false);
+      }
+      if (bloater) {
+        // arm pustules
+        put(arm, 'ball', boil, side * 0.05, -0.2, 0.07, 0, 0, 0, 0.045, 0.04, 0.03, false);
+        put(arm, 'ball', gore, -side * 0.04, -0.3, 0.065, 0, 0, 0, 0.035, 0.035, 0.028, false);
       }
       put(arm, 'ball', sleeve ? cloth : skin, 0, -0.42 * longArm, 0.01, 0, 0, 0, 0.075 * thick, 0.07 * thick, 0.075 * thick, false);
       const fore = new THREE.Group();
@@ -879,8 +923,8 @@ export class EnemyManager {
       return fore;
     };
 
-    const foreL = buildArm(armL, -1, shambler, heavy ? 1.55 : spitter ? 0.85 : shambler ? 0.86 : 0.98, heavy ? 2.1 : shambler ? 1.15 : 1);
-    const foreR = buildArm(armR, 1, false, heavy ? 1.55 : spitter ? 0.82 : shambler ? 0.84 : 0.95, heavy ? 2.1 : shambler ? 1.15 : 1);
+    const foreL = buildArm(armL, -1, shambler, heavy ? 1.55 : bloater ? 1.28 : spitter ? 0.85 : shambler ? 0.86 : 0.98, heavy ? 2.1 : bloater ? 1.25 : shambler ? 1.15 : 1);
+    const foreR = buildArm(armR, 1, false, heavy ? 1.55 : bloater ? 1.24 : spitter ? 0.82 : shambler ? 0.84 : 0.95, heavy ? 2.1 : bloater ? 1.25 : shambler ? 1.15 : 1);
 
     if (heavy) {
       // volley origins at each massive clawed hand
@@ -896,10 +940,16 @@ export class EnemyManager {
 
     // neck + skull-like head
     const head = new THREE.Group();
-    head.position.set(0, screamer ? 0.78 : 0.7, shambler ? 0.055 : 0.03);
+    head.position.set(0, screamer ? 0.78 : bloater ? 0.58 : 0.7, shambler ? 0.055 : bloater ? 0.1 : 0.03);
+    if (bloater) head.scale.setScalar(0.68);
     torso.add(head);
     e.parts.head = head;
-    put(torso, 'ball', skin, 0, screamer ? 0.69 : 0.64, 0.05, 0.35, 0, 0, 0.09, screamer ? 0.18 : 0.13, 0.09, false);
+    if (bloater) {
+      // short fat neck stub: tiny head sunk between the shoulder humps
+      put(torso, 'ball', skin, 0, 0.58, 0.06, 0.15, 0, 0, 0.15, 0.11, 0.14, false);
+    } else {
+      put(torso, 'ball', skin, 0, screamer ? 0.69 : 0.64, 0.05, 0.35, 0, 0, 0.09, screamer ? 0.18 : 0.13, 0.09, false);
+    }
     const hs = heavy ? 1.15 : 1;
     put(head, 'ball', skin, 0, 0.16, 0.07, 0.08, 0, 0.03, 0.19 * hs, 0.21 * hs, 0.2 * hs);
     put(head, 'ball', skin, 0, 0.235, 0.155, 0.2, 0, 0, 0.155 * hs, 0.035, 0.055);
@@ -949,11 +999,11 @@ export class EnemyManager {
     // legs with torn trousers, bare shins/feet and clawed toes
     for (const side of [-1, 1]) {
       const hip = new THREE.Group();
-      hip.position.set(side * (heavy ? 0.2 : 0.155), 0.92, 0);
+      hip.position.set(side * (heavy ? 0.2 : bloater ? 0.24 : 0.155), 0.92, 0);
       model.add(hip);
-      const legThick = heavy ? 1.65 : shambler ? 0.84 : 0.85;
+      const legThick = heavy ? 1.65 : bloater ? 1.22 : shambler ? 0.84 : 0.85;
       const longPant = side < 0;
-      put(hip, 'thigh', pants, 0, -0.22, 0, 0, 0, side * -0.02, legThick, heavy ? 1.12 : 1, legThick);
+      put(hip, 'thigh', pants, 0, -0.22, 0, 0, 0, side * -0.02, legThick, heavy ? 1.12 : bloater ? 0.94 : 1, legThick);
       if (!longPant) {
         put(hip, 'rag', cloth, side * 0.03, -0.4, 0.02, 0.12, 0, side * 0.12, 0.9, 0.45, 0.8, false);
       }
@@ -969,7 +1019,7 @@ export class EnemyManager {
         put(knee, 'ribBone', bone, side * 0.06, 0.02, -0.02, 0.2, 0, side * 0.8, 1.7, 1.4, 1.6, false);
       }
       const shinMat = longPant && !heavy ? pants : skin;
-      put(knee, 'shin', shinMat, 0, -0.2, 0, 0, 0, 0, legThick * 0.95, 1, legThick * 0.95);
+      put(knee, 'shin', shinMat, 0, -0.2, 0, 0, 0, 0, legThick * 0.95, bloater ? 0.88 : 1, legThick * 0.95);
       if (!longPant) {
         put(knee, 'rag', cloth, side * 0.02, -0.24, 0, 0.05, 0, side * 0.25, 0.75, 0.4, 0.9, false);
       }
@@ -990,7 +1040,7 @@ export class EnemyManager {
     }
 
     // fungal tendrils at the neck and forearms (all variants except runner)
-    const armLen = heavy ? 1.14 : screamer ? 1.1 : 1;
+    const armLen = heavy ? 1.14 : screamer ? 1.1 : bloater ? 0.84 : 1;
     if (!shambler) {
       put(torso, 'spike', bone, -0.09, 0.67, 0.0, -0.35, 0, -0.55, 0.3, 1.05, 0.3, false);
       put(torso, 'spike', bone, 0.09, 0.68, -0.02, -0.4, 0, 0.6, 0.26, 0.95, 0.26, false);
@@ -1078,13 +1128,22 @@ export class EnemyManager {
       put(head, 'spike', bone, 0.14, 0.31, 0.0, -0.45, -0.2, 0.65, 0.9, 1.15, 0.5, false);
       put(head, 'ribBone', bone, -0.08, 0.34, -0.1, -0.7, 0.2, -0.25, 2.0, 1.55, 1.8, false);
       put(head, 'ribBone', bone, 0.09, 0.33, -0.11, -0.7, -0.2, 0.3, 1.8, 1.4, 1.7, false);
-      put(torso, 'spike', bone, 0.0, 0.68, -0.22, -0.95, 0, 0.05, 1.15, 1.25, 0.56, false);
-      put(torso, 'spike', bone, -0.18, 0.6, -0.2, -0.9, 0.2, -0.5, 0.85, 1.05, 0.48, false);
-      put(torso, 'spike', bone, 0.18, 0.6, -0.2, -0.9, -0.2, 0.5, 0.85, 1.05, 0.48, false);
-      put(torso, 'spike', bone, -0.27, 0.68, -0.08, -0.6, 0.3, -0.9, 0.82, 1.0, 0.46, false);
-      put(torso, 'spike', bone, 0.27, 0.68, -0.08, -0.6, -0.3, 0.9, 0.82, 1.0, 0.46, false);
-      put(torso, 'ribBone', bone, -0.1, 0.42, -0.24, -0.9, 0.15, -0.25, 1.9, 1.6, 1.8, false);
-      put(torso, 'ribBone', bone, 0.12, 0.48, -0.24, -0.85, -0.1, 0.28, 1.8, 1.5, 1.7, false);
+      put(torso, 'spike', bone, 0.0, 0.72, -0.36, -0.95, 0, 0.05, 1.05, 1.15, 0.52, false);
+      put(torso, 'spike', bone, -0.2, 0.62, -0.36, -0.9, 0.2, -0.5, 0.8, 0.98, 0.46, false);
+      put(torso, 'spike', bone, 0.2, 0.62, -0.36, -0.9, -0.2, 0.5, 0.8, 0.98, 0.46, false);
+      put(torso, 'spike', bone, -0.42, 0.64, -0.16, -0.6, 0.3, -0.9, 0.78, 0.95, 0.44, false);
+      put(torso, 'spike', bone, 0.42, 0.64, -0.16, -0.6, -0.3, 0.9, 0.78, 0.95, 0.44, false);
+      put(torso, 'ribBone', bone, -0.12, 0.42, -0.4, -0.9, 0.15, -0.25, 1.8, 1.5, 1.7, false);
+      put(torso, 'ribBone', bone, 0.14, 0.48, -0.4, -0.85, -0.1, 0.28, 1.7, 1.4, 1.6, false);
+      // forearm pustules + slime drips
+      for (const [fore, side] of [
+        [foreL, -1],
+        [foreR, 1],
+      ] as Array<[THREE.Group, number]>) {
+        put(fore, 'ball', boil, side * 0.05, -0.14, 0.055, 0, 0, 0, 0.04, 0.038, 0.03, false);
+        put(fore, 'ball', gore, -side * 0.03, -0.26, 0.05, 0, 0, 0, 0.032, 0.032, 0.026, false);
+        put(fore, 'drip', side > 0 ? boil : gore, side * 0.06, -0.34, 0.04, 0, 0, 0, 1, 0.75, 1, false);
+      }
     } else if (heavy) {
       // rat king: plate clusters almost everywhere
       put(head, 'spike', bone, 0, 0.42, -0.02, -0.55, 0, 0.02, 1.25, 1.4, 0.58, false);
@@ -1121,14 +1180,14 @@ export class EnemyManager {
     }
 
     // hit spheres (base units * scale)
-    e.bodyY = 1.08 * s;
-    e.bodyR = (screamer ? 0.68 : 0.74) * s;
-    e.critY = (screamer ? 2.02 : 1.95) * s;
-    e.critR = (heavy || spitter ? 0.3 : 0.27) * s;
-    e.critFwd = 0.14 * s;
-    e.radius = (heavy ? 0.95 : screamer ? 0.58 : 0.62) * s;
+    e.bodyY = (bloater ? 1.06 : 1.08) * s;
+    e.bodyR = (screamer ? 0.68 : bloater ? 0.88 : 0.74) * s;
+    e.critY = (screamer ? 2.02 : bloater ? 1.62 : 1.95) * s;
+    e.critR = (heavy || spitter ? 0.3 : bloater ? 0.18 : 0.27) * s;
+    e.critFwd = (bloater ? 0.16 : 0.14) * s;
+    e.radius = (heavy ? 0.95 : screamer ? 0.58 : bloater ? 0.72 : 0.62) * s;
 
-    e.sprite.scale.setScalar(heavy ? 5.6 : bloater ? 3.6 : screamer ? 3.2 : 2.95);
+    e.sprite.scale.setScalar(heavy ? 5.6 : bloater ? 4.4 : screamer ? 3.2 : 2.95);
     e.sprite.position.set(0, 1.3 * s, 0);
 
     // charge glow anchor: brute fist, spitter throat/mouth, others head
@@ -1713,21 +1772,22 @@ export class EnemyManager {
       const swing = Math.sin(e.gait) * (heavy ? 0.42 : 0.55) * gaitAmt;
       const legL = e.parts.legL!;
       const legR = e.parts.legR!;
-      legL.rotation.x = swing * (shambler ? 0.72 : 1);
-      legR.rotation.x = -swing * (shambler ? 1.12 : 1);
+      legL.rotation.x = swing * (shambler ? 0.72 : bloater ? 0.7 : 1);
+      legR.rotation.x = -swing * (shambler ? 1.12 : bloater ? 0.8 : 1);
       e.parts.kneeL!.rotation.x = Math.max(0, -Math.sin(e.gait)) * (heavy ? 0.5 : 0.7) * gaitAmt;
       e.parts.kneeR!.rotation.x = Math.max(0, Math.sin(e.gait)) * (heavy ? 0.5 : shambler ? 0.92 : 0.7) * gaitAmt;
 
       const breath = Math.sin(elapsed * 1.7 + e.phase) * 0.02;
-      const bodyBob = Math.abs(Math.sin(e.gait)) * (heavy ? 0.07 : 0.045) * gaitAmt;
+      const bodyBob = Math.abs(Math.sin(e.gait)) * (heavy ? 0.07 : bloater ? 0.06 : 0.045) * gaitAmt;
       const model = e.scaleRoot;
       const dashCrouch = heavy && e.dashWindT > 0 ? clamp(1 - e.dashWindT / 0.6, 0, 1) : 0;
       model.position.y = bodyBob - dashCrouch * 0.22;
       model.rotation.x = charging ? (e.slamT > 0 ? -0.1 : e.dashWindT > 0 ? -0.24 : -0.05) : 0;
-      model.rotation.z = Math.sin(e.gait) * (shambler ? 0.055 : heavy ? 0.03 : 0.032) * gaitAmt;
+      model.rotation.z = Math.sin(e.gait) * (shambler ? 0.055 : bloater ? 0.075 : heavy ? 0.03 : 0.032) * gaitAmt;
       if (e.parts.torso) {
-        e.parts.torso.rotation.z =
-          Math.sin(e.gait) * (heavy ? 0.025 : shambler ? 0.07 : 0.05) * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.015;
+        e.parts.torso.rotation.z = bloater
+          ? Math.sin(e.gait) * 0.11 * gaitAmt + Math.sin(elapsed * 1.1 + e.phase) * 0.04
+          : Math.sin(e.gait) * (heavy ? 0.025 : shambler ? 0.07 : 0.05) * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.015;
       }
 
       // arm poses: shamblers and brutes reach forward, spitters hang wide, screamers spread wide
@@ -1746,10 +1806,10 @@ export class EnemyManager {
         armR.rotation.x = -1.35 - swing * 0.3 - e.armKick * 0.65 + breath * 0.6;
         armR.rotation.z = 0.12;
       } else if (bloater) {
-        armL.rotation.x = -0.55 + swing * 0.24 + breath;
-        armL.rotation.z = -0.16;
-        armR.rotation.x = -1.35 - swing * 0.3 - e.armKick * 0.65 + breath * 0.6;
-        armR.rotation.z = 0.12;
+        armL.rotation.x = -0.42 + swing * 0.2 + breath;
+        armL.rotation.z = -0.38;
+        armR.rotation.x = -1.15 - swing * 0.24 - e.armKick * 0.6 + breath * 0.6;
+        armR.rotation.z = 0.34;
       } else if (heavy) {
         armL.rotation.x = -0.62 + swing * 0.28 + breath;
         armL.rotation.z = -0.34;
@@ -1769,7 +1829,7 @@ export class EnemyManager {
       // head aims at the player; the blind clicker sweeps its head to listen instead
       const head = e.parts.head!;
       head.rotation.x =
-        clamp(-Math.atan2(chestY - 1.95 * e.modelScale, dist), -0.5, 0.5) * 0.7 -
+        clamp(-Math.atan2(chestY - (bloater ? 1.62 : 1.95) * e.modelScale, dist), -0.5, 0.5) * 0.7 -
         (screamer ? e.telegraph * 0.7 : 0) +
         (shambler || bloater ? 0.08 : 0);
       head.rotation.y =
