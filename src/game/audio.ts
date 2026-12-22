@@ -17,6 +17,8 @@ export class AudioEngine {
   private step = 0;
   private musicStarted = false;
   private masterVolume = 0.7;
+  private musicVolume = 0.5;
+  private sfxVolume = 0.9;
   private muted = false;
 
   unlock(): void {
@@ -47,11 +49,11 @@ export class AudioEngine {
     compressor.connect(ctx.destination);
 
     this.sfxBus = ctx.createGain();
-    this.sfxBus.gain.value = 0.9;
+    this.sfxBus.gain.value = this.sfxVolume;
     this.sfxBus.connect(this.master);
 
     this.musicBus = ctx.createGain();
-    this.musicBus.gain.value = 0.5;
+    this.musicBus.gain.value = this.musicVolume;
     this.musicBus.connect(this.master);
 
     // One second of white noise, reused by every noise-based effect.
@@ -66,6 +68,16 @@ export class AudioEngine {
     if (this.ctx && !this.muted) {
       this.master.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.03);
     }
+  }
+
+  setMusicVolume(volume01: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, volume01));
+    if (this.ctx) this.musicBus.gain.setTargetAtTime(this.musicVolume, this.ctx.currentTime, 0.03);
+  }
+
+  setSfxVolume(volume01: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, volume01));
+    if (this.ctx) this.sfxBus.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.03);
   }
 
   toggleMute(): boolean {
@@ -257,12 +269,47 @@ export class AudioEngine {
     this.noise(0.22, 0.06, 'lowpass', 420, 0.7, 0.02, 0.01);
   }
 
+  clicks(): void {
+    if (!this.ctx) return;
+    // Echolocation: 3-5 filtered-noise ticks with tightening intervals.
+    const count = 3 + Math.floor(Math.random() * 3);
+    let when = 0;
+    let gap = 0.16 + Math.random() * 0.05;
+    for (let i = 0; i < count; i++) {
+      const at = when + Math.random() * 0.012;
+      this.noise(0.03, 0.26 - i * 0.02, 'bandpass', 2000 + Math.random() * 1500, 2.6, at, 0.001);
+      this.noise(0.016, 0.12, 'highpass', 4300 + Math.random() * 800, 0.7, at, 0.001);
+      when += gap;
+      gap *= 0.68;
+    }
+  }
+
+  echoPing(): void {
+    if (!this.ctx) return;
+    // Soft sonar ping paired with the echolocation ring.
+    this.tone('sine', 1180, 860, 0.34, 0.12, 0, 0.01);
+    this.tone('sine', 2360, 1720, 0.22, 0.04, 0, 0.01);
+    this.noise(0.18, 0.03, 'bandpass', 1300, 4, 0.005, 0.02);
+  }
+
   zap(): void {
     if (!this.ctx) return;
     this.noise(0.13, 0.34, 'lowpass', 780, 0.9);
     this.noise(0.1, 0.22, 'bandpass', 1400, 1.6, 0.01);
     this.tone('sine', 130, 50, 0.13, 0.34, 0, 0.004);
     this.tone('sawtooth', 88, 42, 0.09, 0.1);
+  }
+
+  screech(): void {
+    if (!this.ctx) return;
+    // Runner charge/grab scream: zap/waveStart building blocks with pitch jitter.
+    const p = 0.8 + Math.random() * 0.45;
+    this.noise(0.28, 0.3, 'lowpass', 900 * p, 0.9);
+    this.noise(0.22, 0.24, 'bandpass', 1600 * p, 1.7, 0.01);
+    this.tone('sawtooth', 420 * p, 150 * p, 0.32, 0.22, 0, 0.008);
+    this.tone('sawtooth', 640 * p, 270 * p, 0.2, 0.1, 0.03, 0.012);
+    this.tone('triangle', 280 * p, 760 * p, 0.18, 0.12, 0.02, 0.01);
+    this.tone('sine', 110 * p, 46 * p, 0.3, 0.24, 0, 0.006);
   }
 
   hurt(): void {
@@ -395,6 +442,21 @@ export class AudioEngine {
     bg.connect(dest);
     breath.start(t, Math.random() * 0.5);
     breath.stop(t + dur + 0.08);
+  }
+
+  wheeze(): void {
+    if (!this.ctx) return;
+    // Slow pulsed filtered noise for bloater/shambler moans, with a low undertone.
+    const dur = 1.6 + Math.random() * 0.9;
+    const pulses = 3 + Math.floor(Math.random() * 3);
+    const step = dur / pulses;
+    for (let i = 0; i < pulses; i++) {
+      const when = i * step + Math.random() * 0.04;
+      const freq = 420 + Math.random() * 260;
+      this.noise(step * 0.85, i === pulses - 1 ? 0.055 : 0.09, 'bandpass', freq, 2, when, 0.14);
+      this.noise(step * 0.6, 0.03, 'lowpass', 180, 1.1, when + 0.05, 0.12);
+    }
+    this.tone('triangle', 62 + Math.random() * 16, 34 + Math.random() * 8, dur, 0.07, 0, 0.25);
   }
 
   whisper(): void {

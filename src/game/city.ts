@@ -22,6 +22,54 @@ export interface CityBuilding {
 export const BLOCK_CENTERS = [-51, -17, 17, 51] as const;
 export const BLOCK_HALF = 11;
 
+export const GATE_Z = [-34, 34] as const;
+export const GATE_PILLAR_X = 5.3;
+const LAMP_RADIUS = 0.2;
+const GATE_PILLAR_RADIUS = 0.38;
+
+export interface LampPost {
+  x: number;
+  z: number;
+  rotY: number;
+  alt: boolean;
+}
+
+/** Street lamp positions shared by world rendering and collision. */
+export const LAMP_POSTS: LampPost[] = (() => {
+  const out: LampPost[] = [];
+  for (const s of [-34, 0, 34]) {
+    for (let t = -61; t <= 61; t += 9.5) {
+      let skip = false;
+      for (const iz of [-34, 0, 34]) if (Math.abs(t - iz) < 7.4) skip = true;
+      if (skip) continue;
+      // avenue along Z at x=s, lamps on both curbs
+      out.push({ x: s - 5.45, z: t, rotY: 0, alt: Math.round(t) % 2 === 0 });
+      out.push({ x: s + 5.45, z: t, rotY: Math.PI, alt: Math.round(t) % 2 !== 0 });
+      // street along X at z=s
+      out.push({ x: t, z: s - 5.45, rotY: Math.PI / 2, alt: Math.round(t) % 2 === 0 });
+      out.push({ x: t, z: s + 5.45, rotY: -Math.PI / 2, alt: Math.round(t) % 2 !== 0 });
+    }
+  }
+  return out;
+})();
+
+export interface CityObstacle {
+  x: number;
+  z: number;
+  r: number;
+}
+
+/** Solid street furniture: lamp poles and the pillars of the avenue gates. */
+export const CITY_OBSTACLES: CityObstacle[] = (() => {
+  const out: CityObstacle[] = [];
+  for (const lamp of LAMP_POSTS) out.push({ x: lamp.x, z: lamp.z, r: LAMP_RADIUS });
+  for (const gz of GATE_Z) {
+    out.push({ x: -GATE_PILLAR_X, z: gz, r: GATE_PILLAR_RADIUS });
+    out.push({ x: GATE_PILLAR_X, z: gz, r: GATE_PILLAR_RADIUS });
+  }
+  return out;
+})();
+
 const ALL_STYLES: readonly BuildingStyle[] = ['tower', 'office', 'apartment', 'industrial', 'shop', 'deco', 'civic', 'loft'];
 const DISTRICT_STYLES: readonly BuildingStyle[] = ['shop', 'civic', 'apartment', 'loft', 'office'];
 const BOSS_SMALL_STYLES: readonly BuildingStyle[] = ['shop', 'civic', 'apartment'];
@@ -184,7 +232,7 @@ export const BUILDINGS: CityBuilding[] = (() => {
   return out;
 })();
 
-/** True if a circle centered at (x,z) does not overlap any building or leave the city. */
+/** True if a circle centered at (x,z) does not overlap any building, obstacle or leave the city. */
 export function isFree(x: number, z: number, radius: number): boolean {
   if (Math.abs(x) > WORLD.HALF - radius || Math.abs(z) > WORLD.HALF - radius) return false;
   for (const b of BUILDINGS) {
@@ -197,10 +245,16 @@ export function isFree(x: number, z: number, radius: number): boolean {
       return false;
     }
   }
+  for (const o of CITY_OBSTACLES) {
+    const dx = x - o.x;
+    const dz = z - o.z;
+    const rr = o.r + radius;
+    if (dx * dx + dz * dz < rr * rr) return false;
+  }
   return true;
 }
 
-/** Push a circle out of building boxes and clamp inside the city. Returns true if adjusted. */
+/** Push a circle out of building boxes, street obstacles and clamp inside the city. Returns true if adjusted. */
 export function resolveCircle(pos: THREE.Vector3, radius: number): boolean {
   let hit = false;
   const lim = WORLD.HALF - radius;
@@ -233,6 +287,23 @@ export function resolveCircle(pos: THREE.Vector3, radius: number): boolean {
       else if (m === dxR) pos.x = maxX;
       else if (m === dzL) pos.z = minZ;
       else pos.z = maxZ;
+      hit = true;
+    }
+  }
+  for (const o of CITY_OBSTACLES) {
+    const dx = pos.x - o.x;
+    const dz = pos.z - o.z;
+    const rr = o.r + radius;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < rr * rr) {
+      if (d2 > 1e-8) {
+        const d = Math.sqrt(d2);
+        const push = rr - d;
+        pos.x += (dx / d) * push;
+        pos.z += (dz / d) * push;
+      } else {
+        pos.x += rr;
+      }
       hit = true;
     }
   }

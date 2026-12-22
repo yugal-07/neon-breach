@@ -23,7 +23,7 @@ interface Pickup {
 
 const MAX_PICKUPS = 6;
 export const PICKUP_HEAL = 15;
-const LIFETIME = 18;
+export const PICKUP_LIFETIME = 18;
 
 /** Repair nanite cores and overdrive power cores dropped by destroyed enemies. */
 export class Pickups {
@@ -94,12 +94,20 @@ export class Pickups {
     }
   }
 
+  hasActiveNear(x: number, z: number, radius: number): boolean {
+    for (const p of this.items) {
+      if (!p.active) continue;
+      if (Math.hypot(p.group.position.x - x, p.group.position.z - z) <= radius) return true;
+    }
+    return false;
+  }
+
   spawn(pos: THREE.Vector3, kind: PickupKind = 'repair'): void {
     const slot = this.items.find((p) => !p.active);
     if (!slot) return;
     slot.active = true;
     slot.kind = kind;
-    slot.life = LIFETIME;
+    slot.life = PICKUP_LIFETIME;
     slot.age = 0;
     const over = kind === 'overdrive';
     slot.core.material = over ? this.overCore : this.repairCore;
@@ -115,7 +123,13 @@ export class Pickups {
     slot.group.visible = true;
   }
 
-  update(dt: number, elapsed: number, playerFeet: THREE.Vector3, onCollect: (kind: PickupKind) => void): void {
+  update(
+    dt: number,
+    elapsed: number,
+    playerFeet: THREE.Vector3,
+    onCollect: (kind: PickupKind) => void,
+    magnetMul = 1,
+  ): void {
     for (const p of this.items) {
       if (!p.active) continue;
       p.life -= dt;
@@ -153,8 +167,9 @@ export class Pickups {
           onCollect(p.kind);
           continue;
         }
-        if (dist < 4.6) {
-          const pull = (1 - dist / 4.6) * 16 + 3;
+        const magnetR = 4.6 * magnetMul;
+        if (dist < magnetR) {
+          const pull = (1 - dist / magnetR) * 16 + 3;
           const k = Math.min(1, (pull * dt) / Math.max(dist, 0.001));
           p.group.position.x += dx * k;
           p.group.position.y += dy * k;

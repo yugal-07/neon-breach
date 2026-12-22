@@ -203,10 +203,15 @@ export interface WaveDef {
   shamblers: number;
   spitters: number;
   crawlers: number;
+  bloater: number;
+  screamer: number;
   brute: number;
+  horde: number;
   shamblerHp: number;
   spitterHp: number;
   crawlerHp: number;
+  bloaterHp: number;
+  screamerHp: number;
   bruteHp: number;
   speedMul: number;
   dmgMul: number;
@@ -219,24 +224,34 @@ export const WAVES: WaveDef[] = [
     shamblers: 9,
     spitters: 0,
     crawlers: 0,
+    bloater: 0,
+    screamer: 0,
     brute: 0,
+    horde: 0,
     shamblerHp: 42,
     spitterHp: 120,
     crawlerHp: 46,
+    bloaterHp: 72,
+    screamerHp: 105,
     bruteHp: 900,
     speedMul: 1.0,
     dmgMul: 1.0,
   },
   {
     name: 'CONTAINMENT LOST',
-    sub: 'CRAWLERS IN THE STREETS',
+    sub: 'STALKERS IN THE STREETS',
     shamblers: 8,
     spitters: 2,
     crawlers: 2,
+    bloater: 1,
+    screamer: 0,
     brute: 0,
+    horde: 4,
     shamblerHp: 46,
     spitterHp: 125,
     crawlerHp: 50,
+    bloaterHp: 80,
+    screamerHp: 110,
     bruteHp: 900,
     speedMul: 1.0,
     dmgMul: 1.0,
@@ -247,10 +262,15 @@ export const WAVES: WaveDef[] = [
     shamblers: 10,
     spitters: 3,
     crawlers: 3,
+    bloater: 1,
+    screamer: 1,
     brute: 0,
+    horde: 5,
     shamblerHp: 50,
     spitterHp: 140,
     crawlerHp: 54,
+    bloaterHp: 90,
+    screamerHp: 125,
     bruteHp: 900,
     speedMul: 1.07,
     dmgMul: 1.1,
@@ -261,24 +281,34 @@ export const WAVES: WaveDef[] = [
     shamblers: 11,
     spitters: 4,
     crawlers: 4,
+    bloater: 2,
+    screamer: 1,
     brute: 0,
+    horde: 6,
     shamblerHp: 54,
     spitterHp: 160,
     crawlerHp: 58,
+    bloaterHp: 100,
+    screamerHp: 140,
     bruteHp: 900,
     speedMul: 1.14,
     dmgMul: 1.2,
   },
   {
-    name: 'THE BRUTE',
+    name: 'RAT KING',
     sub: 'AIM FOR THE HEAD',
     shamblers: 8,
     spitters: 2,
     crawlers: 3,
+    bloater: 2,
+    screamer: 1,
     brute: 1,
+    horde: 5,
     shamblerHp: 56,
     spitterHp: 170,
     crawlerHp: 62,
+    bloaterHp: 110,
+    screamerHp: 155,
     bruteHp: 950,
     speedMul: 1.2,
     dmgMul: 1.25,
@@ -305,14 +335,19 @@ export function getWave(index: number, endless: boolean): WaveDef | undefined {
   const hpS = 1 + n * 0.16;
   return {
     name: ENDLESS_NAMES[(n - 1) % ENDLESS_NAMES.length]!,
-    sub: boss ? 'THE BRUTE RETURNS // ENDLESS SIEGE' : 'ENDLESS SIEGE // SURVIVE',
+    sub: boss ? 'RAT KING RETURNS // ENDLESS SIEGE' : 'ENDLESS SIEGE // SURVIVE',
     shamblers: Math.min(16, 8 + Math.floor(n / 2)),
     spitters: Math.min(8, 2 + Math.floor(n / 2)),
     crawlers: Math.min(8, 2 + Math.floor((n + 1) / 3)),
+    bloater: Math.min(4, 1 + Math.floor(n / 2)),
+    screamer: Math.min(3, Math.floor(n / 2)),
     brute: boss ? 1 : 0,
+    horde: Math.min(6, 4 + Math.floor(n / 3)),
     shamblerHp: Math.round(56 * hpS),
     spitterHp: Math.round(170 * hpS),
     crawlerHp: Math.round(62 * hpS),
+    bloaterHp: Math.round(80 * hpS),
+    screamerHp: Math.round(120 * hpS),
     bruteHp: Math.round(950 * Math.min(2.6, 1 + n * 0.22)),
     speedMul: Math.min(1.5, 1.2 + n * 0.03),
     dmgMul: Math.min(1.9, 1.25 + n * 0.05),
@@ -323,6 +358,8 @@ export const SCORE = {
   shambler: 100,
   crawler: 175,
   spitter: 250,
+  bloater: 150,
+  screamer: 225,
   brute: 3000,
   waveBonus: 500,
   critKillMul: 2.0,
@@ -331,9 +368,17 @@ export const SCORE = {
 export const COMBO_WINDOW = 4.6;
 export const MAX_COMBO = 10;
 export const BEST_KEY = 'neon-breach-best';
+export const BEST_CAMPAIGN_KEY = 'neon-breach-best-campaign';
+export const BEST_ENDLESS_KEY = 'neon-breach-best-endless';
+export const PROGRESS_KEY = 'neon-breach-progress';
 export const QUALITY_KEY = 'neon-breach-quality';
 export const SENS_KEY = 'neon-breach-sens';
 export const VOL_KEY = 'neon-breach-vol';
+export const MUSIC_KEY = 'neon-breach-music';
+export const SFX_KEY = 'neon-breach-sfx';
+export const FOV_KEY = 'neon-breach-fov';
+export const INVERT_KEY = 'neon-breach-inverty';
+export const SHAKE_KEY = 'neon-breach-shake';
 
 export const HDR = {
   cyan: [0.18, 1.9, 2.6] as [number, number, number],

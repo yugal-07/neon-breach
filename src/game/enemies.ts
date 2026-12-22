@@ -1,18 +1,18 @@
 import * as THREE from 'three';
 import type { AudioEngine } from './audio';
 import { pointBlocked, resolveCircle, sampleFlow, segmentBlocked, segmentSteer, spawnPointAround, updateFlowField } from './city';
+import { addInkOutline, createCelMaterial, createOutlineMaterial } from './cel';
 import { WORLD } from './constants';
 import type { Effects } from './effects';
 import { clamp, damp, easeOutCubic, rand, randBell, raySphere, TAU } from './utils';
 
-export type EnemyKind = 'shambler' | 'crawler' | 'spitter' | 'brute';
+export type EnemyKind = 'shambler' | 'crawler' | 'spitter' | 'bloater' | 'screamer' | 'brute';
 
 interface EnemyParts {
   core?: THREE.Mesh;
   torso?: THREE.Object3D;
   head?: THREE.Object3D;
   jaw?: THREE.Object3D;
-  sac?: THREE.Mesh;
   armL?: THREE.Object3D;
   armR?: THREE.Object3D;
   legL?: THREE.Object3D;
@@ -24,8 +24,8 @@ interface EnemyParts {
 
 /** Per-kind coloured-pencil material set (shared for the manager's lifetime). */
 interface KindMats {
-  skin: THREE.MeshStandardMaterial;
-  cloth: THREE.MeshStandardMaterial;
+  skin: THREE.ShaderMaterial;
+  cloth: THREE.ShaderMaterial;
   accent: THREE.MeshBasicMaterial;
 }
 
@@ -76,6 +76,19 @@ export interface Enemy {
   enraged: boolean;
   stunnedTimer: number;
   moanT: number;
+  phase2: boolean;
+  dashCd: number;
+  dashWindT: number;
+  dashT: number;
+  dashDirX: number;
+  dashDirZ: number;
+  lastNoiseX: number;
+  lastNoiseZ: number;
+  noiseT: number;
+  echoT: number;
+  wanderX: number;
+  wanderZ: number;
+  wanderT: number;
 }
 
 export interface EnemyHost {
@@ -118,9 +131,10 @@ export class EnemyManager {
   // shared assets
   private readonly kinds: Record<EnemyKind, KindMats>;
   private readonly dark: THREE.MeshStandardMaterial;
-  private readonly pants: THREE.MeshStandardMaterial;
-  private readonly bone: THREE.MeshStandardMaterial;
-  private readonly gore: THREE.MeshStandardMaterial;
+  private readonly pants: THREE.ShaderMaterial;
+  private readonly bone: THREE.ShaderMaterial;
+  private readonly gore: THREE.ShaderMaterial;
+  private readonly inkMat = createOutlineMaterial(0.0038);
   private readonly glowProto: THREE.MeshBasicMaterial;
   private readonly geo: Record<string, THREE.BufferGeometry>;
   private readonly projGeo: THREE.BufferGeometry;
@@ -138,6 +152,8 @@ export class EnemyManager {
   private readonly flashBlaze = new THREE.Color(2.65, 0.9, 0.28);
   private readonly goreBoltColor = new THREE.Color(2.2, 0.5, 0.25);
   private readonly bloodColor = new THREE.Color(0.75, 0.05, 0.04);
+  private readonly sporeColor = new THREE.Color(0.55, 1.8, 0.42);
+  private readonly sporeZones: Array<{ x: number; z: number; r: number; life: number; tick: number; puffT: number; color: THREE.Color }> = [];
 
   constructor(scene: THREE.Scene, effects: Effects, audio: AudioEngine, glowTex: THREE.Texture, host: EnemyHost) {
     this.scene = scene;
@@ -146,17 +162,11 @@ export class EnemyManager {
     this.glowTex = glowTex;
     this.host = host;
 
-    // Per-kind coloured-pencil bodies: matte decaying flesh and tattered cloth with
-    // a soft same-hue emissive anchor so the sketch pass gives flat colour fills.
-    const paint = (color: number, emissiveIntensity: number, roughness = 0.86) =>
-      new THREE.MeshStandardMaterial({
-        color,
-        metalness: 0.02,
-        roughness,
-        envMapIntensity: 0.25,
-        emissive: color,
-        emissiveIntensity,
-      });
+    // Matte cel bodies (see cel.ts): flat two-tone fill, teal-mixed shadows,
+    // emerald rim, fine cross-hatch in shade. Shadow kept lifted (0.85+) so
+    // the dark night sketch pass doesn't crush the zombies to silhouettes.
+    const cel = (color: number, hatchStrength = 0.28, shadowDarken = 0.85) =>
+      createCelMaterial({ baseColor: color, hatchStrength, hatchScale: 6, rimStrength: 0.55, shadowDarken });
     const glow = (r: number, g: number, b: number) => {
       const m = new THREE.MeshBasicMaterial({ toneMapped: false });
       m.color.setRGB(r, g, b);
@@ -164,51 +174,40 @@ export class EnemyManager {
     };
     this.kinds = {
       shambler: {
-        skin: paint(0x93a86e, 0.52, 0.88), // sickly olive-grey corpse skin
-        cloth: paint(0x4b7d84, 0.72, 0.96), // faded teal torn shirt
-        accent: glow(1.4, 1.9, 0.55),
+        skin: cel(0xb2b9a2), // runner: pale grey-green corpse skin
+        cloth: cel(0x6d695c, 0.22), // grey-brown torn clothes
+        accent: glow(1.25, 1.35, 0.72),
       },
       crawler: {
-        skin: paint(0xa9c18a, 0.5, 0.88), // pale corpse green
-        cloth: paint(0x724a6d, 0.72, 0.96), // ragged plum shorts
-        accent: glow(1.5, 2.0, 0.6),
+        skin: cel(0x969d87), // stalker: grey-green
+        cloth: cel(0x5e584b, 0.22), // grey-brown rags
+        accent: glow(1.2, 1.32, 0.7),
       },
       spitter: {
-        skin: paint(0xbcc74a, 0.55, 0.84), // bile yellow-green
-        cloth: paint(0x80587a, 0.72, 0.96), // torn plum rags
-        accent: glow(0.8, 2.3, 0.6),
+        skin: cel(0xb8b3a1), // clicker: bone-grey
+        cloth: cel(0x625c50, 0.22), // grey-brown torn cloth
+        accent: glow(1.3, 0.82, 0.56), // muted gore
+      },
+      bloater: {
+        skin: cel(0x8e8a5c), // bloater: olive-brown
+        cloth: cel(0x585043, 0.22), // grey-brown stained rags
+        accent: glow(1.1, 1.35, 0.55),
+      },
+      screamer: {
+        skin: cel(0xbab29b), // shambler: bone-grey/cream
+        cloth: cel(0x665c50, 0.22), // grey-brown rags
+        accent: glow(1.15, 1.4, 0.68),
       },
       brute: {
-        skin: paint(0xa04a32, 0.58, 0.84), // bruised red-brown
-        cloth: paint(0x503c52, 0.72, 0.96), // dark torn cloth
-        accent: glow(2.4, 0.9, 0.22),
+        skin: cel(0x733f33, 0.28, 0.98), // rat king: dark red-brown
+        cloth: cel(0x4c3830, 0.22, 0.95), // dark grey-brown cloth
+        accent: glow(1.6, 0.72, 0.38), // muted gore
       },
     };
     this.dark = new THREE.MeshStandardMaterial({ color: 0x1a1216, roughness: 0.92, metalness: 0, envMapIntensity: 0.2 });
-    this.pants = new THREE.MeshStandardMaterial({
-      color: 0x8a5f70,
-      roughness: 0.95,
-      metalness: 0,
-      envMapIntensity: 0.22,
-      emissive: 0x8a5f70,
-      emissiveIntensity: 0.85,
-    });
-    this.bone = new THREE.MeshStandardMaterial({
-      color: 0xd8cda8,
-      roughness: 0.72,
-      metalness: 0,
-      envMapIntensity: 0.3,
-      emissive: 0xd8cda8,
-      emissiveIntensity: 0.4,
-    });
-    this.gore = new THREE.MeshStandardMaterial({
-      color: 0x7a2620,
-      roughness: 0.66,
-      metalness: 0,
-      envMapIntensity: 0.22,
-      emissive: 0x7a2620,
-      emissiveIntensity: 0.68,
-    });
+    this.pants = cel(0x6f6259, 0.22);
+    this.bone = cel(0xd6ccb0, 0.18);
+    this.gore = cel(0x74332a, 0.5, 0.95);
     this.glowProto = new THREE.MeshBasicMaterial({ toneMapped: false });
 
     const sph = (r: number, w = 12, h = 9) => new THREE.SphereGeometry(r, w, h);
@@ -276,6 +275,7 @@ export class EnemyManager {
       e.chargeMat.dispose();
     }
     this.enemies.length = 0;
+    this.sporeZones.length = 0;
     for (const p of this.proj) {
       p.active = false;
       p.mesh.visible = false;
@@ -295,6 +295,7 @@ export class EnemyManager {
     this.pants.dispose();
     this.bone.dispose();
     this.gore.dispose();
+    this.inkMat.dispose();
     this.glowProto.dispose();
     for (const g of Object.values(this.geo)) g.dispose();
     for (const p of this.proj) {
@@ -314,25 +315,31 @@ export class EnemyManager {
     return new THREE.Vector3(p.x, 0, p.z);
   }
 
-  spawn(kind: EnemyKind, hp: number, speedMul: number, dmgMul: number): Enemy | null {
+  spawn(kind: EnemyKind, hp: number, speedMul: number, dmgMul: number, at?: THREE.Vector3): Enemy | null {
     if (this.enemies.length >= MAX_ENEMIES) return null;
-    const pos = this.pickSpawnPoint(kind);
+    const pos = at ? new THREE.Vector3(at.x, 0, at.z) : this.pickSpawnPoint(kind);
 
     // Per-kind readability: zombie eye glow and death/blood fx colours.
     let glowRgb: [number, number, number];
     let fxRgb: [number, number, number];
     if (kind === 'shambler') {
-      glowRgb = [1.6, 2.2, 0.5];
-      fxRgb = [1.45, 1.85, 0.38];
+      glowRgb = [1.35, 1.55, 0.7];
+      fxRgb = [1.35, 1.48, 0.55];
     } else if (kind === 'crawler') {
-      glowRgb = [1.75, 2.3, 0.55];
-      fxRgb = [1.55, 1.95, 0.42];
+      glowRgb = [1.4, 1.55, 0.72];
+      fxRgb = [1.3, 1.42, 0.52];
     } else if (kind === 'spitter') {
-      glowRgb = [0.95, 2.4, 0.65];
-      fxRgb = [0.85, 2.0, 0.55];
+      glowRgb = [1.25, 1.4, 0.76];
+      fxRgb = [1.05, 1.45, 0.65];
+    } else if (kind === 'bloater') {
+      glowRgb = [1.15, 1.55, 0.58];
+      fxRgb = [0.72, 1.72, 0.44];
+    } else if (kind === 'screamer') {
+      glowRgb = [1.3, 1.55, 0.9];
+      fxRgb = [1.0, 1.5, 0.66];
     } else {
-      glowRgb = [2.6, 1.2, 0.3];
-      fxRgb = [2.2, 0.5, 0.25];
+      glowRgb = [1.7, 0.82, 0.4];
+      fxRgb = [1.65, 0.55, 0.32];
     }
 
     const fxColor = new THREE.Color(fxRgb[0], fxRgb[1], fxRgb[2]);
@@ -397,7 +404,7 @@ export class EnemyManager {
       flash: 0,
       telegraph: 0,
       attackCd: rand(0.4, 1.0),
-      shootCd: rand(1.2, 2.2),
+      shootCd: kind === 'screamer' ? rand(4.5, 6.5) : rand(1.2, 2.2),
       chargeT: 0,
       slamCd: 2.5,
       slamT: 0,
@@ -413,11 +420,29 @@ export class EnemyManager {
       enraged: false,
       stunnedTimer: 0,
       moanT: rand(1.8, 6.5),
+      phase2: false,
+      dashCd: 0,
+      dashWindT: 0,
+      dashT: 0,
+      dashDirX: 0,
+      dashDirZ: 0,
+      lastNoiseX: pos.x,
+      lastNoiseZ: pos.z,
+      noiseT: 0,
+      echoT: rand(2.5, 4.5),
+      wanderX: pos.x,
+      wanderZ: pos.z,
+      wanderT: 0,
     };
     group.rotation.y = e.yaw;
 
     if (kind === 'crawler') this.buildCrawler(e);
-    else this.buildZombie(e, kind === 'brute' ? 1.9 : kind === 'spitter' ? 1.05 : 1.0, kind);
+    else
+      this.buildZombie(
+        e,
+        kind === 'brute' ? 1.9 : kind === 'bloater' ? 1.3 : kind === 'spitter' ? 1.05 : 1.0,
+        kind,
+      );
 
     this.enemies.push(e);
 
@@ -460,7 +485,6 @@ export class EnemyManager {
     const dark = this.dark;
     const bone = this.bone;
     const gore = this.gore;
-    const gm = e.glowMat;
     const boil = K.accent;
     const geo = this.geo;
     const put = (
@@ -484,9 +508,9 @@ export class EnemyManager {
     };
 
     // low slung, ragged torso: ribcage + haunches with torn shorts
-    put(model, 'ball', skin, 0, 0.44, 0.02, 0.12, 0, 0, 0.23, 0.18, 0.33);
-    put(model, 'ball', cloth, 0, 0.45, -0.22, -0.08, 0, 0, 0.195, 0.15, 0.17);
-    put(model, 'ball', pants, 0, 0.41, -0.31, 0, 0, 0, 0.17, 0.14, 0.16);
+    const cBody = put(model, 'ball', skin, 0, 0.44, 0.02, 0.12, 0, 0, 0.23, 0.18, 0.33);
+    const cHaunch = put(model, 'ball', cloth, 0, 0.45, -0.22, -0.08, 0, 0, 0.195, 0.15, 0.17);
+    const cShorts = put(model, 'ball', pants, 0, 0.41, -0.31, 0, 0, 0, 0.17, 0.14, 0.16);
 
     // exposed ribs down both flanks
     for (let i = 0; i < 3; i++) {
@@ -518,11 +542,11 @@ export class EnemyManager {
     put(model, 'ball', skin, 0, 0.45, 0.32, 0.5, 0, 0, 0.1, 0.12, 0.12, false);
     put(head, 'ball', skin, 0, 0.01, 0.13, 0.1, 0, 0.02, 0.145, 0.14, 0.19);
     put(head, 'ball', skin, 0, 0.065, 0.24, 0.2, 0, 0, 0.125, 0.03, 0.04, false);
-    // asymmetric dark sockets + small dim eyes
+    // asymmetric dark sockets + small dim milky eyes
     put(head, 'ball', dark, -0.062, 0.035, 0.285, 0, 0, 0.1, 0.048, 0.038, 0.028, false);
     put(head, 'ball', dark, 0.066, 0.018, 0.278, 0, 0, -0.12, 0.045, 0.04, 0.028, false);
-    put(head, 'ball', gm, -0.06, 0.035, 0.305, 0, 0, 0, 0.022, 0.016, 0.014, false);
-    put(head, 'ball', gm, 0.065, 0.02, 0.298, 0, 0, 0, 0.016, 0.012, 0.012, false);
+    put(head, 'ball', bone, -0.06, 0.035, 0.305, 0, 0, 0, 0.022, 0.016, 0.014, false);
+    put(head, 'ball', bone, 0.065, 0.02, 0.298, 0, 0, 0, 0.016, 0.012, 0.012, false);
     // gaping maw + jagged teeth
     put(head, 'ball', dark, 0, -0.035, 0.27, -0.12, 0, 0, 0.085, 0.045, 0.07, false);
     for (let i = 0; i < 3; i++) {
@@ -553,6 +577,8 @@ export class EnemyManager {
       fore.rotation.x = -1.15;
       front.add(fore);
       put(fore, 'foreArm', skin, 0, -0.16, 0, 0, 0, 0, 0.85, 1.18, 0.85);
+      put(fore, 'spike', bone, side * 0.05, -0.16, 0.03, 0.35, 0, side * 0.55, 0.26, 0.95, 0.26, false);
+      put(fore, 'spike', bone, side * -0.02, -0.24, 0.05, -0.15, 0, side * -0.45, 0.22, 0.75, 0.22, false);
       const hand = new THREE.Group();
       hand.position.set(0, -0.35, 0.02);
       fore.add(hand);
@@ -592,15 +618,31 @@ export class EnemyManager {
       }
     }
 
+    // small fungal shelf clusters + thin neck tendrils (stalker)
+    put(head, 'spike', bone, -0.1, 0.08, 0.08, 0.2, 0.5, -1.0, 0.72, 0.95, 0.42, false);
+    put(head, 'spike', bone, 0.09, 0.1, 0.03, 0.3, -0.4, 0.9, 0.62, 0.82, 0.38, false);
+    put(head, 'spike', bone, -0.12, 0.02, -0.04, 0.35, 0, -0.65, 0.26, 0.9, 0.26, false);
+    put(head, 'spike', bone, 0.12, 0.0, -0.05, 0.2, 0, 0.7, 0.23, 0.8, 0.23, false);
+    put(model, 'spike', bone, -0.12, 0.56, -0.15, -0.75, 0.25, -0.75, 0.82, 0.98, 0.44, false);
+    put(model, 'spike', bone, 0.13, 0.57, -0.17, -0.85, -0.15, 0.72, 0.78, 0.92, 0.42, false);
+    put(model, 'spike', bone, 0.0, 0.58, -0.24, -1.05, 0, 0.08, 0.95, 1.02, 0.48, false);
+    put(model, 'ribBone', bone, -0.2, 0.5, -0.06, 0.15, 0.15, -1.15, 1.4, 1.5, 1.4, false);
+
     e.sprite.scale.setScalar(2.5);
     e.sprite.position.set(0, 0.45, 0);
     e.chargeSprite.position.set(0, 0.46, 0.62);
     e.chargeSprite.scale.setScalar(1.05);
 
+    // Ink outlines on the main masses only (limb outlines would swallow detail).
+    addInkOutline(cBody, undefined, this.inkMat);
+    addInkOutline(cHaunch, undefined, this.inkMat);
+    addInkOutline(cShorts, undefined, this.inkMat);
+    addInkOutline(head, undefined, this.inkMat);
+
     g.updateMatrixWorld(true);
   }
 
-  private buildZombie(e: Enemy, s: number, variant: 'shambler' | 'spitter' | 'brute'): void {
+  private buildZombie(e: Enemy, s: number, variant: 'shambler' | 'spitter' | 'brute' | 'bloater' | 'screamer'): void {
     const g = e.group;
     const model = new THREE.Group();
     model.scale.setScalar(s);
@@ -613,6 +655,8 @@ export class EnemyManager {
     const heavy = variant === 'brute';
     const spitter = variant === 'spitter';
     const shambler = variant === 'shambler';
+    const bloater = variant === 'bloater';
+    const screamer = variant === 'screamer';
     const K = this.kinds[variant];
     const skin = K.skin;
     const cloth = K.cloth;
@@ -709,6 +753,33 @@ export class EnemyManager {
       put(torso, 'rag', cloth, -0.16, 0.34, 0.18, 0.12, 0, 0.15, 0.9, 0.8, 0.8, false);
       put(torso, 'rag', cloth, 0.16, 0.35, -0.14, -0.1, 0, -0.12, 0.8, 0.85, 0.8, false);
       put(torso, 'ball', boil, -0.31, 0.58, -0.06, 0, 0, 0, 0.026, 0.03, 0.026, false);
+    } else if (bloater) {
+      // distended corpse torso with a swollen belly and glowing toxic pustules
+      put(torso, 'ball', skin, 0, 0.26, 0.1, 0, 0, 0, 0.31, 0.29, 0.27);
+      put(torso, 'ball', skin, 0, 0.5, 0.03, 0, 0, 0, 0.25, 0.22, 0.2);
+      put(torso, 'ball', skin, 0, 0.6, 0, 0, 0, 0, 0.24, 0.12, 0.16);
+      put(torso, 'ball', skin, 0, 0.2, 0.22, 0, 0, 0, 0.36, 0.34, 0.33);
+      put(torso, 'ball', cloth, -0.19, 0.49, 0.02, 0, 0.2, 0.08, 0.1, 0.2, 0.17);
+      put(torso, 'ball', cloth, 0.19, 0.49, 0.02, 0, -0.2, -0.08, 0.1, 0.2, 0.17);
+      put(torso, 'rag', cloth, -0.14, 0.38, 0.16, 0.12, 0, 0.15, 0.9, 0.8, 0.8, false);
+      put(torso, 'rag', cloth, 0.14, 0.37, -0.14, -0.1, 0, -0.12, 0.8, 0.85, 0.8, false);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + 0.4;
+        put(torso, 'ball', boil, Math.cos(a) * 0.18, 0.24 + (i % 2) * 0.13, 0.35 + Math.sin(a) * 0.06, 0, 0, 0, 0.04, 0.046, 0.04, false);
+      }
+    } else if (screamer) {
+      // gaunt torso stretched around a ragged throat, ribs poking through
+      put(torso, 'ball', skin, 0, 0.3, 0.02, 0, 0, 0, 0.2, 0.27, 0.16);
+      put(torso, 'ball', skin, 0, 0.52, 0.03, 0, 0, 0, 0.23, 0.22, 0.17);
+      put(torso, 'ball', cloth, 0, 0.47, 0, 0.05, 0, 0.1, 0.245, 0.23, 0.18);
+      for (let i = 0; i < 3; i++) {
+        put(torso, 'rag', cloth, (i - 1) * 0.14, 0.29, 0.05 + (i % 2) * 0.1, 0.08, 0, -(i - 1) * 0.12, 0.9, 0.7, 0.8, false);
+      }
+      for (let i = 0; i < 3; i++) {
+        put(torso, 'ribBone', bone, -0.225, 0.36 + i * 0.075, 0.06, 0.2, 0, 0.9, 1, 1.05, 1, false);
+      }
+      put(torso, 'ball', gore, 0.23, 0.4, 0.09, 0, 0, -0.25, 0.05, 0.08, 0.04, false);
+      put(torso, 'ball', boil, 0, 0.6, 0.12, 0, 0, 0, 0.07, 0.09, 0.06, false);
     } else {
       // gaunt torso under a torn shirt, ribs showing on one side
       put(torso, 'ball', skin, 0, 0.3, 0.02, 0, 0, 0, 0.23, 0.28, 0.17);
@@ -810,11 +881,15 @@ export class EnemyManager {
     put(head, 'ball', skin, 0, 0.16, 0.07, 0.08, 0, 0.03, 0.19 * hs, 0.21 * hs, 0.2 * hs);
     put(head, 'ball', skin, 0, 0.235, 0.155, 0.2, 0, 0, 0.155 * hs, 0.035, 0.055);
     put(head, 'ball', skin, 0, 0.075, 0.16, 0.05, 0, 0, 0.13 * hs, 0.075, 0.13);
-    // hollow eye sockets + small dim glowing eyes (asymmetric)
-    put(head, 'ball', dark, -0.078, 0.175, 0.215, 0, 0, 0.12, 0.065 * hs, 0.05, 0.035, false);
-    put(head, 'ball', dark, 0.085, 0.16, 0.205, 0, 0, -0.15, 0.06 * hs, 0.055, 0.035, false);
-    put(head, 'ball', gm, -0.075, 0.175, 0.238, 0, 0, 0, 0.03 * hs, 0.022 * hs, 0.018, false);
-    put(head, 'ball', gm, 0.086, 0.163, 0.228, 0, 0, 0, 0.021 * hs, 0.016 * hs, 0.014, false);
+    // hollow eye sockets + eyes (rat king/bloater keep glow; runner gets dim milky eyes;
+    // clicker and shambler faces are covered by fungal plates instead)
+    if (!spitter && !screamer) {
+      put(head, 'ball', dark, -0.078, 0.175, 0.215, 0, 0, 0.12, 0.065 * hs, 0.05, 0.035, false);
+      put(head, 'ball', dark, 0.085, 0.16, 0.205, 0, 0, -0.15, 0.06 * hs, 0.055, 0.035, false);
+      const eyeMat = shambler ? bone : gm;
+      put(head, 'ball', eyeMat, -0.075, 0.175, 0.238, 0, 0, 0, 0.03 * hs, 0.022 * hs, 0.018, false);
+      put(head, 'ball', eyeMat, 0.086, 0.163, 0.228, 0, 0, 0, 0.021 * hs, 0.016 * hs, 0.014, false);
+    }
     // nose cavity
     put(head, 'ball', dark, 0.005, 0.125, 0.255, 0, 0, 0, 0.022, 0.028, 0.022, false);
     // gaping mouth + upper teeth
@@ -839,13 +914,9 @@ export class EnemyManager {
     }
 
     if (spitter) {
-      // swollen glowing bile sac at the throat, with drips from the jaw
+      // inert fungal plate dressing at the throat (the clicker no longer spits)
       put(head, 'ball', skin, 0, -0.2, 0.06, 0, 0, 0, 0.19, 0.23, 0.16, false);
-      const sac = put(head, 'ball', gm, 0, -0.2, 0.15, 0, 0, 0, 0.185, 0.215, 0.17, false);
-      sac.userData.baseScale = sac.scale.clone();
-      e.parts.sac = sac;
-      put(jaw, 'ball', gm, -0.035, -0.06, 0.24, 0, 0, 0.2, 0.018, 0.035, 0.018, false);
-      put(jaw, 'ball', gm, 0.045, -0.075, 0.22, 0, 0, -0.15, 0.014, 0.03, 0.014, false);
+      put(head, 'ball', bone, 0, -0.2, 0.14, 0, 0, 0, 0.17, 0.2, 0.14, false);
       const mouth = new THREE.Object3D();
       mouth.position.set(0, 0.02, 0.28);
       head.add(mouth);
@@ -870,6 +941,10 @@ export class EnemyManager {
       if (heavy && side > 0) {
         put(knee, 'spike', bone, 0, 0.02, 0.07, 0.5, 0, 0.2, 0.55, 0.45, 0.55, false);
       }
+      if (heavy) {
+        put(hip, 'spike', bone, side * 0.08, -0.16, 0.1, 0.15, 0, side * 1.0, 0.8, 0.95, 0.44, false);
+        put(knee, 'ribBone', bone, side * 0.06, 0.02, -0.02, 0.2, 0, side * 0.8, 1.7, 1.4, 1.6, false);
+      }
       const shinMat = longPant && !heavy ? pants : skin;
       put(knee, 'shin', shinMat, 0, -0.2, 0, 0, 0, 0, legThick * 0.95, 1, legThick * 0.95);
       if (!longPant) {
@@ -891,6 +966,99 @@ export class EnemyManager {
       }
     }
 
+    // fungal tendrils at the neck and forearms (all variants)
+    const armLen = heavy ? 1.14 : 1;
+    put(torso, 'spike', bone, -0.09, 0.67, 0.0, -0.35, 0, -0.55, 0.3, 1.05, 0.3, false);
+    put(torso, 'spike', bone, 0.09, 0.68, -0.02, -0.4, 0, 0.6, 0.26, 0.95, 0.26, false);
+    for (const [fore, side] of [
+      [foreL, -1],
+      [foreR, 1],
+    ] as Array<[THREE.Group, number]>) {
+      put(fore, 'spike', bone, side * 0.06, -0.16 * armLen, 0.03, 0.35, 0, side * 0.55, 0.28, 1.05, 0.28, false);
+      put(fore, 'spike', bone, side * -0.02, -0.25 * armLen, 0.04, -0.2, 0, side * -0.45, 0.22, 0.8, 0.22, false);
+    }
+
+    if (spitter) {
+      // full face-split fan: plates radiate over the face around a dark gore seam
+      put(head, 'ball', gore, 0, 0.165, 0.265, 0, 0, 0, 0.035, 0.17, 0.03, false);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + Math.PI / 8;
+        const r = 0.11;
+        if (i % 2 === 0) {
+          put(head, 'spike', bone, Math.cos(a) * r, 0.17 + Math.sin(a) * r, 0.235, -0.08, 0, a - Math.PI / 2, 0.95, 1.15, 0.42, false);
+        } else {
+          put(head, 'ribBone', skin, Math.cos(a) * r, 0.17 + Math.sin(a) * r, 0.225, -0.08, 0, a - Math.PI / 2, 1.8, 1.5, 0.75, false);
+        }
+      }
+      put(jaw, 'spike', bone, -0.06, -0.035, 0.2, 0.2, 0, 0.8, 0.55, 0.7, 0.35, false);
+      put(jaw, 'spike', bone, 0.06, -0.035, 0.2, 0.2, 0, -0.8, 0.55, 0.7, 0.35, false);
+      put(torso, 'spike', bone, -0.24, 0.61, -0.1, -0.45, 0.2, -0.7, 0.8, 0.95, 0.42, false);
+      put(torso, 'spike', bone, 0.22, 0.62, -0.12, -0.55, -0.2, 0.68, 0.72, 0.85, 0.38, false);
+    } else if (screamer) {
+      // blind face growth + small shoulder/back shelves
+      put(head, 'ball', gore, 0, 0.17, 0.245, 0, 0, 0, 0.05, 0.075, 0.025, false);
+      put(head, 'spike', bone, -0.075, 0.24, 0.19, -0.2, 0, -0.65, 0.66, 0.9, 0.38, false);
+      put(head, 'spike', bone, 0.07, 0.23, 0.18, -0.2, 0, 0.65, 0.66, 0.9, 0.38, false);
+      put(head, 'spike', skin, 0, 0.31, 0.11, -0.45, 0, 0.05, 0.74, 1.0, 0.42, false);
+      put(head, 'spike', bone, -0.12, 0.2, 0.13, 0.05, 0.4, -1.0, 0.58, 0.72, 0.34, false);
+      put(head, 'spike', bone, 0.12, 0.19, 0.14, 0.05, -0.4, 1.0, 0.58, 0.72, 0.34, false);
+      put(torso, 'spike', bone, -0.22, 0.58, -0.1, -0.55, 0.2, -0.75, 0.8, 0.92, 0.4, false);
+      put(torso, 'spike', bone, 0.2, 0.6, -0.12, -0.62, -0.15, 0.7, 0.72, 0.82, 0.38, false);
+      put(torso, 'ribBone', bone, 0, 0.62, -0.18, -0.45, 0, 0, 1.9, 1.5, 1.3, false);
+    } else if (bloater) {
+      // crown + back plate fans
+      put(head, 'spike', bone, 0, 0.36, 0.0, -0.55, 0, 0.02, 1.25, 1.45, 0.6, false);
+      put(head, 'spike', bone, -0.14, 0.31, -0.02, -0.45, 0.2, -0.65, 0.9, 1.15, 0.5, false);
+      put(head, 'spike', bone, 0.14, 0.31, 0.0, -0.45, -0.2, 0.65, 0.9, 1.15, 0.5, false);
+      put(head, 'ribBone', bone, -0.08, 0.34, -0.1, -0.7, 0.2, -0.25, 2.0, 1.55, 1.8, false);
+      put(head, 'ribBone', bone, 0.09, 0.33, -0.11, -0.7, -0.2, 0.3, 1.8, 1.4, 1.7, false);
+      put(torso, 'spike', bone, 0.0, 0.68, -0.22, -0.95, 0, 0.05, 1.15, 1.25, 0.56, false);
+      put(torso, 'spike', bone, -0.18, 0.6, -0.2, -0.9, 0.2, -0.5, 0.85, 1.05, 0.48, false);
+      put(torso, 'spike', bone, 0.18, 0.6, -0.2, -0.9, -0.2, 0.5, 0.85, 1.05, 0.48, false);
+      put(torso, 'spike', bone, -0.27, 0.68, -0.08, -0.6, 0.3, -0.9, 0.82, 1.0, 0.46, false);
+      put(torso, 'spike', bone, 0.27, 0.68, -0.08, -0.6, -0.3, 0.9, 0.82, 1.0, 0.46, false);
+      put(torso, 'ribBone', bone, -0.1, 0.42, -0.24, -0.9, 0.15, -0.25, 1.9, 1.6, 1.8, false);
+      put(torso, 'ribBone', bone, 0.12, 0.48, -0.24, -0.85, -0.1, 0.28, 1.8, 1.5, 1.7, false);
+    } else if (heavy) {
+      // rat king: plate clusters almost everywhere
+      put(head, 'spike', bone, 0, 0.42, -0.02, -0.55, 0, 0.02, 1.25, 1.4, 0.58, false);
+      put(head, 'ribBone', bone, -0.12, 0.38, -0.06, -0.6, 0.2, -0.45, 2.2, 1.65, 2.0, false);
+      put(head, 'ribBone', bone, 0.13, 0.37, -0.07, -0.6, -0.2, 0.48, 2.1, 1.55, 1.9, false);
+      put(head, 'spike', bone, -0.2, 0.29, 0.04, -0.25, 0.1, -1.0, 0.82, 1.05, 0.46, false);
+      put(head, 'spike', bone, 0.2, 0.29, 0.04, -0.25, -0.1, 1.0, 0.82, 1.05, 0.46, false);
+      put(torso, 'spike', bone, -0.34, 0.72, -0.02, -0.55, 0.15, -0.9, 1.0, 1.15, 0.52, false);
+      put(torso, 'spike', bone, -0.42, 0.64, 0.04, -0.3, 0.3, -1.15, 0.8, 0.95, 0.44, false);
+      put(torso, 'spike', bone, -0.28, 0.78, -0.1, -0.8, 0.1, -0.55, 0.86, 1.02, 0.46, false);
+      put(torso, 'spike', bone, 0.34, 0.72, -0.02, -0.55, -0.15, 0.9, 1.0, 1.15, 0.52, false);
+      put(torso, 'spike', bone, 0.42, 0.64, 0.04, -0.3, -0.3, 1.15, 0.8, 0.95, 0.44, false);
+      put(torso, 'spike', bone, 0.28, 0.78, -0.1, -0.8, -0.1, 0.55, 0.86, 1.02, 0.46, false);
+      put(torso, 'spike', bone, -0.2, 0.54, -0.25, -0.95, 0.2, -0.45, 0.9, 1.1, 0.5, false);
+      put(torso, 'spike', bone, 0.2, 0.54, -0.25, -0.95, -0.2, 0.45, 0.9, 1.1, 0.5, false);
+      put(torso, 'ribBone', bone, -0.08, 0.5, -0.29, -0.95, 0.1, -0.15, 2.3, 1.75, 2.1, false);
+      put(torso, 'ribBone', bone, 0.1, 0.62, -0.27, -0.75, -0.1, 0.2, 2.1, 1.6, 1.9, false);
+      put(torso, 'spike', bone, 0, 0.34, -0.29, -1.05, 0, 0.05, 1.0, 1.05, 0.5, false);
+      put(torso, 'spike', bone, -0.3, 0.4, 0.16, -0.1, 0.4, -0.95, 0.78, 0.9, 0.44, false);
+      put(torso, 'spike', bone, 0.3, 0.44, 0.17, -0.1, -0.4, 0.95, 0.74, 0.86, 0.42, false);
+      put(torso, 'ribBone', bone, -0.18, 0.62, 0.22, -0.25, 0.2, -0.25, 2.0, 1.5, 1.9, false);
+      put(torso, 'ribBone', bone, 0.2, 0.3, 0.24, -0.2, -0.25, 0.3, 1.9, 1.45, 1.8, false);
+      for (const [fore, side] of [
+        [foreL, -1],
+        [foreR, 1],
+      ] as Array<[THREE.Group, number]>) {
+        put(fore, 'spike', bone, side * 0.02, -0.1 * armLen, 0.06, 0.5, 0, side * 0.2, 0.75, 0.9, 0.42, false);
+        put(fore, 'spike', bone, side * 0.07, -0.23 * armLen, 0.02, -0.2, 0, side * 0.9, 0.62, 0.78, 0.38, false);
+      }
+    } else if (shambler) {
+      // runner: small shelf clusters on the head, shoulder and back
+      put(head, 'spike', bone, -0.16, 0.24, 0.06, -0.15, 0.25, -0.95, 0.62, 0.82, 0.36, false);
+      put(head, 'spike', bone, 0.14, 0.3, 0.02, -0.4, -0.15, 0.8, 0.58, 0.75, 0.34, false);
+      put(head, 'ribBone', bone, -0.08, 0.34, -0.05, -0.4, 0.1, -0.3, 1.7, 1.3, 1.6, false);
+      put(torso, 'spike', bone, -0.25, 0.6, -0.1, -0.55, 0.2, -0.85, 0.75, 0.88, 0.4, false);
+      put(torso, 'spike', bone, 0.22, 0.62, -0.12, -0.65, -0.2, 0.78, 0.68, 0.8, 0.36, false);
+      put(torso, 'spike', bone, -0.12, 0.64, -0.18, -0.7, 0.1, -0.35, 0.7, 0.82, 0.36, false);
+      put(torso, 'ribBone', bone, 0.1, 0.5, -0.2, -0.6, -0.1, 0.2, 1.5, 1.25, 1.4, false);
+    }
+
     // hit spheres (base units * scale)
     e.bodyY = 1.08 * s;
     e.bodyR = 0.74 * s;
@@ -899,14 +1067,17 @@ export class EnemyManager {
     e.critFwd = 0.14 * s;
     e.radius = (heavy ? 0.95 : 0.62) * s;
 
-    e.sprite.scale.setScalar(heavy ? 5.6 : 2.95);
+    e.sprite.scale.setScalar(heavy ? 5.6 : bloater ? 3.6 : screamer ? 3.2 : 2.95);
     e.sprite.position.set(0, 1.3 * s, 0);
 
-    // charge glow anchor: brute fist, spitter throat/mouth, shambler head
-    const anchor = shambler ? head : e.parts.muzzles[0]!;
+    // charge glow anchor: brute fist, spitter throat/mouth, others head
+    const anchor = e.parts.muzzles[0] ?? head;
     e.chargeSprite.position.set(0, 0, 0);
     anchor.add(e.chargeSprite);
     e.chargeSprite.scale.setScalar(heavy ? 2.7 : 1.4);
+
+    // Ink outlines on torso + head masses (limbs excluded to save draw calls).
+    addInkOutline(torso, undefined, this.inkMat);
 
     // Update matrix so muzzle world positions are valid right away.
     g.updateMatrixWorld(true);
@@ -949,10 +1120,31 @@ export class EnemyManager {
     return { enemy: bestEnemy, t: bestT, crit: bestCrit, point };
   }
 
+  /** Broadcast a noise source; blind clickers and shamblers navigate toward it. */
+  hearNoise(x: number, z: number, radius: number): void {
+    const r2 = radius * radius;
+    for (const e of this.enemies) {
+      if (e.state === 'dying') continue;
+      const dx = e.pos.x - x;
+      const dz = e.pos.z - z;
+      if (dx * dx + dz * dz <= r2) {
+        e.lastNoiseX = x;
+        e.lastNoiseZ = z;
+        e.noiseT = 6;
+      }
+    }
+  }
+
   damage(e: Enemy, amount: number, crit: boolean): boolean {
     if (e.state === 'dying' || e.state === 'spawning') return false;
+    // Bloater fungal plates absorb body shots; crits (headshots) bypass the armor.
+    if (e.kind === 'bloater' && !crit) amount *= 0.4;
     e.hp -= amount;
     e.flash = 1;
+    if (e.kind === 'bloater') {
+      // small green spore puff on every hit (visual only)
+      this.effects.explode(this.tmpA.set(e.pos.x, 1.05 * e.modelScale, e.pos.z), 0.24, this.sporeColor, false);
+    }
     // small knockback from the hit
     if (e.kind !== 'brute') {
       e.vel.x *= 0.86;
@@ -964,15 +1156,50 @@ export class EnemyManager {
     return true;
   }
 
+  /** Player melee shove: wide arc in front, light damage, knockback and stagger. */
+  meleeShove(px: number, pz: number, yaw: number, range = 2.2, arcDeg = 120, damage = 15): number {
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const cosArc = Math.cos((arcDeg * Math.PI) / 360);
+    let hits = 0;
+    for (const e of this.enemies) {
+      if (e.state !== 'active') continue;
+      const dx = e.pos.x - px;
+      const dz = e.pos.z - pz;
+      const d = Math.hypot(dx, dz);
+      if (d > range + e.radius) continue;
+      if (d > 0.001) {
+        const dot = (dx * fx + dz * fz) / d;
+        if (dot < cosArc) continue;
+      }
+      const nx = d > 0.001 ? dx / d : fx;
+      const nz = d > 0.001 ? dz / d : fz;
+      if (!this.damage(e, damage, false)) continue;
+      hits++;
+      const kb = e.kind === 'brute' ? 2.2 : e.kind === 'bloater' ? 4.5 : 7.5;
+      e.vel.x += nx * kb;
+      e.vel.z += nz * kb;
+      e.stunnedTimer = Math.max(e.stunnedTimer, e.kind === 'brute' ? 0.25 : 0.8);
+      if (e.state === 'active' && e.kind !== 'brute') {
+        e.chargeT = 0;
+        e.telegraph = 0;
+      }
+    }
+    return hits;
+  }
+
   private kill(e: Enemy, crit: boolean): void {
     e.hp = 0;
     e.state = 'dying';
     e.dyingT = 0;
     e.chargeT = 0;
     e.slamT = 0;
+    e.dashWindT = 0;
+    e.dashT = 0;
     e.telegraph = 0;
     e.chargeSprite.visible = false;
     const isBrute = e.kind === 'brute';
+    const isBloater = e.kind === 'bloater';
     const baseY = e.hitBaseY;
     const fxPos = this.tmpC.set(e.pos.x, baseY + (isBrute ? 2.2 : e.kind === 'crawler' ? 0.5 : 1.2), e.pos.z);
     // blood splat on the floor
@@ -987,8 +1214,23 @@ export class EnemyManager {
       this.effects.shockwave(this.tmpA.set(e.pos.x, 0, e.pos.z), e.fxColor, 12);
       this.audio.kill(true);
       this.host.shake(1.1);
+    } else if (isBloater) {
+      // toxic rupture: the lingering spore cloud is handled by sporeZones in update()
+      this.effects.explode(fxPos, 1.9, e.fxColor, false);
+      this.effects.shockwave(this.tmpA.set(e.pos.x, 0, e.pos.z), e.fxColor, 4.5);
+      this.audio.kill(false);
+      this.host.shake(0.35);
+      this.sporeZones.push({
+        x: e.pos.x,
+        z: e.pos.z,
+        r: 3.5,
+        life: 6,
+        tick: 0,
+        puffT: 0.35,
+        color: e.fxColor.clone(),
+      });
     } else {
-      this.effects.explode(fxPos, e.kind === 'spitter' ? 1.25 : e.kind === 'crawler' ? 1.05 : 0.95, e.fxColor, false);
+      this.effects.explode(fxPos, e.kind === 'spitter' || e.kind === 'screamer' ? 1.25 : e.kind === 'crawler' ? 1.05 : 0.95, e.fxColor, false);
       this.audio.kill(false);
       if (e.kind === 'spitter') this.host.shake(0.25);
     }
@@ -1104,21 +1346,77 @@ export class EnemyManager {
       const dx = px - e.pos.x;
       const dz = pz - e.pos.z;
       const dist = Math.hypot(dx, dz) || 0.0001;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      e.noiseT = Math.max(0, e.noiseT - dt);
+
+      // clicker echolocation: periodic pulse reveals the player if within 20m
+      if (e.kind === 'spitter') {
+        e.echoT -= dt;
+        if (e.echoT <= 0) {
+          e.echoT = rand(2.5, 4.5);
+          this.effects.ring(this.tmpA.set(e.pos.x, 1.9 * e.modelScale, e.pos.z), e.fxColor, {
+            from: 0.35,
+            to: 20,
+            life: 1.1,
+            strength: 0.65,
+          });
+          this.audio.clicks();
+          this.audio.echoPing();
+          if (dist <= 20) {
+            e.lastNoiseX = px;
+            e.lastNoiseZ = pz;
+            e.noiseT = 6;
+          }
+        }
+      }
+
       // ambient groans drifting out of the fog
       e.moanT -= dt;
       if (e.moanT <= 0) {
         e.moanT = rand(4.5, 11) * (e.kind === 'brute' ? 0.55 : e.kind === 'crawler' ? 0.8 : 1);
-        if (dist < 34) this.audio.moan(e.kind === 'brute' || (e.kind === 'spitter' && Math.random() < 0.25));
+        if (dist < 34) {
+          if (e.kind === 'bloater' || e.kind === 'screamer') this.audio.wheeze();
+          else this.audio.moan(e.kind === 'brute' || (e.kind === 'spitter' && Math.random() < 0.25));
+        }
       }
-      const nx = dx / dist;
-      const nz = dz / dist;
-      const speedMul = e.speedMul * (e.enraged ? 1.35 : 1);
-      const steer = segmentSteer(e.pos.x, e.pos.z, px, pz);
+
+      const speedMul = e.speedMul * (e.enraged ? 1.35 : 1) * (e.phase2 ? 1.15 : 1);
+      const blindWalker = e.kind === 'spitter' || e.kind === 'screamer';
+      const sightRange = blindWalker ? 0 : e.kind === 'brute' ? 32 : e.kind === 'bloater' ? 20 : e.kind === 'crawler' ? 22 : 28;
+      const seesPlayer = !blindWalker && dist < sightRange && !segmentBlocked(e.pos.x, e.pos.z, px, pz);
+
+      // blind clickers/shamblers hunt fresh noise, then wander quietly until another sound
+      let moveTx = px;
+      let moveTz = pz;
+      let blindWandering = false;
+      if (blindWalker) {
+        if (e.noiseT > 0) {
+          moveTx = e.lastNoiseX;
+          moveTz = e.lastNoiseZ;
+        } else if (seesPlayer) {
+          moveTx = px;
+          moveTz = pz;
+        } else {
+          e.wanderT -= dt;
+          if (e.wanderT <= 0 || Math.hypot(e.wanderX - e.pos.x, e.wanderZ - e.pos.z) < 1.2) {
+            const p = spawnPointAround(e.pos.x, e.pos.z, 6, 12, 0.7);
+            e.wanderX = p.x;
+            e.wanderZ = p.z;
+            e.wanderT = rand(4, 7);
+          }
+          moveTx = e.wanderX;
+          moveTz = e.wanderZ;
+          blindWandering = true;
+        }
+      }
+
+      const steer = segmentSteer(e.pos.x, e.pos.z, moveTx, moveTz);
       const blocked = steer.blocked;
       let stX = steer.nx;
       let stZ = steer.nz;
       if (blocked) {
-        if (sampleFlow(e.pos.x, e.pos.z, this.flowTmp)) {
+        if (!blindWalker && sampleFlow(e.pos.x, e.pos.z, this.flowTmp)) {
           stX = this.flowTmp.x;
           stZ = this.flowTmp.z;
         }
@@ -1131,15 +1429,49 @@ export class EnemyManager {
         e.strafeDir = Math.random() < 0.5 ? -1 : 1;
       }
 
+      // staggered by the player's shove: slide back and skip AI until recovered.
+      // A Brute mid-slam is not interrupted.
+      if (e.stunnedTimer > 0) {
+        e.stunnedTimer = Math.max(0, e.stunnedTimer - dt);
+        if (!(e.kind === 'brute' && e.slamT > 0)) {
+          e.vel.x = damp(e.vel.x, 0, 2.6, dt);
+          e.vel.z = damp(e.vel.z, 0, 2.6, dt);
+          e.pos.x += e.vel.x * dt;
+          e.pos.z += e.vel.z * dt;
+          resolveCircle(e.pos, e.radius);
+          e.group.position.set(e.pos.x, e.group.position.y, e.pos.z);
+          e.group.rotation.y = e.yaw;
+          e.telegraph = 0;
+          e.chargeT = 0;
+          e.slamT = 0;
+          e.lungeT = 0;
+          e.dashWindT = 0;
+          e.dashT = 0;
+          if (e.chargeSprite.visible) e.chargeSprite.visible = false;
+          this.updateGlow(e, 1);
+          continue;
+        }
+      }
+
       if (e.kind === 'crawler') {
 
         e.hitBaseY = 0;
         e.slamCd -= dt;
         e.attackCd -= dt;
         e.yaw = Math.atan2(dx, dz);
+        // stalker: out of sight and not close enough to pounce — lurk low and slow
+        const hasLOS = !segmentBlocked(e.pos.x, e.pos.z, px, pz);
+        const stalking = !hasLOS && dist > 3.5;
         let vx = 0;
         let vz = 0;
-        if (e.slamT > 0) {
+        if (stalking) {
+          e.chargeT = 0;
+          e.slamT = 0;
+          e.telegraph = 0;
+          const sp = 5.4 * speedMul * 0.25;
+          vx = (blocked ? stX : nx) * sp;
+          vz = (blocked ? stZ : nz) * sp;
+        } else if (e.slamT > 0) {
           // committed lunge
           e.slamT -= dt;
           const lungeSpeed = 13.5 * Math.max(0.8, speedMul);
@@ -1187,11 +1519,11 @@ export class EnemyManager {
         e.pos.x += e.vel.x * dt;
         e.pos.z += e.vel.z * dt;
         resolveCircle(e.pos, e.radius);
-        e.group.position.set(e.pos.x, Math.sin(elapsed * 7 + e.phase) * 0.015, e.pos.z);
-        const roll = Math.sin(elapsed * 3.1 + e.phase) * 0.15 + (e.slamT > 0 ? 0 : e.strafeDir * 0.24);
-        e.group.rotation.set(e.slamT > 0 ? -0.18 : 0, e.yaw, roll);
+        e.group.position.set(e.pos.x, Math.sin(elapsed * 7 + e.phase) * 0.015 - (stalking ? 0.13 : 0), e.pos.z);
+        const roll = Math.sin(elapsed * 3.1 + e.phase) * 0.15 + (e.slamT > 0 || stalking ? 0 : e.strafeDir * 0.24);
+        e.group.rotation.set(e.slamT > 0 ? -0.18 : stalking ? 0.08 : 0, e.yaw, roll);
         const pulse = 1 + e.lungeT * 0.2 + e.telegraph * 0.08;
-        e.scaleRoot.scale.set(pulse, pulse, pulse * (1 + e.lungeT * 0.16));
+        e.scaleRoot.scale.set(pulse, pulse * (stalking ? 0.9 : 1), pulse * (1 + e.lungeT * 0.16));
         // scuttle limbs
         const crawl = clamp(Math.hypot(e.vel.x, e.vel.z) / (5.4 * Math.max(0.8, speedMul)), 0, 1);
         const cyc = elapsed * 11 + e.phase;
@@ -1221,11 +1553,27 @@ export class EnemyManager {
         continue;
       }
 
-      // ------------------------------------------------------------ walkers (shambler + spitter + brute)
+      // ------------------------------------------------------------ walkers (shambler + spitter + bloater + screamer + brute)
       const heavy = e.kind === 'brute';
       const spitter = e.kind === 'spitter';
       const shambler = e.kind === 'shambler';
-      const baseSpeed = heavy ? 1.75 : spitter ? 2.65 : 2.2;
+      const bloater = e.kind === 'bloater';
+      const screamer = e.kind === 'screamer';
+      const baseSpeed = heavy ? 1.75 : spitter ? 2.9 : screamer ? 2.0 : bloater ? 1.85 : 3.05;
+
+      // rat king phase 2 at 66% HP: roar, summon runners, and unlock the charge
+      if (heavy && !e.phase2 && e.hp < e.maxHp * 0.66) {
+        e.phase2 = true;
+        e.dashCd = 1.4;
+        this.host.shake(0.65);
+        this.audio.moan(true);
+        this.effects.shockwave(this.tmpA.set(e.pos.x, 0, e.pos.z), e.fxColor, 8);
+        const runnerHp = Math.max(28, Math.round(e.maxHp * 0.06));
+        for (let k = 0; k < 2; k++) {
+          const p = spawnPointAround(e.pos.x, e.pos.z, 1.8, 3.6, 0.85);
+          this.spawn('shambler', runnerHp, e.speedMul, e.dmgMul, new THREE.Vector3(p.x, 0, p.z));
+        }
+      }
 
       // enrage brute at low health
       if (heavy && !e.enraged && e.hp < e.maxHp * 0.35) {
@@ -1235,29 +1583,65 @@ export class EnemyManager {
         this.audio.moan(true);
       }
 
-      // face the player
-      const targetYaw = Math.atan2(dx, dz);
+      // face the player (blind variants face where they are heading instead)
+      const targetDx = moveTx - e.pos.x;
+      const targetDz = moveTz - e.pos.z;
+      const targetDist = Math.hypot(targetDx, targetDz) || 0.0001;
+      const targetNx = targetDx / targetDist;
+      const targetNz = targetDz / targetDist;
+      const targetYaw =
+        blindWalker && (e.noiseT > 0 || blindWandering) && targetDist > 0.25
+          ? Math.atan2(targetDx, targetDz)
+          : Math.atan2(dx, dz);
       let dyaw = targetYaw - e.yaw;
       dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
       e.yaw += dyaw * Math.min(1, dt * (heavy ? 2.6 : spitter ? 5.5 : 4.5));
       e.group.rotation.y = e.yaw;
 
       // movement
-      const keepFar = heavy ? 11.5 : spitter ? 11 : 0;
-      const keepNear = heavy ? 5.2 : spitter ? 6.2 : 0;
-      const charging = e.chargeT > 0 || e.slamT > 0;
-      let fwd = dist > keepFar ? 1 : dist < keepNear ? -0.9 : 0;
-      if (charging) fwd *= 0.25;
-      const strafeWeight = heavy ? 0.35 : spitter ? 0.8 : 0.22;
-      const wfwd = blocked ? Math.max(0.65, fwd) : fwd;
-      const wStrafe = blocked ? 0.12 : strafeWeight;
-      const vx = ((blocked ? stX : nx) * wfwd + -nz * e.strafeDir * wStrafe) * baseSpeed * speedMul;
-      const vz = ((blocked ? stZ : nz) * wfwd + nx * e.strafeDir * wStrafe) * baseSpeed * speedMul;
-      e.vel.x = damp(e.vel.x, vx, heavy ? 3.5 : 5, dt);
-      e.vel.z = damp(e.vel.z, vz, heavy ? 3.5 : 5, dt);
+      const charging = e.chargeT > 0 || e.slamT > 0 || e.dashWindT > 0 || e.dashT > 0;
+      let vx = 0;
+      let vz = 0;
+      if (blindWalker) {
+        const stop = blindWandering ? 0.2 : 0.8;
+        const speed = baseSpeed * speedMul * (blindWandering ? 0.45 : 1) * (charging ? 0.25 : 1);
+        if (targetDist > stop) {
+          vx = (blocked ? stX : targetNx) * speed;
+          vz = (blocked ? stZ : targetNz) * speed;
+        }
+      } else {
+        const keepFar = heavy ? 11.5 : 0;
+        const keepNear = heavy ? 5.2 : 0;
+        let fwd = dist > keepFar ? 1 : dist < keepNear ? -0.9 : 0;
+        if (charging) fwd *= 0.25;
+        const strafeWeight = heavy ? 0.35 : 0.22;
+        const wfwd = blocked ? Math.max(0.65, fwd) : fwd;
+        const wStrafe = blocked ? 0.12 : strafeWeight;
+        vx = ((blocked ? stX : nx) * wfwd + -nz * e.strafeDir * wStrafe) * baseSpeed * speedMul;
+        vz = ((blocked ? stZ : nz) * wfwd + nx * e.strafeDir * wStrafe) * baseSpeed * speedMul;
+      }
+      const dashing = heavy && e.dashT > 0;
+      if (dashing) {
+        const dashSpeed = 16 * Math.max(0.85, e.speedMul) * (e.enraged ? 1.15 : 1);
+        vx = e.dashDirX * dashSpeed;
+        vz = e.dashDirZ * dashSpeed;
+      }
+      e.vel.x = damp(e.vel.x, vx, dashing ? 26 : heavy ? 3.5 : 5, dt);
+      e.vel.z = damp(e.vel.z, vz, dashing ? 26 : heavy ? 3.5 : 5, dt);
       e.pos.x += e.vel.x * dt;
       e.pos.z += e.vel.z * dt;
-      resolveCircle(e.pos, e.radius);
+      const hitWall = resolveCircle(e.pos, e.radius);
+      if (dashing && hitWall) {
+        e.dashT = 0;
+        e.telegraph = 0;
+        e.dashCd = rand(4.2, 6.0) / Math.max(0.85, e.speedMul);
+        this.host.shake(0.5);
+        this.effects.impact(
+          this.tmpA.set(e.pos.x - e.dashDirX * 0.6, 1.2 * e.modelScale, e.pos.z - e.dashDirZ * 0.6),
+          e.fxColor,
+          true,
+        );
+      }
       e.hitBaseY = 0;
       e.group.position.set(e.pos.x, 0, e.pos.z);
 
@@ -1276,8 +1660,9 @@ export class EnemyManager {
       const breath = Math.sin(elapsed * 1.7 + e.phase) * 0.02;
       const bodyBob = Math.abs(Math.sin(e.gait)) * (heavy ? 0.07 : 0.045) * gaitAmt;
       const model = e.scaleRoot;
-      model.position.y = bodyBob;
-      model.rotation.x = charging ? (e.slamT > 0 ? -0.1 : -0.05) : 0;
+      const dashCrouch = heavy && e.dashWindT > 0 ? clamp(1 - e.dashWindT / 0.6, 0, 1) : 0;
+      model.position.y = bodyBob - dashCrouch * 0.22;
+      model.rotation.x = charging ? (e.slamT > 0 ? -0.1 : e.dashWindT > 0 ? -0.24 : -0.05) : 0;
       model.rotation.z = Math.sin(e.gait) * (shambler ? 0.055 : heavy ? 0.03 : 0.032) * gaitAmt;
       if (e.parts.torso) {
         e.parts.torso.rotation.z =
@@ -1287,7 +1672,7 @@ export class EnemyManager {
       // arm poses: shamblers and brutes reach forward, spitters hang wide
       const armL = e.parts.armL!;
       const armR = e.parts.armR!;
-      if (shambler) {
+      if (shambler || bloater) {
         armL.rotation.x = -0.55 + swing * 0.24 + breath;
         armL.rotation.z = -0.16;
         armR.rotation.x = -1.35 - swing * 0.3 - e.armKick * 0.65 + breath * 0.6;
@@ -1308,27 +1693,21 @@ export class EnemyManager {
         const k = clamp(1 - e.slamT / 0.55, 0, 1);
         armL.rotation.x = -0.1 - k * 2.4;
       }
-      // head aims at the player; spitter tilts up while charging a spit
+      // head aims at the player; the blind clicker sweeps its head to listen instead
       const head = e.parts.head!;
       head.rotation.x =
         clamp(-Math.atan2(chestY - 1.95 * e.modelScale, dist), -0.5, 0.5) * 0.7 -
-        (spitter ? e.telegraph * 0.5 : 0) +
-        (shambler ? 0.08 : 0);
-      head.rotation.y = clamp(dyaw, -0.5, 0.5) * 0.5;
+        (screamer ? e.telegraph * 0.5 : 0) +
+        (shambler || bloater ? 0.08 : 0);
+      head.rotation.y =
+        spitter && !seesPlayer ? Math.sin(elapsed * 1.25 + e.phase) * 0.82 : clamp(dyaw, -0.5, 0.5) * 0.5;
       head.rotation.z =
         Math.sin(elapsed * 1.4 + e.phase) * (heavy ? 0.04 : 0.09) +
         Math.sin(elapsed * 27 + e.phase * 3) * (Math.sin(elapsed * 0.8 + e.phase) > 0.86 ? 0.09 : 0.006);
       if (e.parts.jaw) {
-        const baseJaw = heavy ? 0.26 : spitter ? 0.34 : 0.42;
+        const baseJaw = heavy ? 0.26 : spitter ? 0.34 : screamer ? 0.52 : 0.42;
         e.parts.jaw.rotation.x =
-          baseJaw + Math.sin(elapsed * 2.2 + e.phase) * 0.06 + (heavy ? e.telegraph * 0.5 : spitter ? e.telegraph * 0.45 : 0);
-      }
-      if (e.parts.sac) {
-        const base = e.parts.sac.userData.baseScale as THREE.Vector3 | undefined;
-        if (base) {
-          const pulse = 1 + 0.07 * Math.sin(elapsed * 2.8 + e.phase) + (spitter ? e.telegraph * 0.3 : 0);
-          e.parts.sac.scale.copy(base).multiplyScalar(pulse);
-        }
+          baseJaw + Math.sin(elapsed * 2.2 + e.phase) * 0.06 + (heavy ? e.telegraph * 0.5 : spitter || screamer ? e.telegraph * 0.45 : 0);
       }
 
       // heavy footsteps
@@ -1347,91 +1726,161 @@ export class EnemyManager {
       e.attackCd -= dt;
       e.shootCd -= dt;
       e.slamCd -= dt;
+      e.dashCd -= dt;
 
       // melee swipe / grab
       const meleeRange = heavy ? 3.6 : shambler ? 1.9 : 2.2;
       if (dist < meleeRange && e.attackCd <= 0 && e.slamT <= 0) {
-        e.attackCd = heavy ? 1.6 : 1.15;
+        e.attackCd = heavy ? 1.6 : spitter ? 1.3 : 1.15;
         e.armKick = 1;
-        const dmg = (heavy ? 18 : shambler ? 10 : 12) * e.dmgMul;
+        // clickers have a deadly grab; shamblers also hit hard up close
+        const dmg = (heavy ? 18 : spitter ? 24 : screamer ? 18 : shambler ? 12 : bloater ? 15 : 12) * e.dmgMul;
         this.host.hurtPlayer(dmg, e.pos);
-        this.audio.zap();
+        if (shambler && Math.random() < 0.5) this.audio.screech();
+        else this.audio.zap();
         this.effects.flash(
           this.tmpA.set(e.pos.x + nx * 1.0, 1.3 * e.modelScale, e.pos.z + nz * 1.0),
-          heavy ? this.flashBlaze : this.flashWarm,
-          heavy ? 2.2 : 1.1,
+          heavy ? this.flashBlaze : spitter ? this.flashBlood : this.flashWarm,
+          heavy ? 2.2 : spitter ? 1.5 : 1.1,
           0.12,
         );
       }
 
       if (heavy) {
-        // --- boss slam
-        if (e.slamT > 0) {
-          e.slamT -= dt;
-          e.telegraph = clamp(1 - e.slamT / 0.55, 0, 1);
-          if (e.slamT <= 0) {
-            e.telegraph = 0;
-            e.slamCd = 3.4;
-            e.armKick = 1;
-            const fxFloor = this.tmpA.set(e.pos.x, 0.15, e.pos.z);
-            this.effects.shockwave(fxFloor, e.fxColor, 9.5);
-            this.audio.kill(true);
-            this.host.shake(0.85);
-            if (dist < 7.2 && playerFeet.y < 0.9) {
-              this.host.hurtPlayer(24 * e.dmgMul, e.pos);
+        // hitting another infected mid-charge stops the dash with a jolt
+        if (e.dashT > 0) {
+          for (const o of this.enemies) {
+            if (o === e || o.state === 'dying') continue;
+            if (Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < e.radius + o.radius + 0.1) {
+              e.dashT = 0;
+              e.telegraph = 0;
+              e.dashCd = rand(4.2, 6.0) / Math.max(0.85, e.speedMul);
+              this.host.shake(0.55);
+              o.vel.x += e.dashDirX * 4;
+              o.vel.z += e.dashDirZ * 4;
+              break;
             }
           }
-        } else if (e.slamCd <= 0 && dist < 5.0 && e.chargeT <= 0) {
-          e.slamT = 0.55;
         }
 
-        // --- fan volley
-        if (e.chargeT > 0) {
-          e.chargeT -= dt;
-          e.telegraph = clamp(1 - e.chargeT / 0.5, 0, 1);
-          if (e.chargeT <= 0) {
+        // --- phase 2 charge: 0.6s crouch telegraph, then dash at a snapshot of the player
+        if (e.dashT > 0) {
+          e.dashT -= dt;
+          if (e.dashT <= 0) {
+            e.dashT = 0;
             e.telegraph = 0;
+          } else {
+            e.telegraph = 1;
+          }
+        } else if (e.dashWindT > 0) {
+          e.dashWindT -= dt;
+          e.telegraph = clamp(1 - e.dashWindT / 0.6, 0, 1);
+          if (e.dashWindT <= 0) {
+            e.dashWindT = 0;
+            const ddx = px - e.pos.x;
+            const ddz = pz - e.pos.z;
+            const dl = Math.hypot(ddx, ddz) || 1;
+            e.dashDirX = ddx / dl;
+            e.dashDirZ = ddz / dl;
+            e.dashT = 0.62;
+            e.telegraph = 1;
             e.armKick = 1;
-            e.shootCd = rand(2.4, 3.1) / speedMul;
-            const target = this.tmpC.set(px + this.playerVel.x * 0.18, chestY, pz + this.playerVel.z * 0.18);
-            const muzzles = e.parts.muzzles;
-            const shoulderL = muzzles[0]!;
-            const shoulderR = muzzles[1]!;
-            const base = shoulderL.getWorldPosition(this.tmpA);
-            const baseDir = this.tmpB.copy(target).sub(base).normalize();
-            const fan = 5;
-            for (let k = 0; k < fan; k++) {
-              const ang = (k - (fan - 1) / 2) * 0.115;
-              const cs = Math.cos(ang);
-              const sn = Math.sin(ang);
-              // rotate around Y
-              const dir = this.fanDir.set(baseDir.x * cs - baseDir.z * sn, baseDir.y, baseDir.x * sn + baseDir.z * cs);
-              const mz = k % 2 === 0 ? shoulderL : shoulderR;
-              const origin = mz.getWorldPosition(this.fanOrigin);
-              dir.x += randBell() * 0.012;
-              dir.normalize();
-              this.spawnProjectile(origin, dir, 13.5, 13 * e.dmgMul, this.goreBoltColor, 0.16, 1.75);
-            }
-            this.effects.flash(base, this.flashBlaze, 2.4, 0.12);
+            e.dashCd = rand(4.2, 6.0) / Math.max(0.85, e.speedMul);
             this.audio.enemyShoot();
           }
-        } else if (e.shootCd <= 0 && e.slamT <= 0 && !segmentBlocked(e.pos.x, e.pos.z, px, pz, 0.2)) {
-          e.chargeT = 0.5;
+        } else if (
+          e.phase2 &&
+          e.dashCd <= 0 &&
+          e.slamT <= 0 &&
+          e.chargeT <= 0 &&
+          dist > 4.0 &&
+          dist < 26 &&
+          !segmentBlocked(e.pos.x, e.pos.z, px, pz, 0.2)
+        ) {
+          e.dashWindT = 0.6;
+          e.dashCd = Math.max(e.dashCd, 1.0);
+          e.telegraph = 0;
         }
-      } else if (spitter) {
-        // --- spit glob from the throat sac
+
+        if (e.dashT <= 0 && e.dashWindT <= 0) {
+          // --- boss slam
+          if (e.slamT > 0) {
+            e.slamT -= dt;
+            e.telegraph = clamp(1 - e.slamT / 0.55, 0, 1);
+            if (e.slamT <= 0) {
+              e.telegraph = 0;
+              e.slamCd = 3.4;
+              e.armKick = 1;
+              const fxFloor = this.tmpA.set(e.pos.x, 0.15, e.pos.z);
+              this.effects.shockwave(fxFloor, e.fxColor, 9.5);
+              this.audio.kill(true);
+              this.host.shake(0.85);
+              if (dist < 7.2 && playerFeet.y < 0.9) {
+                this.host.hurtPlayer(24 * e.dmgMul, e.pos);
+              }
+            }
+          } else if (e.slamCd <= 0 && dist < 5.0 && e.chargeT <= 0) {
+            e.slamT = 0.55;
+          }
+
+          // --- fan volley
+          if (e.chargeT > 0) {
+            e.chargeT -= dt;
+            e.telegraph = clamp(1 - e.chargeT / 0.5, 0, 1);
+            if (e.chargeT <= 0) {
+              e.telegraph = 0;
+              e.armKick = 1;
+              e.shootCd = rand(2.4, 3.1) / speedMul;
+              const target = this.tmpC.set(px + this.playerVel.x * 0.18, chestY, pz + this.playerVel.z * 0.18);
+              const muzzles = e.parts.muzzles;
+              const shoulderL = muzzles[0]!;
+              const shoulderR = muzzles[1]!;
+              const base = shoulderL.getWorldPosition(this.tmpA);
+              const baseDir = this.tmpB.copy(target).sub(base).normalize();
+              const fan = 5;
+              for (let k = 0; k < fan; k++) {
+                const ang = (k - (fan - 1) / 2) * 0.115;
+                const cs = Math.cos(ang);
+                const sn = Math.sin(ang);
+                // rotate around Y
+                const dir = this.fanDir.set(baseDir.x * cs - baseDir.z * sn, baseDir.y, baseDir.x * sn + baseDir.z * cs);
+                const mz = k % 2 === 0 ? shoulderL : shoulderR;
+                const origin = mz.getWorldPosition(this.fanOrigin);
+                dir.x += randBell() * 0.012;
+                dir.normalize();
+                this.spawnProjectile(origin, dir, 13.5, 13 * e.dmgMul, this.goreBoltColor, 0.16, 1.75);
+              }
+              this.effects.flash(base, this.flashBlaze, 2.4, 0.12);
+              this.audio.enemyShoot();
+            }
+          } else if (e.shootCd <= 0 && e.slamT <= 0 && !segmentBlocked(e.pos.x, e.pos.z, px, pz, 0.2)) {
+            e.chargeT = 0.5;
+          }
+        }
+      } else if (screamer) {
+        // --- piercing scream: wind-up telegraph, then pulls nearby infected to the noise
         if (e.chargeT > 0) {
           e.chargeT -= dt;
-          e.telegraph = clamp(1 - e.chargeT / 0.36, 0, 1);
+          e.telegraph = clamp(1 - e.chargeT / 0.9, 0, 1);
           if (e.chargeT <= 0) {
             e.telegraph = 0;
             e.armKick = 1;
-            e.shootCd = rand(1.45, 2.25) / speedMul;
-            const target = this.tmpC.set(px + this.playerVel.x * 0.2, chestY + rand(-0.15, 0.1), pz + this.playerVel.z * 0.2);
-            this.fireBolt(e, e.parts.muzzles[0]!, target, 13, 10 * e.dmgMul, 0.032, 0.115);
+            e.shootCd = rand(5.0, 7.0) / Math.max(0.8, speedMul);
+            this.hearNoise(e.pos.x, e.pos.z, 28);
+            this.effects.explode(this.tmpA.set(e.pos.x, 1.1 * e.modelScale, e.pos.z), 0.55, this.sporeColor, false);
+            this.effects.ring(this.tmpA.set(e.pos.x, 1.0, e.pos.z), e.fxColor, {
+              from: 0.4,
+              to: 4.5,
+              life: 0.5,
+              strength: 1.1,
+              vertical: true,
+              face: this.tmpB.set(px, 1.0, pz),
+            });
           }
-        } else if (e.shootCd <= 0 && e.slamT <= 0 && dist < 30 && !segmentBlocked(e.pos.x, e.pos.z, px, pz, 0.2)) {
-          e.chargeT = 0.36;
+        } else if (e.shootCd <= 0 && e.slamT <= 0) {
+          e.chargeT = 0.9;
+          e.telegraph = 0;
+          this.audio.waveStart();
         }
       }
 
@@ -1439,13 +1888,40 @@ export class EnemyManager {
       if (e.telegraph > 0.02) {
         e.chargeSprite.visible = true;
         e.chargeMat.opacity = e.telegraph * 0.98;
-        const cs = (heavy ? 1.8 : spitter ? 1.15 : 0.9) * (0.5 + e.telegraph * 0.9);
+        const cs = (heavy ? 1.8 : spitter ? 1.15 : screamer ? 1.3 : bloater ? 1.2 : 0.9) * (0.5 + e.telegraph * 0.9);
         e.chargeSprite.scale.setScalar(cs);
       } else if (e.chargeSprite.visible) {
         e.chargeSprite.visible = false;
       }
 
       this.updateGlow(e, 1);
+    }
+
+    // lingering bloater spore clouds: visual puffs + damage tick every 0.5s
+    for (let i = this.sporeZones.length - 1; i >= 0; i--) {
+      const z = this.sporeZones[i]!;
+      z.life -= dt;
+      if (z.life <= 0) {
+        this.sporeZones.splice(i, 1);
+        continue;
+      }
+      z.tick -= dt;
+      z.puffT -= dt;
+      if (z.puffT <= 0) {
+        z.puffT = 0.8;
+        this.effects.explode(
+          this.tmpA.set(z.x + rand(-1, 1) * z.r * 0.45, 0.45 + rand(0, 0.4), z.z + rand(-1, 1) * z.r * 0.45),
+          0.32,
+          z.color,
+          false,
+        );
+      }
+      if (z.tick <= 0) {
+        if (Math.hypot(playerFeet.x - z.x, playerFeet.z - z.z) <= z.r && playerFeet.y < 2.2) {
+          this.host.hurtPlayer(3, this.tmpA.set(z.x, 0.4, z.z));
+        }
+        z.tick = 0.5;
+      }
     }
 
     // separation between active enemies

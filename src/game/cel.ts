@@ -8,8 +8,9 @@ import * as THREE from 'three';
  * Inspector-style tweaks (all uniforms on the returned ShaderMaterial):
  * - uShadowThreshold / uShadowSoftness: shadow terminator position / sharpness.
  *   Lower threshold = more of the model stays lit; smaller softness = harder step.
- * - uShadowColor: teal tint multiplied into the base colour in shadow
- *   (default ~(0.42, 0.6, 0.6)); lower = darker/cooler shadow side.
+ * - uShadowColor / uShadowMix / uShadowDarken: shadow colour = base colour
+ *   mixed toward this teal (uShadowMix 0..1), then scaled by uShadowDarken.
+ *   Raise uShadowDarken (or lower uShadowMix) if shadows crush to black.
  * - uRimColor / uRimStrength / uRimPower: emerald rim tint, intensity, and falloff
  *   (higher power = thinner rim hugging the silhouette).
  * - uRimDir: secondary light direction; the rim is masked to the surface side
@@ -22,8 +23,10 @@ import * as THREE from 'three';
 
 export interface CelOptions {
   baseColor?: number;
-  /** Teal multiplier applied to the base colour on the shadow side. */
+  /** Absolute teal the base colour mixes toward on the shadow side. */
   shadowColor?: THREE.ColorRepresentation;
+  shadowMix?: number;
+  shadowDarken?: number;
   lightDir?: THREE.Vector3;
   shadowThreshold?: number;
   shadowSoftness?: number;
@@ -39,9 +42,10 @@ export interface CelOptions {
 // Moon key light direction (toward the light), matching world.ts SUN_OFFSET.
 const DEFAULT_LIGHT_DIR = new THREE.Vector3(-18, 24, -34).normalize();
 const DEFAULT_RIM_DIR = new THREE.Vector3(0.65, 0.3, 0.45).normalize();
-// Shadow is a teal multiplier on the base colour (not an absolute colour), so
-// the unlit side stays readable — cool, desaturated dark teal vs. the lit base.
-const DEFAULT_SHADOW_TINT = new THREE.Color(0.42, 0.6, 0.6);
+// Shadow tones: the base colour is mixed toward this cool desaturated teal in
+// shadow (uShadowMix) and scaled by uShadowDarken, so dark bases stay readable
+// instead of crushing to black while the hue shifts cold/teal.
+const DEFAULT_SHADOW_TEAL = new THREE.Color(0x16424a);
 
 let sharedHatch: THREE.Texture | null = null;
 
@@ -87,6 +91,8 @@ const celVert = /* glsl */ `
 const celFrag = /* glsl */ `
   uniform vec3 uBaseColor;
   uniform vec3 uShadowColor;
+  uniform float uShadowMix;
+  uniform float uShadowDarken;
   uniform vec3 uLightDir;
   uniform float uShadowThreshold;
   uniform float uShadowSoftness;
@@ -108,14 +114,16 @@ const celFrag = /* glsl */ `
     vec3 L = normalize(uLightDir);
     vec3 V = normalize(cameraPosition - vWorldPos);
 
-    // Stepped two-tone cel shading: hard smoothstep band on N·L; shadow side
-    // keeps the base hue crushed through a cool desaturated teal tint.
+    // Stepped two-tone cel shading: hard smoothstep band on N·L; the shadow
+    // side is the base colour mixed toward cool teal and darkened — readable,
+    // desaturated, never pure black.
     float ndl = dot(N, L);
     float lit = smoothstep(
       uShadowThreshold - uShadowSoftness,
       uShadowThreshold + uShadowSoftness,
       ndl);
-    vec3 col = mix(uBaseColor * uShadowColor, uBaseColor, lit);
+    vec3 shadowCol = mix(uBaseColor, uShadowColor, uShadowMix) * uShadowDarken;
+    vec3 col = mix(shadowCol, uBaseColor, lit);
 
     // Cross-hatching blended into the shadow mask; the perpendicular pass
     // fades in as shadow deepens. Matte only — no specular term anywhere.
@@ -143,7 +151,9 @@ export function createCelMaterial(opts: CelOptions = {}): THREE.ShaderMaterial {
     THREE.UniformsLib.fog,
     {
       uBaseColor: { value: new THREE.Color(opts.baseColor ?? 0xffffff) },
-      uShadowColor: { value: new THREE.Color(opts.shadowColor ?? DEFAULT_SHADOW_TINT) },
+      uShadowColor: { value: new THREE.Color(opts.shadowColor ?? DEFAULT_SHADOW_TEAL) },
+      uShadowMix: { value: opts.shadowMix ?? 0.45 },
+      uShadowDarken: { value: opts.shadowDarken ?? 0.85 },
       uLightDir: { value: (opts.lightDir ?? DEFAULT_LIGHT_DIR).clone() },
       uShadowThreshold: { value: opts.shadowThreshold ?? 0.05 },
       uShadowSoftness: { value: opts.shadowSoftness ?? 0.08 },

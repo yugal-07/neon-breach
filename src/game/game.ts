@@ -1,22 +1,29 @@
 import * as THREE from 'three';
 import { AnimePass } from './anime';
 import { AudioEngine } from './audio';
-import { BUILDINGS, raycastCity, resolveCircle } from './city';
+import { BUILDINGS, raycastCity, resolveCircle, spawnPointAround } from './city';
 import {
   ARENA,
+  BEST_CAMPAIGN_KEY,
+  BEST_ENDLESS_KEY,
   BEST_KEY,
   COMBO_WINDOW,
   DASH,
   DISTRICTS,
+  FOV_KEY,
   getWave,
+  INVERT_KEY,
   MAX_COMBO,
+  MUSIC_KEY,
   OVERDRIVE,
   PLAYER,
+  PROGRESS_KEY,
   QUALITY,
   QUALITY_KEY,
   SCORE,
   SENS_KEY,
-  VOL_KEY,
+  SFX_KEY,
+  SHAKE_KEY,
   WAVES,
   WEAPON,
   WEAPON_ORDER,
@@ -30,13 +37,33 @@ import {
 } from './constants';
 import { Effects } from './effects';
 import { EnemyManager, type Enemy, type EnemyKind } from './enemies';
-import { PICKUP_HEAL, Pickups, type PickupKind } from './pickups';
+import { PICKUP_HEAL, PICKUP_LIFETIME, Pickups, type PickupKind } from './pickups';
 import { createGlowTexture } from './textures';
 import { clamp, damp, formatScore, formatTime, lerp, rand, randBell } from './utils';
 import { Weapon } from './weapon';
 import { createWorld, type World } from './world';
 
-type GameState = 'menu' | 'playing' | 'paused' | 'over';
+type GameState = 'menu' | 'playing' | 'paused' | 'over' | 'draft';
+
+type UpgradeId = 'damage' | 'fireRate' | 'reload' | 'speed' | 'dashCd' | 'maxHp' | 'magnet' | 'combo';
+
+interface UpgradeDef {
+  id: UpgradeId;
+  label: string;
+  desc: string;
+}
+
+const UPGRADES: UpgradeDef[] = [
+  { id: 'damage', label: '+15% DAMAGE', desc: 'All weapon damage increased.' },
+  { id: 'fireRate', label: '+12% FIRE RATE', desc: 'Weapons cycle faster.' },
+  { id: 'reload', label: '-20% RELOAD TIME', desc: 'Magazines refill faster.' },
+  { id: 'speed', label: '+8% MOVE SPEED', desc: 'Sprint and walk faster.' },
+  { id: 'dashCd', label: '-30% DASH COOLDOWN', desc: 'Dash recovers quicker.' },
+  { id: 'maxHp', label: '+25 MAX HP', desc: 'Suit integrity expanded; heals 25 now.' },
+  { id: 'magnet', label: '2x PICKUP MAGNET', desc: 'Pickup pull radius doubled.' },
+  { id: 'combo', label: '+2s COMBO WINDOW', desc: 'Kill chains stay alive longer.' },
+];
+const UPGRADE_MAP: Record<UpgradeId, UpgradeDef> = Object.fromEntries(UPGRADES.map((u) => [u.id, u])) as Record<UpgradeId, UpgradeDef>;
 
 const pad2 = (n: number): string => Math.max(0, Math.floor(n)).toString().padStart(2, '0');
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -130,9 +157,26 @@ export class Game {
   private jumpBuffer = 0;
   private playerSpeed = 0;
   private sens = 1;
+  private fovSetting: number = WEAPON.HIP_FOV;
+  private invertY = false;
+  private shakeEnabled = true;
   private recoilPitch = 0;
   private recoilYaw = 0;
   private shakeAmt = 0;
+  private meleeCd = 0;
+  private maxHp: number = PLAYER.MAX_HP;
+  private upgrades = {
+    damage: 1,
+    fireRate: 1,
+    reload: 1,
+    speed: 1,
+    dashCd: 1,
+    maxHpBonus: 0,
+    magnet: 1,
+    comboWindow: 0,
+  };
+  private draftChoices: UpgradeId[] = [];
+  private upgradeCharges = 0;
   private landDip = 0;
   private dmgFlash = 0;
   private dread = 0.15;
@@ -153,12 +197,23 @@ export class Game {
 
   // waves / stats
   private stats = { score: 0, kills: 0, critKills: 0, shots: 0, hits: 0, bestCombo: 1, damageTaken: 0, time: 0 };
-  private bestScore = 0;
+  private bestCampaign = 0;
+  private bestEndless = 0;
+  private savedProgress: number[] = [];
   private waveIndex = -1;
   private waveActive = false;
+  private waveTotal = 0;
+  private hordeTriggered = false;
   private toSpawn: EnemyKind[] = [];
   private spawnTimer = 0;
   private intermission = 0;
+  private supplyTimer = 35;
+  private supplyLife = 0;
+  private supplyAge = 0;
+  private supplyX = 0;
+  private supplyZ = 0;
+  private readonly supplyPillar: THREE.Sprite;
+  private readonly supplyPillarMat: THREE.SpriteMaterial;
   private pendingVictory = false;
   private districtStates: BeaconState[] = ['available', 'available', 'available', 'available', 'locked'];
   private activeDistrict = -1;
@@ -176,7 +231,6 @@ export class Game {
   private bannerT = 0;
   private noticeT = 0;
   private hitT = 0;
-  private hintFaded = false;
 
   // scratch
   private readonly tmpDir = new THREE.Vector3();
@@ -232,6 +286,18 @@ export class Game {
     };
     for (const id of WEAPON_ORDER) this.arsenal[id].group.visible = false;
     this.pickups = new Pickups(this.scene, this.glowTex);
+    this.supplyPillarMat = new THREE.SpriteMaterial({
+      map: this.glowTex,
+      color: new THREE.Color(0.55, 1.9, 2.2),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.supplyPillar = new THREE.Sprite(this.supplyPillarMat);
+    this.supplyPillar.scale.set(2.6, 22, 1);
+    this.supplyPillar.visible = false;
+    this.scene.add(this.supplyPillar);
     this.enemies = new EnemyManager(this.scene, this.effects, this.audio, this.glowTex, {
       hurtPlayer: (amount, from) => this.hurtPlayer(amount, from),
       onKilled: (e, crit) => this.onEnemyKilled(e, crit),
@@ -297,14 +363,18 @@ export class Game {
       dashFill: $('dash-fill'),
       buffOverdrive: $('buff-overdrive'),
       buffTimer: $('buff-timer'),
+      upgradeChip: $('upgrade-chip'),
+      btnUpgrade: $('btn-upgrade'),
       score: $('score'),
       combo: $('combo'),
       fps: $('fps'),
       qualityTag: $('quality-tag'),
       damageVignette: $('damage-vignette'),
+      hitDir: $('hit-dir'),
       scopeOverlay: $('scope-overlay'),
-      controlsHint: $('controls-hint'),
       menuBest: $('menu-best'),
+      draft: $('draft'),
+      draftChoices: $('draft-choices'),
       endModal: document.querySelector('.end-modal') as HTMLElement,
       endKicker: $('end-kicker'),
       endTitle: $('end-title'),
@@ -321,9 +391,18 @@ export class Game {
       ammoPanel: document.querySelector('.ammo') as HTMLElement,
       sensRange: $<HTMLInputElement>('sens-range'),
       sensValue: $('sens-value'),
-      volRange: $<HTMLInputElement>('vol-range'),
-      volValue: $('vol-value'),
+      fovRange: $<HTMLInputElement>('fov-range'),
+      fovValue: $('fov-value'),
+      musicRange: $<HTMLInputElement>('music-range'),
+      musicValue: $('music-value'),
+      sfxRange: $<HTMLInputElement>('sfx-range'),
+      sfxValue: $('sfx-value'),
+      invertY: $<HTMLInputElement>('invert-y'),
+      invertYValue: $('invert-y-value'),
+      shakeToggle: $<HTMLInputElement>('shake-toggle'),
+      shakeValue: $('shake-value'),
       btnStart: $('btn-start'),
+      btnContinue: $('btn-continue'),
       btnResume: $('btn-resume'),
       btnRestartPause: $('btn-restart-pause'),
       btnQuit: $('btn-quit'),
@@ -366,21 +445,47 @@ export class Game {
 
     // ---- persisted settings
     try {
-      this.bestScore = Number(localStorage.getItem(BEST_KEY)) || 0;
+      this.bestCampaign = Number(localStorage.getItem(BEST_CAMPAIGN_KEY)) || 0;
+      this.bestEndless = Number(localStorage.getItem(BEST_ENDLESS_KEY)) || 0;
+      const legacyBest = Number(localStorage.getItem(BEST_KEY)) || 0;
+      if (legacyBest > this.bestCampaign) {
+        this.bestCampaign = legacyBest;
+        localStorage.setItem(BEST_CAMPAIGN_KEY, String(this.bestCampaign));
+      }
+      localStorage.removeItem(BEST_KEY);
+
       const q = localStorage.getItem(QUALITY_KEY) as QualityName | null;
       if (q && QUALITY[q]) this.quality = QUALITY[q];
       const s = Number(localStorage.getItem(SENS_KEY));
       if (Number.isFinite(s) && s >= 0.3 && s <= 2.5) this.sens = s;
-      const rawVol = localStorage.getItem(VOL_KEY);
-      const v = rawVol === null ? NaN : Number(rawVol);
-      if (Number.isFinite(v) && v >= 0 && v <= 100) this.audio.setVolume(v / 100);
+      const rawMusic = localStorage.getItem(MUSIC_KEY);
+      const music = rawMusic === null ? NaN : Number(rawMusic);
+      if (Number.isFinite(music) && music >= 0 && music <= 100) this.audio.setMusicVolume(music / 100);
+      const rawSfx = localStorage.getItem(SFX_KEY);
+      const sfx = rawSfx === null ? NaN : Number(rawSfx);
+      if (Number.isFinite(sfx) && sfx >= 0 && sfx <= 100) this.audio.setSfxVolume(sfx / 100);
+      const rawFov = localStorage.getItem(FOV_KEY);
+      const fov = rawFov === null ? NaN : Number(rawFov);
+      if (Number.isFinite(fov) && fov >= 70 && fov <= 100) this.fovSetting = fov;
+      const inv = localStorage.getItem(INVERT_KEY);
+      if (inv !== null) this.invertY = inv === '1';
+      const shk = localStorage.getItem(SHAKE_KEY);
+      if (shk !== null) this.shakeEnabled = shk !== '0';
+      const rawProgress = localStorage.getItem(PROGRESS_KEY);
+      if (rawProgress) {
+        const parsed = JSON.parse(rawProgress) as unknown;
+        if (Array.isArray(parsed)) {
+          this.savedProgress = parsed.filter((n): n is number => typeof n === 'number' && n >= 0 && n < 4);
+        }
+      }
     } catch {
       /* storage unavailable — defaults are fine */
     }
 
-    this.el.menuBest.textContent = formatScore(this.bestScore);
+    this.el.menuBest.textContent = formatScore(Math.max(this.bestCampaign, this.bestEndless));
     this.setupSettingsUi();
     this.bindInput();
+    this.updateContinueButton();
     this.applyQuality(this.quality.name, false);
     this.onResize();
   }
@@ -412,22 +517,37 @@ export class Game {
 
   private setupSettingsUi(): void {
     const el = this.el;
-    const savedVol = (() => {
+    const readPercent = (key: string, fallback: number): number => {
       try {
-        const raw = localStorage.getItem(VOL_KEY);
+        const raw = localStorage.getItem(key);
         const v = raw === null ? NaN : Number(raw);
-        return Number.isFinite(v) && v >= 0 && v <= 100 ? v : 70;
+        return Number.isFinite(v) && v >= 0 && v <= 100 ? v : fallback;
       } catch {
-        return 70;
+        return fallback;
       }
-    })();
+    };
+    const music = readPercent(MUSIC_KEY, 50);
+    const sfx = readPercent(SFX_KEY, 90);
 
     el.sensRange.value = String(this.sens);
     el.sensValue.textContent = this.sens.toFixed(2);
     el.sensRange.style.setProperty('--p', `${((this.sens - 0.3) / (2.5 - 0.3)) * 100}%`);
-    el.volRange.value = String(savedVol);
-    el.volValue.textContent = String(savedVol);
-    el.volRange.style.setProperty('--p', `${savedVol}%`);
+
+    el.fovRange.value = String(this.fovSetting);
+    el.fovValue.textContent = String(Math.round(this.fovSetting));
+    el.fovRange.style.setProperty('--p', `${((this.fovSetting - 70) / 30) * 100}%`);
+
+    el.musicRange.value = String(music);
+    el.musicValue.textContent = String(Math.round(music));
+    el.musicRange.style.setProperty('--p', `${music}%`);
+    el.sfxRange.value = String(sfx);
+    el.sfxValue.textContent = String(Math.round(sfx));
+    el.sfxRange.style.setProperty('--p', `${sfx}%`);
+
+    el.invertY.checked = this.invertY;
+    el.invertYValue.textContent = this.invertY ? 'ON' : 'OFF';
+    el.shakeToggle.checked = this.shakeEnabled;
+    el.shakeValue.textContent = this.shakeEnabled ? 'ON' : 'OFF';
 
     el.sensRange.addEventListener('input', () => {
       this.sens = clamp(parseFloat(el.sensRange.value) || 1, 0.3, 2.5);
@@ -439,14 +559,55 @@ export class Game {
         /* ignore */
       }
     });
-    el.volRange.addEventListener('input', () => {
-      const v = clamp(parseFloat(el.volRange.value) || 0, 0, 100);
-      el.volValue.textContent = String(Math.round(v));
-      el.volRange.style.setProperty('--p', `${v}%`);
-      this.audio.unlock();
-      this.audio.setVolume(v / 100);
+    el.fovRange.addEventListener('input', () => {
+      this.fovSetting = clamp(parseFloat(el.fovRange.value) || WEAPON.HIP_FOV, 70, 100);
+      el.fovValue.textContent = String(Math.round(this.fovSetting));
+      el.fovRange.style.setProperty('--p', `${((this.fovSetting - 70) / 30) * 100}%`);
       try {
-        localStorage.setItem(VOL_KEY, String(v));
+        localStorage.setItem(FOV_KEY, String(this.fovSetting));
+      } catch {
+        /* ignore */
+      }
+    });
+    el.musicRange.addEventListener('input', () => {
+      const v = clamp(parseFloat(el.musicRange.value) || 0, 0, 100);
+      el.musicValue.textContent = String(Math.round(v));
+      el.musicRange.style.setProperty('--p', `${v}%`);
+      this.audio.unlock();
+      this.audio.setMusicVolume(v / 100);
+      try {
+        localStorage.setItem(MUSIC_KEY, String(v));
+      } catch {
+        /* ignore */
+      }
+    });
+    el.sfxRange.addEventListener('input', () => {
+      const v = clamp(parseFloat(el.sfxRange.value) || 0, 0, 100);
+      el.sfxValue.textContent = String(Math.round(v));
+      el.sfxRange.style.setProperty('--p', `${v}%`);
+      this.audio.unlock();
+      this.audio.setSfxVolume(v / 100);
+      try {
+        localStorage.setItem(SFX_KEY, String(v));
+      } catch {
+        /* ignore */
+      }
+    });
+    el.invertY.addEventListener('change', () => {
+      this.invertY = el.invertY.checked;
+      el.invertYValue.textContent = this.invertY ? 'ON' : 'OFF';
+      try {
+        localStorage.setItem(INVERT_KEY, this.invertY ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+    });
+    el.shakeToggle.addEventListener('change', () => {
+      this.shakeEnabled = el.shakeToggle.checked;
+      el.shakeValue.textContent = this.shakeEnabled ? 'ON' : 'OFF';
+      if (!this.shakeEnabled) this.shakeAmt = 0;
+      try {
+        localStorage.setItem(SHAKE_KEY, this.shakeEnabled ? '1' : '0');
       } catch {
         /* ignore */
       }
@@ -556,6 +717,20 @@ export class Game {
         }
         return;
       }
+      if (this.state === 'draft') {
+        if (!e.repeat && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3')) {
+          e.preventDefault();
+          this.chooseUpgrade(Number(e.code.slice(-1)) - 1);
+        }
+        return;
+      }
+      if (this.state === 'paused') {
+        if (!e.repeat && e.code === 'KeyU') {
+          e.preventDefault();
+          this.showUpgradeDraft();
+        }
+        return;
+      }
       if (this.state !== 'playing') return;
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
       this.keys.add(e.code);
@@ -566,6 +741,8 @@ export class Game {
       if (e.code === 'Digit3' && !e.repeat) this.switchWeapon('rail');
       if (e.code === 'KeyQ' && !e.repeat) this.tryDash();
       if (e.code === 'KeyE' && !e.repeat) this.tryActivateBeacon();
+      if (e.code === 'KeyF' && !e.repeat) this.tryMelee();
+      if (e.code === 'KeyU' && !e.repeat) this.showUpgradeDraft();
       if (e.code === 'KeyM' && !e.repeat) {
         const muted = this.audio.toggleMute();
         this.showNotice(muted ? 'AUDIO MUTED' : 'AUDIO ON', true, 1.2);
@@ -598,7 +775,8 @@ export class Game {
       const zoom = lerp(1, 0.6, this.weapon.adsAmount);
       const k = WEAPON.BASE_SENS * this.sens * zoom;
       this.player.yaw -= mx * k;
-      this.player.pitch = clamp(this.player.pitch - my * k, -1.45, 1.45);
+      const pitchSign = this.invertY ? -1 : 1;
+      this.player.pitch = clamp(this.player.pitch - my * k * pitchSign, -1.45, 1.45);
       this.weapon.addSway(mx, my);
     });
 
@@ -630,8 +808,10 @@ export class Game {
       fn();
     };
     el.btnStart.addEventListener('click', ui(() => this.startRun(false)));
+    el.btnContinue.addEventListener('click', ui(() => this.startRun(false, true)));
     el.btnEndless.addEventListener('click', ui(() => this.startRun(true)));
     el.btnResume.addEventListener('click', ui(() => this.resumeFromUi()));
+    el.btnUpgrade.addEventListener('click', ui(() => this.showUpgradeDraft()));
     el.btnRestartPause.addEventListener('click', ui(() => this.startRun(this.endless)));
     el.btnQuit.addEventListener('click', ui(() => this.abortToTitle()));
     el.btnAgain.addEventListener('click', ui(() => this.startRun(this.endless)));
@@ -644,11 +824,18 @@ export class Game {
         this.resumeFromUi();
       }
     });
+    el.draftChoices.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('button[data-index]') as HTMLButtonElement | null;
+      if (!btn) return;
+      e.preventDefault();
+      this.audio.unlock();
+      this.chooseUpgrade(Number(btn.dataset.index));
+    });
   }
 
   // ================================================================== state changes
 
-  startRun(endless = false): void {
+  startRun(endless = false, continueCampaign = false): void {
     const el = this.el;
     this.endless = endless;
     this.audio.unlock();
@@ -669,6 +856,28 @@ export class Game {
     el.waypoint.classList.add('hidden');
     el.interact.classList.add('hidden');
     this.resetDistricts(endless);
+    if (!endless) {
+      if (continueCampaign && this.savedProgress.length > 0) {
+        for (let i = 0; i < 4; i++) this.setDistrictState(i, this.savedProgress.includes(i) ? 'cleared' : 'available');
+        const allOuter = [0, 1, 2, 3].every((i) => this.savedProgress.includes(i));
+        this.setDistrictState(4, allOuter ? 'available' : 'locked');
+      } else if (this.savedProgress.length > 0) {
+        this.savedProgress = [];
+        this.saveProgress();
+      }
+    }
+
+    this.upgrades = {
+      damage: 1,
+      fireRate: 1,
+      reload: 1,
+      speed: 1,
+      dashCd: 1,
+      maxHpBonus: 0,
+      magnet: 1,
+      comboWindow: 0,
+    };
+    this.maxHp = PLAYER.MAX_HP;
 
     const p = this.player;
     p.pos.set(WORLD.SPAWN_X, 0, WORLD.SPAWN_Z);
@@ -676,7 +885,7 @@ export class Game {
     p.yaw = WORLD.SPAWN_YAW;
     p.pitch = 0;
     p.onGround = true;
-    p.hp = PLAYER.MAX_HP;
+    p.hp = this.maxHp;
     p.lastHurt = -99;
     p.bobT = 0;
     p.stepT = 0;
@@ -690,6 +899,7 @@ export class Game {
     this.recoilPitch = 0;
     this.recoilYaw = 0;
     this.shakeAmt = 0;
+    this.meleeCd = 0;
     this.landDip = 0;
     this.dmgFlash = 0;
     this.dread = 0.15;
@@ -711,14 +921,21 @@ export class Game {
     this.noticeT = 0;
     this.bannerT = 0;
     this.endT = 0;
-    this.hintFaded = false;
     this.stats = { score: 0, kills: 0, critKills: 0, shots: 0, hits: 0, bestCombo: 1, damageTaken: 0, time: 0 };
     this.waveIndex = -1;
     this.waveActive = false;
+    this.waveTotal = 0;
+    this.hordeTriggered = false;
     this.toSpawn = [];
     this.spawnTimer = 0;
     this.intermission = 0;
     this.pendingVictory = false;
+    this.draftChoices = [];
+    this.upgradeCharges = 0;
+    this.supplyTimer = rand(35, 55);
+    this.supplyLife = 0;
+    this.supplyAge = 0;
+    this.supplyPillar.visible = false;
 
     this.hudCache = {
       ...this.hudCache,
@@ -745,21 +962,25 @@ export class Game {
     el.killFeed.replaceChildren();
     el.waveBanner.classList.remove('show', 'boss', 'clear');
     el.notice.classList.remove('show');
-    el.controlsHint.classList.remove('fade');
     el.bossBar.classList.remove('show');
     el.buffOverdrive.classList.remove('show');
+    el.upgradeChip.classList.remove('show');
+    el.btnUpgrade.classList.add('hidden');
     el.pause.classList.add('hidden');
     el.end.classList.add('hidden');
     el.menu.classList.add('hidden');
+    el.draft.classList.add('hidden');
+    el.hitDir.classList.remove('show');
     el.pause.setAttribute('aria-hidden', 'true');
     el.end.setAttribute('aria-hidden', 'true');
     el.menu.setAttribute('aria-hidden', 'true');
+    el.draft.setAttribute('aria-hidden', 'true');
     el.body.dataset.state = 'playing';
     el.body.dataset.low = 'false';
 
     this.dprScale = 1;
     this.applyDpr();
-    this.camera.fov = WEAPON.HIP_FOV;
+    this.camera.fov = this.fovSetting;
     this.camera.updateProjectionMatrix();
     (document.activeElement as HTMLElement | null)?.blur?.();
 
@@ -778,6 +999,7 @@ export class Game {
     el.pause.classList.remove('hidden');
     el.pause.setAttribute('aria-hidden', 'false');
     el.body.dataset.state = 'paused';
+    this.updateUpgradeOption();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
   }
 
@@ -788,6 +1010,7 @@ export class Game {
     el.pause.classList.add('hidden');
     el.pause.setAttribute('aria-hidden', 'true');
     el.body.dataset.state = 'playing';
+    this.updateUpgradeOption();
     this.lastTime = performance.now();
     this.perfAccum = 0;
     this.perfFrames = 0;
@@ -837,10 +1060,17 @@ export class Game {
     this.el.waveBanner.classList.remove('show', 'boss', 'clear');
     el.notice.classList.remove('show');
     el.bossBar.classList.remove('show');
-    el.buffOverdrive.classList.remove('show');
+    this.el.buffOverdrive.classList.remove('show');
+    this.el.upgradeChip.classList.remove('show');
+    el.btnUpgrade.classList.add('hidden');
     el.waypoint.classList.add('hidden');
     el.interact.classList.add('hidden');
+    el.draft.classList.add('hidden');
+    this.upgradeCharges = 0;
+    el.hitDir.classList.remove('show');
     el.crosshair.classList.remove('hit', 'crit', 'kill', 'ads', 'reloading');
+    this.supplyLife = 0;
+    this.supplyPillar.visible = false;
     this.districtStates = ['available', 'available', 'available', 'available', 'locked'];
     for (let i = 0; i < DISTRICTS.length; i++) this.world.setBeaconState(i, this.districtStates[i]!);
     el.killFeed.replaceChildren();
@@ -849,11 +1079,13 @@ export class Game {
     el.menu.classList.remove('hidden');
     el.pause.setAttribute('aria-hidden', 'true');
     el.end.setAttribute('aria-hidden', 'true');
+    el.draft.setAttribute('aria-hidden', 'true');
     el.menu.setAttribute('aria-hidden', 'false');
     el.body.dataset.state = 'menu';
     el.body.dataset.low = 'false';
-    el.menuBest.textContent = formatScore(this.bestScore);
+    el.menuBest.textContent = formatScore(Math.max(this.bestCampaign, this.bestEndless));
     el.damageVignette.style.opacity = '0';
+    this.updateContinueButton();
     this.lastTime = performance.now();
     this.camera.fov = 48;
     this.camera.updateProjectionMatrix();
@@ -867,33 +1099,53 @@ export class Game {
     this.keys.clear();
     this.firing = false;
     this.aiming = false;
+    this.supplyLife = 0;
+    this.supplyPillar.visible = false;
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     this.audio.end(win);
     for (const id of WEAPON_ORDER) this.arsenal[id].group.visible = false;
     this.el.buffOverdrive.classList.remove('show');
+    this.el.upgradeChip.classList.remove('show');
+    this.el.btnUpgrade.classList.add('hidden');
+    this.upgradeCharges = 0;
 
     const s = this.stats;
     const accuracy = s.shots > 0 ? Math.round((s.hits / s.shots) * 100) : 0;
-    const isBest = s.score > this.bestScore;
+    const prevBest = this.endless ? this.bestEndless : this.bestCampaign;
+    const isBest = s.score > prevBest;
     if (isBest) {
-      this.bestScore = s.score;
-      try {
-        localStorage.setItem(BEST_KEY, String(this.bestScore));
-      } catch {
-        /* ignore */
+      if (this.endless) {
+        this.bestEndless = s.score;
+        try {
+          localStorage.setItem(BEST_ENDLESS_KEY, String(this.bestEndless));
+        } catch {
+          /* ignore */
+        }
+      } else {
+        this.bestCampaign = s.score;
+        try {
+          localStorage.setItem(BEST_CAMPAIGN_KEY, String(this.bestCampaign));
+        } catch {
+          /* ignore */
+        }
       }
     }
+    if (!this.endless && this.savedProgress.length > 0) {
+      this.savedProgress = [];
+      this.saveProgress();
+    }
+    const shownBest = this.endless ? this.bestEndless : this.bestCampaign;
 
     const secured = this.districtStates.filter((st) => st === 'cleared').length;
     el.endKicker.textContent = win ? 'OPERATION COMPLETE' : 'SIGNAL LOST';
     el.endTitle.textContent = win ? 'SECTOR LIBERATED' : 'SUIT FAILURE';
     el.endSub.textContent = win
-      ? 'All five districts are secure. The Brute is down and Sector 09 outlives the dead.'
+      ? 'All five districts are secure. The Rat King is down and Sector 09 outlives the dead.'
       : this.endless
         ? `Endless Siege held for ${pad2(Math.max(1, this.endlessWave + (this.waveActive ? 1 : 0)))} waves. The grid remembers your score.`
         : `You secured ${secured} of ${DISTRICTS.length} districts before the grid went dark.`;
     el.endScore.textContent = formatScore(s.score);
-    el.endBest.textContent = isBest ? 'NEW BEST SCORE' : `BEST ${formatScore(this.bestScore)}`;
+    el.endBest.textContent = isBest ? 'NEW BEST SCORE' : `BEST ${formatScore(shownBest)}`;
     el.endBest.classList.toggle('new', isBest);
     el.endKills.textContent = String(s.kills);
     el.endCrits.textContent = String(s.critKills);
@@ -903,7 +1155,7 @@ export class Game {
     el.endDamage.textContent = String(Math.round(s.damageTaken));
     el.endModal.dataset.result = win ? 'win' : 'lose';
     el.btnEndlessEnd.style.display = this.endless ? 'none' : '';
-    el.menuBest.textContent = formatScore(this.bestScore);
+    el.menuBest.textContent = formatScore(Math.max(this.bestCampaign, this.bestEndless));
     el.bossBar.classList.remove('show');
     el.end.classList.remove('hidden');
     el.end.setAttribute('aria-hidden', 'false');
@@ -914,9 +1166,149 @@ export class Game {
     this.combo = 0;
   }
 
+  private updateContinueButton(): void {
+    this.el.btnContinue.classList.toggle('hidden', this.savedProgress.length === 0);
+  }
+
+  private saveProgress(): void {
+    try {
+      if (this.savedProgress.length > 0) localStorage.setItem(PROGRESS_KEY, JSON.stringify(this.savedProgress));
+      else localStorage.removeItem(PROGRESS_KEY);
+    } catch {
+      /* ignore */
+    }
+    this.updateContinueButton();
+  }
+
+  private updateSupplyPillar(dt: number): void {
+    if (this.supplyLife <= 0) return;
+    this.supplyLife -= dt;
+    this.supplyAge += dt;
+    if (this.supplyLife <= 0 || (this.supplyAge > 0.9 && !this.pickups.hasActiveNear(this.supplyX, this.supplyZ, 3.5))) {
+      this.supplyLife = 0;
+      this.supplyPillar.visible = false;
+      return;
+    }
+    this.supplyPillarMat.opacity = 0.72 + 0.22 * Math.sin(this.elapsed * 3.4);
+    this.supplyPillar.scale.set(2.6 + Math.sin(this.elapsed * 2.1) * 0.35, 22, 1);
+  }
+
+  private spawnSupplyDrop(): void {
+    const p = spawnPointAround(this.player.pos.x, this.player.pos.z, 12, 26, 1.1);
+    const dropPos = new THREE.Vector3(p.x, 0, p.z);
+    this.pickups.spawn(dropPos, 'repair');
+    this.pickups.spawn(dropPos, 'overdrive');
+    this.supplyX = p.x;
+    this.supplyZ = p.z;
+    this.supplyLife = PICKUP_LIFETIME;
+    this.supplyAge = 0;
+    this.supplyTimer = rand(35, 55);
+    this.supplyPillar.position.set(p.x, 10.8, p.z);
+    this.supplyPillarMat.opacity = 0.85;
+    this.supplyPillar.visible = true;
+    const dist = Math.round(Math.hypot(p.x - this.player.pos.x, p.z - this.player.pos.z));
+    this.showNotice(`SUPPLY DROP // ${dist} m`, true, 2.4);
+    this.effects.ring(new THREE.Vector3(p.x, 0.5, p.z), this.colCyan, { from: 0.5, to: 6.5, life: 0.6, strength: 1.2 });
+    this.effects.flash(new THREE.Vector3(p.x, 2.2, p.z), this.colCyan, 3.2, 0.35);
+  }
+
+  private showUpgradeDraft(): void {
+    if ((this.state !== 'playing' && this.state !== 'paused') || this.upgradeCharges <= 0) return;
+    const pool = [...UPGRADES];
+    const picks: UpgradeDef[] = [];
+    while (picks.length < 3 && pool.length > 0) {
+      const idx = Math.floor(Math.random() * pool.length);
+      picks.push(pool.splice(idx, 1)[0]!);
+    }
+    this.draftChoices = picks.map((u) => u.id);
+    const btns = this.el.draftChoices.querySelectorAll<HTMLButtonElement>('button[data-index]');
+    btns.forEach((btn, i) => {
+      const def = picks[i];
+      if (!def) return;
+      const label = btn.querySelector('.btn-label');
+      const desc = btn.querySelector('.draft-desc');
+      if (label) label.textContent = `${i + 1} · ${def.label}`;
+      if (desc) desc.textContent = def.desc;
+    });
+    const el = this.el;
+    this.state = 'draft';
+    this.keys.clear();
+    this.firing = false;
+    this.aiming = false;
+    el.pause.classList.add('hidden');
+    el.pause.setAttribute('aria-hidden', 'true');
+    el.draft.classList.remove('hidden');
+    el.draft.setAttribute('aria-hidden', 'false');
+    el.body.dataset.state = 'paused';
+    this.updateUpgradeOption();
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.lastTime = performance.now();
+  }
+
+  private grantUpgrade(): void {
+    this.upgradeCharges = Math.min(9, this.upgradeCharges + 1);
+    this.updateUpgradeOption();
+    if (this.noticeT <= 0.05) this.showNotice('UPGRADE AVAILABLE // PAUSE + PRESS U', true, 2.8);
+  }
+
+  private updateUpgradeOption(): void {
+    this.el.btnUpgrade.classList.toggle('hidden', this.upgradeCharges <= 0);
+    this.el.upgradeChip.classList.toggle('show', this.upgradeCharges > 0 && this.state === 'playing');
+  }
+
+  private applyUpgrade(id: UpgradeId): void {
+    const u = this.upgrades;
+    switch (id) {
+      case 'damage':
+        u.damage *= 1.15;
+        break;
+      case 'fireRate':
+        u.fireRate *= 1.12;
+        break;
+      case 'reload':
+        u.reload = Math.max(0.4, u.reload * 0.8);
+        break;
+      case 'speed':
+        u.speed *= 1.08;
+        break;
+      case 'dashCd':
+        u.dashCd = Math.max(0.35, u.dashCd * 0.7);
+        break;
+      case 'maxHp':
+        u.maxHpBonus += 25;
+        this.maxHp = PLAYER.MAX_HP + u.maxHpBonus;
+        this.player.hp = Math.min(this.maxHp, this.player.hp + 25);
+        break;
+      case 'magnet':
+        u.magnet *= 2;
+        break;
+      case 'combo':
+        u.comboWindow += 2;
+        break;
+    }
+    this.showNotice(`${UPGRADE_MAP[id].label} ACQUIRED`, true, 1.8);
+  }
+
+  private chooseUpgrade(index: number): void {
+    if (this.state !== 'draft') return;
+    const id = this.draftChoices[index];
+    if (!id) return;
+    this.applyUpgrade(id);
+    this.upgradeCharges = Math.max(0, this.upgradeCharges - 1);
+    this.audio.uiClick();
+    const el = this.el;
+    el.draft.classList.add('hidden');
+    el.draft.setAttribute('aria-hidden', 'true');
+    el.body.dataset.state = 'playing';
+    this.state = 'playing';
+    this.lastTime = performance.now();
+    this.updateUpgradeOption();
+    if (!this.freeMouse) this.requestLock();
+  }
+
   // ================================================================== callbacks
 
-  private hurtPlayer(amount: number, _from: THREE.Vector3): void {
+  private hurtPlayer(amount: number, from: THREE.Vector3): void {
     if (this.state !== 'playing' || this.invulnT > 0) return;
     const p = this.player;
     p.hp -= amount;
@@ -925,6 +1317,22 @@ export class Game {
     this.dmgFlash = clamp(this.dmgFlash + 0.28 + amount / 42, 0, 1);
     this.heartT = Math.min(this.heartT, 0.12);
     this.shakeAmt = Math.min(1.2, this.shakeAmt + 0.2 + amount * 0.008);
+    if (from) {
+      const dx = from.x - p.pos.x;
+      const dz = from.z - p.pos.z;
+      if (Math.hypot(dx, dz) > 0.01) {
+        const sin = Math.sin(p.yaw);
+        const cos = Math.cos(p.yaw);
+        const fwd = -dx * sin - dz * cos;
+        const right = dx * cos - dz * sin;
+        const deg = (Math.atan2(right, fwd) * 180) / Math.PI;
+        const d = this.el.hitDir;
+        d.style.setProperty('--dir', `${deg.toFixed(1)}deg`);
+        d.classList.remove('show');
+        void d.offsetWidth;
+        d.classList.add('show');
+      }
+    }
     this.audio.hurt();
     if (p.hp <= 0) {
       p.hp = 0;
@@ -942,7 +1350,7 @@ export class Game {
       this.el.buffOverdrive.classList.add('show');
       return;
     }
-    this.player.hp = Math.min(PLAYER.MAX_HP, this.player.hp + PICKUP_HEAL);
+    this.player.hp = Math.min(this.maxHp, this.player.hp + PICKUP_HEAL);
     this.audio.pickup();
     this.addFeed('NANITE REPAIR', `+${PICKUP_HEAL} SUIT`, 'crit');
   }
@@ -952,11 +1360,21 @@ export class Game {
     const s = this.stats;
     // combo chain
     this.combo = this.comboT > 0 ? Math.min(MAX_COMBO, this.combo + 1) : 1;
-    this.comboT = COMBO_WINDOW;
+    this.comboT = COMBO_WINDOW + this.upgrades.comboWindow;
     s.bestCombo = Math.max(s.bestCombo, this.combo);
 
     const base =
-      e.kind === 'brute' ? SCORE.brute : e.kind === 'spitter' ? SCORE.spitter : e.kind === 'crawler' ? SCORE.crawler : SCORE.shambler;
+      e.kind === 'brute'
+        ? SCORE.brute
+        : e.kind === 'spitter'
+          ? SCORE.spitter
+          : e.kind === 'screamer'
+            ? SCORE.screamer
+            : e.kind === 'bloater'
+              ? SCORE.bloater
+              : e.kind === 'crawler'
+                ? SCORE.crawler
+                : SCORE.shambler;
     const pts = Math.round(base * (crit ? SCORE.critKillMul : 1) * this.combo);
     s.score += pts;
     s.kills++;
@@ -964,12 +1382,16 @@ export class Game {
 
     const killLabel =
       e.kind === 'brute'
-        ? 'THE BRUTE PUT DOWN'
+        ? 'RAT KING PUT DOWN'
         : e.kind === 'spitter'
-          ? 'SPITTER DOWN'
-          : e.kind === 'crawler'
-            ? 'CRAWLER DOWN'
-            : 'SHAMBLER DOWN';
+          ? 'CLICKER DOWN'
+          : e.kind === 'bloater'
+            ? 'BLOATER POPPED'
+            : e.kind === 'screamer'
+              ? 'SHAMBLER SILENCED'
+              : e.kind === 'crawler'
+                ? 'STALKER DOWN'
+                : 'RUNNER DOWN';
     const label = crit ? `HEADSHOT // ${killLabel}` : killLabel;
     this.addFeed(label, `+${pts}`, e.kind === 'brute' ? 'boss' : crit ? 'crit' : '');
 
@@ -999,7 +1421,7 @@ export class Game {
     if (e.kind === 'brute') {
       this.shakeAmt = Math.min(1.3, this.shakeAmt + 0.6);
       this.slowT = Math.max(this.slowT, 0.55);
-      this.showNotice('BRUTE DOWN', false, 2.4);
+      this.showNotice('RAT KING DOWN', false, 2.4);
       // leave a cluster of cores
       this.pickups.spawn(e.pos, 'repair');
       this.pickups.spawn(e.pos, 'repair');
@@ -1008,6 +1430,12 @@ export class Game {
     } else if (e.kind === 'spitter') {
       if (Math.random() < 0.2) this.pickups.spawn(e.pos, 'repair');
       if (Math.random() < 0.11) this.pickups.spawn(e.pos, 'overdrive');
+    } else if (e.kind === 'screamer') {
+      if (Math.random() < 0.25) this.pickups.spawn(e.pos, 'repair');
+      if (Math.random() < 0.14) this.pickups.spawn(e.pos, 'overdrive');
+    } else if (e.kind === 'bloater') {
+      if (Math.random() < 0.22) this.pickups.spawn(e.pos, 'repair');
+      if (Math.random() < 0.12) this.pickups.spawn(e.pos, 'overdrive');
     } else if (e.kind === 'crawler') {
       if (Math.random() < 0.08) this.pickups.spawn(e.pos, 'repair');
       if (Math.random() < 0.14) this.pickups.spawn(e.pos, 'overdrive');
@@ -1060,7 +1488,7 @@ export class Game {
     this.dashDirX = dx;
     this.dashDirZ = dz;
     this.dashT = DASH.TIME;
-    this.dashCd = DASH.COOLDOWN;
+    this.dashCd = DASH.COOLDOWN * this.upgrades.dashCd;
     this.invulnT = DASH.INVULN;
     this.dashKick = 1;
     p.vel.x = dx * DASH.SPEED;
@@ -1091,11 +1519,33 @@ export class Game {
     this.shakeAmt = Math.min(1, this.shakeAmt + 0.1);
   }
 
+  private tryMelee(): void {
+    if (this.state !== 'playing' || this.meleeCd > 0) return;
+    const p = this.player;
+    this.meleeCd = 0.9;
+    const hits = this.enemies.meleeShove(p.pos.x, p.pos.z, p.yaw);
+    this.audio.zap();
+    const fxPos = this.tmpMuzzle.set(p.pos.x - Math.sin(p.yaw) * 1.15, p.pos.y + 1.15, p.pos.z - Math.cos(p.yaw) * 1.15);
+    this.effects.flash(fxPos, this.colCyan, hits > 0 ? 1.5 : 0.9, 0.1);
+    this.effects.burst(fxPos, this.colCyan, hits > 0 ? 8 : 4, {
+      speed: 4.5,
+      life: 0.24,
+      size: 0.07,
+      gravity: 3,
+      drag: 3,
+      dir: this.tmpDir.set(-Math.sin(p.yaw), 0.1, -Math.cos(p.yaw)),
+      cone: 0.8,
+    });
+    this.shakeAmt = Math.min(1, this.shakeAmt + (hits > 0 ? 0.14 : 0.05));
+    if (hits > 0) this.showHitmarker(false, false);
+  }
+
   private shoot(): void {
     const w = this.weapon;
     const def = w.def;
     const over = this.overdriveT > 0;
-    if (!w.fire(over ? OVERDRIVE.RATE_MUL : 1)) return;
+    if (!w.fire((over ? OVERDRIVE.RATE_MUL : 1) * this.upgrades.fireRate)) return;
+    this.enemies.hearNoise(this.player.pos.x, this.player.pos.z, 26);
     const s = this.stats;
     s.shots++;
     const ads = w.adsAmount;
@@ -1106,7 +1556,7 @@ export class Game {
     this.camera.getWorldDirection(this.tmpBase);
     const moveSpread = (this.playerSpeed > 1 ? def.moveSpread : 0) * (this.player.onGround ? 1 : 1.7) * (1 - ads * 0.55);
     const spread = lerp(def.hipSpread, def.adsSpread, ads) + w.bloom * 0.85 + moveSpread;
-    const dmgMul = over ? OVERDRIVE.DAMAGE_MUL : 1;
+    const dmgMul = (over ? OVERDRIVE.DAMAGE_MUL : 1) * this.upgrades.damage;
     let anyHit = false;
     let anyCrit = false;
     let anyKill = false;
@@ -1218,6 +1668,7 @@ export class Game {
     }
 
     this.dashCd = Math.max(0, this.dashCd - dt);
+    this.meleeCd = Math.max(0, this.meleeCd - dt);
     this.invulnT = Math.max(0, this.invulnT - dt);
 
     const shift = k.has('ShiftLeft') || k.has('ShiftRight');
@@ -1225,6 +1676,7 @@ export class Game {
     this.sprinting = shift && forward > 0 && wl > 0 && p.onGround && !this.aiming && !this.firing && this.dashT <= 0;
     let maxSpeed: number = this.sprinting ? PLAYER.SPRINT_SPEED : PLAYER.WALK_SPEED;
     if (this.aiming) maxSpeed = PLAYER.ADS_SPEED;
+    maxSpeed *= this.upgrades.speed;
     maxSpeed *= lerp(1, 0.72, adsAmt > 0 && !this.aiming ? 1 : 0);
 
     if (this.dashT > 0) {
@@ -1296,8 +1748,11 @@ export class Game {
     const cam = this.camera;
     const adsAmt = this.weapon.adsAmount;
     this.dashKick = damp(this.dashKick, 0, 7, dt);
+    const fovOffset = this.fovSetting - WEAPON.HIP_FOV;
     const fovTarget =
-      lerp(WEAPON.HIP_FOV, this.weapon.def.adsFov, adsAmt) + 5 * this.sprintFovT * (1 - adsAmt) + this.dashKick * 9 * (1 - adsAmt);
+      lerp(WEAPON.HIP_FOV + fovOffset, this.weapon.def.adsFov, adsAmt) +
+      5 * this.sprintFovT * (1 - adsAmt) +
+      this.dashKick * 9 * (1 - adsAmt);
     cam.fov = damp(cam.fov, fovTarget, 13, dt);
     cam.updateProjectionMatrix();
     this.effects.setViewport(this.bufferH, cam.fov);
@@ -1311,7 +1766,7 @@ export class Game {
     this.recoilYaw = damp(this.recoilYaw, 0, 7.5, dt);
 
     const t = this.elapsed;
-    const sh = this.shakeAmt;
+    const sh = this.shakeAmt * (this.shakeEnabled ? 1 : 0);
     const shakeX = (Math.sin(t * 67.3) + Math.sin(t * 41.7) * 0.6) * 0.018 * sh;
     const shakeY = (Math.sin(t * 73.1 + 1.3) + Math.sin(t * 47.9) * 0.6) * 0.018 * sh;
     const shakeR = Math.sin(t * 59.7) * 0.025 * sh;
@@ -1388,6 +1843,8 @@ export class Game {
     const queue: EnemyKind[] = [];
     for (let k = 0; k < w.spitters; k++) queue.push('spitter');
     for (let k = 0; k < w.crawlers; k++) queue.push('crawler');
+    for (let k = 0; k < w.bloater; k++) queue.push('bloater');
+    for (let k = 0; k < w.screamer; k++) queue.push('screamer');
     for (let k = 0; k < w.shamblers; k++) queue.push('shambler');
     for (let k = queue.length - 1; k > 0; k--) {
       const j = Math.floor(Math.random() * (k + 1));
@@ -1397,6 +1854,8 @@ export class Game {
     }
     for (let k = 0; k < w.brute; k++) queue.unshift('brute');
     this.toSpawn = queue;
+    this.waveTotal = queue.length;
+    this.hordeTriggered = false;
     this.spawnTimer = w.brute > 0 ? 0.5 : 0.25;
     this.setDistrictState(district, 'active');
     this.showBanner(
@@ -1427,7 +1886,7 @@ export class Game {
     this.waveActive = false;
     const bonus = SCORE.waveBonus * (this.waveIndex + 1) * (this.endless ? 2 : 1);
     this.stats.score += bonus;
-    this.player.hp = Math.min(PLAYER.MAX_HP, this.player.hp + 18);
+    this.player.hp = Math.min(this.maxHp, this.player.hp + 18);
     this.audio.waveClear();
     this.el.bossBar.classList.remove('show');
     const district = this.activeDistrict;
@@ -1452,15 +1911,24 @@ export class Game {
       );
       this.pendingVictory = false;
       this.intermission = 2.3;
+      this.grantUpgrade();
       return;
     }
 
     if (district >= 0) this.setDistrictState(district, 'cleared');
     const last = !!def?.boss;
+    if (district >= 0 && district < 4) {
+      if (!this.savedProgress.includes(district)) this.savedProgress.push(district);
+      this.savedProgress.sort((a, b) => a - b);
+      this.saveProgress();
+    } else if (last) {
+      this.savedProgress = [];
+      this.saveProgress();
+    }
     this.showBanner(
       {
         kicker: last ? 'TARGET NEUTRALIZED' : 'DISTRICT SECURED',
-        title: last ? 'BRUTE DOWN' : 'DISTRICT SECURED',
+        title: last ? 'RAT KING DOWN' : 'DISTRICT SECURED',
         sub: `${def?.name ?? 'SECTOR 09'} // +${bonus} BONUS // SUIT REPAIRED +18`,
         mode: 'clear',
       },
@@ -1477,6 +1945,7 @@ export class Game {
     }
     this.pendingVictory = last;
     this.intermission = last ? 2.8 : 2.0;
+    if (!last) this.grantUpgrade();
   }
 
   private updateWaves(dt: number): void {
@@ -1505,6 +1974,16 @@ export class Game {
     }
 
     if (this.waveActive) {
+      const waveNow = getWave(this.waveIndex, this.endless);
+      // horde surge: once per wave when remaining infected cross ~60%
+      if (waveNow && !this.hordeTriggered && waveNow.horde > 0) {
+        const remaining = this.enemies.activeCount + this.toSpawn.length;
+        if (this.waveTotal > 0 && remaining <= this.waveTotal * 0.6) {
+          this.hordeTriggered = true;
+          for (let k = 0; k < waveNow.horde; k++) this.toSpawn.push('shambler');
+          this.showNotice('HORDE INBOUND', true, 2.0);
+        }
+      }
       if (this.toSpawn.length > 0) {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0) {
@@ -1519,7 +1998,18 @@ export class Game {
               this.waveActive = false;
               return;
             }
-            const hp = kind === 'shambler' ? wave.shamblerHp : kind === 'spitter' ? wave.spitterHp : kind === 'crawler' ? wave.crawlerHp : wave.bruteHp;
+            const hp =
+              kind === 'shambler'
+                ? wave.shamblerHp
+                : kind === 'spitter'
+                  ? wave.spitterHp
+                  : kind === 'crawler'
+                    ? wave.crawlerHp
+                    : kind === 'bloater'
+                      ? wave.bloaterHp
+                      : kind === 'screamer'
+                        ? wave.screamerHp
+                        : wave.bruteHp;
             const e = this.enemies.spawn(kind, hp, wave.speedMul, wave.dmgMul);
             if (e) {
               this.spawnTimer = kind === 'brute' ? 1.4 : rand(0.5, 0.9);
@@ -1537,7 +2027,9 @@ export class Game {
       return;
     }
 
-    // Free-roam patrols between beacon breaches
+    // Free-roam supply drops + patrols between beacon breaches
+    this.supplyTimer -= dt;
+    if (this.supplyTimer <= 0 && this.supplyLife <= 0) this.spawnSupplyDrop();
     this.roamTimer -= dt;
     if (this.roamTimer <= 0 && this.enemies.activeCount < 6) {
       const progress = this.endless ? this.endlessWave % 5 : this.districtStates.filter((st) => st === 'cleared').length;
@@ -1548,7 +2040,19 @@ export class Game {
         let kind: EnemyKind = 'shambler';
         if (progress >= 1 && roll < 0.3) kind = 'crawler';
         else if (progress >= 2 && roll > 0.8) kind = 'spitter';
-        const hp = kind === 'shambler' ? w.shamblerHp : kind === 'spitter' ? w.spitterHp : kind === 'crawler' ? w.crawlerHp : w.bruteHp;
+        else if (progress >= 3 && roll > 0.72 && roll <= 0.8) kind = 'bloater';
+        const hp =
+          kind === 'shambler'
+            ? w.shamblerHp
+            : kind === 'spitter'
+              ? w.spitterHp
+              : kind === 'crawler'
+                ? w.crawlerHp
+                : kind === 'bloater'
+                  ? w.bloaterHp
+                  : kind === 'screamer'
+                    ? w.screamerHp
+                    : w.bruteHp;
         this.enemies.spawn(kind, hp, w.speedMul, w.dmgMul);
       }
       this.roamTimer = rand(6.5, 10);
@@ -1557,8 +2061,8 @@ export class Game {
 
   private updateVitals(dt: number): void {
     const p = this.player;
-    if (p.hp > 0 && p.hp < PLAYER.MAX_HP && this.runTime - p.lastHurt > PLAYER.REGEN_DELAY) {
-      p.hp = Math.min(PLAYER.MAX_HP, p.hp + PLAYER.REGEN_RATE * dt);
+    if (p.hp > 0 && p.hp < this.maxHp && this.runTime - p.lastHurt > PLAYER.REGEN_DELAY) {
+      p.hp = Math.min(this.maxHp, p.hp + PLAYER.REGEN_RATE * dt);
     }
     this.dmgFlash = Math.max(0, this.dmgFlash - dt * 2.3);
     this.comboT -= dt;
@@ -1577,10 +2081,6 @@ export class Game {
     }
     this.multiT -= dt;
     if (this.multiT <= 0) this.multiCount = 0;
-    if (!this.hintFaded && this.runTime > 9) {
-      this.hintFaded = true;
-      this.el.controlsHint.classList.add('fade');
-    }
   }
 
   // ================================================================== banner/notice/feed
@@ -1776,9 +2276,19 @@ export class Game {
     for (const e of this.enemies.enemies) {
       if (e.state === 'dying') continue;
       ctx.fillStyle =
-        e.kind === 'brute' || e.kind === 'spitter' ? '#ff4a3d' : '#7dff70';
+        e.kind === 'brute' || e.kind === 'spitter' || e.kind === 'screamer'
+          ? '#ff4a3d'
+          : e.kind === 'bloater'
+            ? '#ffb347'
+            : '#7dff70';
       ctx.beginPath();
-      ctx.arc(tx(e.pos.x), tz(e.pos.z), e.kind === 'brute' ? 3.2 : 1.7, 0, Math.PI * 2);
+      ctx.arc(
+        tx(e.pos.x),
+        tz(e.pos.z),
+        e.kind === 'brute' ? 3.2 : e.kind === 'bloater' ? 2.3 : 1.7,
+        0,
+        Math.PI * 2,
+      );
       ctx.fill();
     }
     const px = tx(this.player.pos.x);
@@ -1812,28 +2322,29 @@ export class Game {
 
     // health
     const hp = Math.max(0, Math.ceil(p.hp));
+    const hpPct = clamp(p.hp / this.maxHp, 0, 1) * 100;
     if (hp !== c.hp) {
       c.hp = hp;
       el.healthValue.textContent = String(hp);
-      el.healthFill.style.width = `${clamp(p.hp, 0, 100)}%`;
-      el.vitals.classList.toggle('warn', hp <= 60 && hp > 30);
-      el.vitals.classList.toggle('crit', hp <= 30);
-      el.healthStatus.textContent = hp > 60 ? 'STABLE' : hp > 30 ? 'DAMAGED' : 'CRITICAL';
-      el.healthStatus.className = hp > 60 ? 'status-ok' : hp > 30 ? 'status-warn' : 'status-crit';
-      el.body.dataset.low = hp <= 30 && hp > 0 && this.state === 'playing' ? 'true' : 'false';
+      el.healthFill.style.width = `${clamp(hpPct, 0, 100)}%`;
+      el.vitals.classList.toggle('warn', hpPct <= 60 && hpPct > 30);
+      el.vitals.classList.toggle('crit', hpPct <= 30);
+      el.healthStatus.textContent = hpPct > 60 ? 'STABLE' : hpPct > 30 ? 'DAMAGED' : 'CRITICAL';
+      el.healthStatus.className = hpPct > 60 ? 'status-ok' : hpPct > 30 ? 'status-warn' : 'status-crit';
+      el.body.dataset.low = hpPct <= 30 && hp > 0 && this.state === 'playing' ? 'true' : 'false';
     }
 
     // regen bar
-    const regen = p.hp >= PLAYER.MAX_HP - 0.5 ? 1 : clamp((this.runTime - p.lastHurt) / PLAYER.REGEN_DELAY, 0, 1);
+    const regen = p.hp >= this.maxHp - 0.5 ? 1 : clamp((this.runTime - p.lastHurt) / PLAYER.REGEN_DELAY, 0, 1);
     const regenK = Math.round(regen * 50) / 50;
     if (regenK !== c.regen) {
       c.regen = regenK;
       el.regenFill.style.transform = `scaleX(${regenK})`;
-      el.vitals.classList.toggle('regen', regenK >= 1 && p.hp < PLAYER.MAX_HP - 0.5);
+      el.vitals.classList.toggle('regen', regenK >= 1 && p.hp < this.maxHp - 0.5);
     }
 
     // dash cooldown
-    const dashK = Math.round((1 - clamp(this.dashCd / DASH.COOLDOWN, 0, 1)) * 40) / 40;
+    const dashK = Math.round((1 - clamp(this.dashCd / (DASH.COOLDOWN * this.upgrades.dashCd), 0, 1)) * 40) / 40;
     if (dashK !== c.dash) {
       c.dash = dashK;
       el.dashFill.style.transform = `scaleX(${dashK})`;
@@ -1947,14 +2458,15 @@ export class Game {
       if (key !== c.boss) {
         c.boss = key;
         el.bossBar.classList.add('show');
-        el.bossName.textContent = 'THE BRUTE';
+        el.bossName.textContent = 'RAT KING';
       }
       const ratio = clamp(boss.hp / boss.maxHp, 0, 1);
-      const hpK = `${Math.round(ratio * 400)}|${boss.enraged ? 'E' : ''}`;
+      const phaseTag = boss.enraged ? ' // ENRAGED' : boss.phase2 ? ' // PHASE II' : '';
+      const hpK = `${Math.round(ratio * 400)}|${boss.enraged ? 'E' : ''}|${boss.phase2 ? 'P2' : ''}`;
       if (hpK !== c.bossHp) {
         c.bossHp = hpK;
         el.bossFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
-        el.bossHp.textContent = `${Math.ceil(ratio * 100)}%${boss.enraged ? ' // ENRAGED' : ''}`;
+        el.bossHp.textContent = `${Math.ceil(ratio * 100)}%${phaseTag}`;
       }
     } else if (c.boss !== '') {
       c.boss = '';
@@ -2010,7 +2522,7 @@ export class Game {
     if (rawDt > 0 && rawDt < 0.5) {
       this.fpsEma = this.fpsEma === 0 ? 1 / rawDt : this.fpsEma * 0.92 + (1 / rawDt) * 0.08;
     }
-    if (this.state !== 'paused') this.elapsed += dt;
+    if (this.state !== 'paused' && this.state !== 'draft') this.elapsed += dt;
 
     switch (this.state) {
       case 'menu': {
@@ -2036,6 +2548,7 @@ export class Game {
           ads,
           sprint: this.sprinting && !this.aiming && w.adsAmount < 0.5,
           move: clamp(this.playerSpeed / PLAYER.WALK_SPEED, 0, 1.3),
+          reloadMul: this.upgrades.reload,
         });
 
         if (this.firing && !w.reloading) {
@@ -2048,7 +2561,8 @@ export class Game {
         }
 
         this.enemies.update(gdt, this.elapsed, this.player.pos, this.player.vel);
-        this.pickups.update(gdt, this.elapsed, this.player.pos, (kind) => this.onPickup(kind));
+        this.pickups.update(gdt, this.elapsed, this.player.pos, (kind) => this.onPickup(kind), this.upgrades.magnet);
+        this.updateSupplyPillar(gdt);
         this.updateWaves(gdt);
         if (this.state === 'playing') {
           this.updateVitals(dt);
@@ -2057,7 +2571,7 @@ export class Game {
           this.updateHud(dt);
           this.updatePerf(rawDt);
 
-          // dread climbs with nearby infected, the Brute, and low health
+          // dread climbs with nearby infected, the Rat King, and low health
           let nearest = 999;
           for (const e of this.enemies.enemies) {
             if (e.state === 'dying') continue;
@@ -2080,7 +2594,8 @@ export class Game {
         }
         break;
       }
-      case 'paused': {
+      case 'paused':
+      case 'draft': {
         this.world.update(0, this.elapsed, this.player.pos, 0);
         break;
       }
@@ -2135,12 +2650,23 @@ export class Game {
 
   debugSpawn(kind: EnemyKind): void {
     const w = getWave(Math.max(0, this.waveIndex), true) ?? WAVES[0]!;
-    const hp = kind === 'shambler' ? w.shamblerHp : kind === 'spitter' ? w.spitterHp : kind === 'crawler' ? w.crawlerHp : w.bruteHp;
+    const hp =
+      kind === 'shambler'
+        ? w.shamblerHp
+        : kind === 'spitter'
+          ? w.spitterHp
+          : kind === 'crawler'
+            ? w.crawlerHp
+            : kind === 'bloater'
+              ? w.bloaterHp
+              : kind === 'screamer'
+                ? w.screamerHp
+                : w.bruteHp;
     this.enemies.spawn(kind, hp, 1, 1);
   }
 
   debugSetHp(hp: number): void {
-    this.player.hp = clamp(hp, 1, PLAYER.MAX_HP);
+    this.player.hp = clamp(hp, 1, this.maxHp);
   }
 
   debugEnd(win: boolean): void {

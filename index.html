@@ -12,6 +12,7 @@
     <div id="app">
       <canvas id="game" aria-label="Neon Breach 3D arena"></canvas>
       <div id="damage-vignette" aria-hidden="true"></div>
+      <div id="hit-dir" class="hit-dir" aria-hidden="true"></div>
       <div id="low-health" aria-hidden="true"></div>
       <div id="scope-overlay" class="scope-overlay" aria-hidden="true">
         <div class="scope-lens">
@@ -38,8 +39,8 @@
           <div class="hud-center">
             <div id="boss-bar" class="boss-bar">
               <div class="boss-head">
-                <span class="boss-tag"><i></i> BRUTE</span>
-                <span id="boss-name">THE BRUTE</span>
+                <span class="boss-tag"><i></i> RAT KING</span>
+                <span id="boss-name">RAT KING</span>
                 <span id="boss-hp">100%</span>
               </div>
               <div class="boss-track"><div id="boss-fill"></div><i></i><i></i><i></i></div>
@@ -71,6 +72,7 @@
         </div>
 
         <div id="buff-overdrive" class="buff-chip"><i></i>OVERDRIVE <b id="buff-timer">8.0</b>s</div>
+        <div id="upgrade-chip" class="buff-chip upgrade-chip"><i></i>UPGRADE AVAILABLE <span class="upgrade-hint">U</span></div>
         <div id="waypoint" class="waypoint hidden" aria-hidden="true">
           <i></i><b id="waypoint-name">NEON QUARTER</b><span id="waypoint-dist">0m</span>
         </div>
@@ -88,16 +90,6 @@
               <span>REPAIR</span><div class="bar-mini"><div id="regen-fill"></div></div>
               <span class="dash-label">DASH</span><div class="bar-mini dash-mini"><div id="dash-fill"></div></div>
             </div>
-          </div>
-
-          <div class="controls-hint" id="controls-hint">
-            <span><kbd>WASD</kbd> MOVE</span>
-            <span><kbd>LMB</kbd> FIRE</span>
-            <span><kbd>RMB</kbd> AIM</span>
-            <span><kbd>R</kbd> RELOAD</span>
-            <span><kbd>Q</kbd> DASH</span>
-            <span><kbd>E</kbd> BREACH</span>
-            <span><kbd>1-3</kbd> WEAPONS</span>
           </div>
 
           <div class="ammo hud-panel">
@@ -134,6 +126,7 @@
                 <span class="btn-label">START RUN</span>
                 <span class="btn-arrow">→</span>
               </button>
+              <button id="btn-continue" class="btn btn-ghost btn-continue hidden"><span class="btn-label">CONTINUE RUN</span><span class="btn-arrow">→</span></button>
               <button id="btn-endless" class="btn btn-ghost btn-endless"><span class="btn-label">∞ ENDLESS SIEGE</span></button>
               <div class="lock-note">
                 <span class="mouse-icon" aria-hidden="true"></span>
@@ -143,7 +136,7 @@
 
             <div class="hero-meta">
               <div><b>05</b><span>DISTRICTS</span></div>
-              <div><b>01</b><span>BRUTE</span></div>
+              <div><b>01</b><span>RAT KING</span></div>
               <div><b>∞</b><span>RETRIES</span></div>
               <div><b id="menu-best">000000</b><span>BEST SCORE</span></div>
             </div>
@@ -163,7 +156,7 @@
               </div>
               <div class="brief-item">
                 <span class="num">03</span>
-                <div><b>SURVIVE</b><p>Take four districts to draw out the Brute.</p></div>
+                <div><b>SURVIVE</b><p>Take four districts to draw out the Rat King.</p></div>
               </div>
             </div>
 
@@ -188,6 +181,7 @@
             <span><kbd>R</kbd> RELOAD</span>
             <span><kbd>Q</kbd> DASH</span>
             <span><kbd>E</kbd> BREACH</span>
+            <span><kbd>F</kbd> SHOVE</span>
             <span><kbd>1 2 3</kbd> WEAPONS</span>
             <span><kbd>ESC</kbd> PAUSE</span>
           </div>
@@ -202,6 +196,7 @@
 
           <div class="pause-actions">
             <button id="btn-resume" class="btn btn-primary"><span class="btn-label">RESUME</span><span class="btn-arrow">→</span></button>
+            <button id="btn-upgrade" class="btn btn-ghost btn-upgrade hidden"><span class="btn-label">UPGRADE AVAILABLE</span><span class="btn-arrow">U</span></button>
             <button id="btn-restart-pause" class="btn btn-ghost">RESTART RUN</button>
           </div>
 
@@ -212,9 +207,29 @@
               <output id="sens-value">1.00</output>
             </label>
             <label class="setting">
-              <span>MASTER VOLUME</span>
-              <input id="vol-range" type="range" min="0" max="100" step="1" value="70" />
-              <output id="vol-value">70</output>
+              <span>FIELD OF VIEW</span>
+              <input id="fov-range" type="range" min="70" max="100" step="1" value="78" />
+              <output id="fov-value">78</output>
+            </label>
+            <label class="setting">
+              <span>MUSIC VOLUME</span>
+              <input id="music-range" type="range" min="0" max="100" step="1" value="50" />
+              <output id="music-value">50</output>
+            </label>
+            <label class="setting">
+              <span>SFX VOLUME</span>
+              <input id="sfx-range" type="range" min="0" max="100" step="1" value="90" />
+              <output id="sfx-value">90</output>
+            </label>
+            <label class="setting">
+              <span>INVERT Y</span>
+              <input id="invert-y" type="checkbox" />
+              <output id="invert-y-value">OFF</output>
+            </label>
+            <label class="setting">
+              <span>SCREEN SHAKE</span>
+              <input id="shake-toggle" type="checkbox" checked />
+              <output id="shake-value">ON</output>
             </label>
             <div class="setting setting-row">
               <span>QUALITY</span>
@@ -227,8 +242,22 @@
           </div>
 
           <div class="pause-foot">
-            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> BREACH</span><span><kbd>1-3</kbd> WEAPONS</span><span><kbd>M</kbd> MUTE</span></div>
+            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> BREACH</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> UPGRADE</span><span><kbd>1-3</kbd> WEAPONS</span><span><kbd>M</kbd> MUTE</span></div>
             <button id="btn-quit" class="text-btn">QUIT TO TITLE</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================== UPGRADE DRAFT ============================== -->
+      <section id="draft" class="overlay overlay-modal hidden" aria-hidden="true">
+        <div class="modal draft-modal">
+          <div class="modal-kicker">FIELD UPGRADE</div>
+          <h2>CHOOSE ONE</h2>
+          <p class="modal-copy">Salvage one upgrade for this run. Press 1, 2 or 3, or click a card.</p>
+          <div class="draft-choices" id="draft-choices">
+            <button type="button" class="btn btn-ghost draft-choice" data-index="0"><span class="btn-label">1</span><span class="draft-desc"></span></button>
+            <button type="button" class="btn btn-ghost draft-choice" data-index="1"><span class="btn-label">2</span><span class="draft-desc"></span></button>
+            <button type="button" class="btn btn-ghost draft-choice" data-index="2"><span class="btn-label">3</span><span class="draft-desc"></span></button>
           </div>
         </div>
       </section>

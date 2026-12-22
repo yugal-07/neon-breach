@@ -9,6 +9,7 @@ export interface WeaponPose {
   sprint: boolean;
   /** 0..1 horizontal movement amount, drives bob. */
   move: number;
+  reloadMul?: number;
 }
 
 const HIP_POS = new THREE.Vector3(0.235, -0.2, -0.42);
@@ -54,6 +55,7 @@ export class Weapon {
   private swayY = 0;
   private swayTX = 0;
   private swayTY = 0;
+  private reloadDur = 1;
   private bobT = 0;
   private lowerT = 0;
 
@@ -323,6 +325,7 @@ export class Weapon {
     this.adsT = 0;
     this.sprintT = 0;
     this.lowerT = 0;
+    this.reloadDur = this.def.reloadTime;
     this.swayX = this.swayY = this.swayTX = this.swayTY = 0;
   }
 
@@ -336,7 +339,7 @@ export class Weapon {
   }
 
   get reloadProgress(): number {
-    return this.reloading ? clamp(this.reloadT / this.def.reloadTime, 0, 1) : 0;
+    return this.reloading ? clamp(this.reloadT / this.reloadDur, 0, 1) : 0;
   }
 
   /** 0 = hip fire, 1 = fully aiming down sights. */
@@ -388,7 +391,8 @@ export class Weapon {
     this.kickRoll = damp(this.kickRoll, 0, 9, dt);
     this.lowerT = damp(this.lowerT, 0, 11, dt);
 
-    const reloadTime = this.def.reloadTime;
+    const reloadTime = this.def.reloadTime * (pose.reloadMul ?? 1);
+    this.reloadDur = reloadTime;
     if (this.reloading) {
       this.reloadT += dt;
       if (this.reloadStage === 1 && this.reloadT >= reloadTime * 0.42) {

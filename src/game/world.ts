@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBuildings } from './buildings';
-import { BLOCK_CENTERS, BLOCK_HALF } from './city';
+import { BLOCK_CENTERS, BLOCK_HALF, GATE_PILLAR_X, GATE_Z, LAMP_POSTS } from './city';
 import { DISTRICTS, WORLD, type BeaconState, type QualitySettings } from './constants';
 import {
+  createCreepTexture,
   createEmblemTexture,
   createGlowTexture,
   createSignTexture,
@@ -376,6 +377,54 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     scene.add(emblem);
   }
 
+  // ------------------------------------------------------------------ cordyceps creep decals
+  {
+    const creepTex = createCreepTexture();
+    disposables.push(creepTex);
+    const creepGeo = track(new THREE.PlaneGeometry(1, 1));
+    creepGeo.rotateX(-Math.PI / 2);
+    const creepMat = track(
+      new THREE.MeshBasicMaterial({
+        map: creepTex,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+        toneMapped: false,
+      }),
+    );
+    const decalRng = makeRng(0xdecaf00d);
+    const blocks: Array<[number, number]> = [];
+    for (const zc of BLOCK_CENTERS) for (const xc of BLOCK_CENTERS) blocks.push([xc, zc]);
+    for (let i = blocks.length - 1; i > 0; i--) {
+      const j = Math.floor(decalRng() * (i + 1));
+      [blocks[i], blocks[j]] = [blocks[j]!, blocks[i]!];
+    }
+    const placeDecal = (xc: number, zc: number, corner: number): void => {
+      const sx = corner % 2 === 0 ? -1 : 1;
+      const sz = corner < 2 ? -1 : 1;
+      const size = 2.4 + decalRng() * 1.8;
+      const mesh = new THREE.Mesh(creepGeo, creepMat);
+      mesh.position.set(
+        xc + sx * (BLOCK_HALF + 0.5 + decalRng() * 1.4),
+        0.046 + decalRng() * 0.014,
+        zc + sz * (BLOCK_HALF + 0.5 + decalRng() * 1.4),
+      );
+      mesh.rotation.y = decalRng() * TAU;
+      mesh.scale.set(size, 1, size * (0.82 + decalRng() * 0.36));
+      mesh.renderOrder = 1;
+      scene.add(mesh);
+    };
+    // One decal per block corner zone (16), plus a second on 8 shuffled blocks = 24.
+    blocks.forEach(([xc, zc], bi) => {
+      const c1 = Math.floor(decalRng() * 4);
+      placeDecal(xc, zc, c1);
+      if (bi < 8) placeDecal(xc, zc, (c1 + 1 + Math.floor(decalRng() * 3)) % 4);
+    });
+  }
+
   // ------------------------------------------------------------------ buildings
   const buildings = createBuildings(scene);
 
@@ -397,19 +446,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       quats.push(new THREE.Quaternion());
       colorsArr.push(alt ? 1 : 0);
     };
-    for (const s of [-34, 0, 34]) {
-      for (let t = -61; t <= 61; t += 9.5) {
-        let skip = false;
-        for (const iz of [-34, 0, 34]) if (Math.abs(t - iz) < 7.4) skip = true;
-        if (skip) continue;
-        // avenue along Z at x=s, lamps on both curbs
-        addLamp(s - 5.45, t, 0, Math.round(t) % 2 === 0);
-        addLamp(s + 5.45, t, Math.PI, Math.round(t) % 2 !== 0);
-        // street along X at z=s
-        addLamp(t, s - 5.45, Math.PI / 2, Math.round(t) % 2 === 0);
-        addLamp(t, s + 5.45, -Math.PI / 2, Math.round(t) % 2 !== 0);
-      }
-    }
+    for (const lamp of LAMP_POSTS) addLamp(lamp.x, lamp.z, lamp.rotY, lamp.alt);
     const poles = new THREE.InstancedMesh(poleGeo, lampMat, mats.length);
     const capsA: THREE.Matrix4[] = [];
     const capsB: THREE.Matrix4[] = [];
@@ -438,15 +475,15 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
 
     // Two district gates spanning the central avenue
     const gateMat = track(new THREE.MeshStandardMaterial({ color: 0x151a24, roughness: 0.4, metalness: 0.85, envMapIntensity: 0.9 }));
-    for (const gz of [-34, 34]) {
+    for (const gz of GATE_Z) {
       const gate = new THREE.Group();
       gate.position.set(0, 0, gz);
       for (const side of [-1, 1]) {
         const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(0.6, 8.8, 0.6)), gateMat);
-        pillar.position.set(side * 5.3, 4.4, 0);
+        pillar.position.set(side * GATE_PILLAR_X, 4.4, 0);
         gate.add(pillar);
         const strip = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 6.2, 0.09)), emissive(PENCIL.teal, { opacity: 1 }));
-        strip.position.set(side * 5.0, 4.4, 0);
+        strip.position.set(side * (GATE_PILLAR_X - 0.3), 4.4, 0);
         gate.add(strip);
       }
       const beam = new THREE.Mesh(track(new THREE.BoxGeometry(11.2, 0.55, 0.7)), gateMat);

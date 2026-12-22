@@ -1844,6 +1844,235 @@ export function createWarningTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Cordyceps ground creep: dark olive tendril scribbles and bracket-fungus shelf
+ * clusters on a transparent canvas. Loose ink + pencil passes so the sketch
+ * post-pass reads it as growth on the street, not a pasted sticker.
+ */
+export function createCreepTexture(): THREE.CanvasTexture {
+  const S = 512;
+  const PAD = 36;
+  const { canvas, ctx } = canvas2d(S, S);
+  const rng = makeRng(0x6179642e);
+  ctx.clearRect(0, 0, S, S);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const INK = '18, 21, 11';
+  const DARK = '43, 52, 24';
+  const OLIVE = '82, 96, 44';
+  const OLIVE_MID = '106, 118, 56';
+  const PALE = '150, 156, 86';
+
+  const inBounds = (x: number, y: number): boolean => x > PAD && x < S - PAD && y > PAD && y < S - PAD;
+
+  /** Soft irregular stain fading to zero alpha, so the decal has no hard edge. */
+  const stain = (x: number, y: number, rx: number, ry: number, rot: number, color: string, alpha: number): void => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
+    g.addColorStop(0, pc(color, alpha));
+    g.addColorStop(0.55, pc(color, alpha * 0.5));
+    g.addColorStop(1, pc(color, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  /** Tapered hand-drawn stroke: ink underlay, olive body, thin pale pencil edge. */
+  const inkStroke = (pts: Array<[number, number]>, w0: number, w1: number, alpha: number): void => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const k = i / Math.max(1, pts.length - 2);
+      const w = w0 + (w1 - w0) * k;
+      const [ax, ay] = pts[i]!;
+      const [bx, by] = pts[i + 1]!;
+      ctx.strokeStyle = pc(INK, alpha * 0.52);
+      ctx.lineWidth = w + 2.2;
+      ctx.beginPath();
+      ctx.moveTo(ax + 1.2, ay + 1.1);
+      ctx.lineTo(bx + 1.2, by + 1.1);
+      ctx.stroke();
+
+      ctx.strokeStyle = pc(i % 3 === 0 ? OLIVE_MID : OLIVE, alpha * (0.76 + rng() * 0.24));
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+
+      if (w > 3.2) {
+        ctx.strokeStyle = pc(PALE, alpha * 0.3);
+        ctx.lineWidth = Math.max(1, w * 0.22);
+        ctx.beginPath();
+        ctx.moveTo(ax - w * 0.26, ay - w * 0.26);
+        ctx.lineTo(bx - w * 0.26, by - w * 0.26);
+        ctx.stroke();
+      }
+    }
+  };
+
+  const tendril = (x: number, y: number, ang: number, len: number, width: number, depth: number): void => {
+    let px = x;
+    let py = y;
+    let a = ang;
+    const steps = Math.max(4, Math.round(len / 13));
+    const step = len / steps;
+    const curl = (rng() - 0.5) * 0.34;
+    const pts: Array<[number, number]> = [[px, py]];
+    let branchAt = depth > 0 ? 2 + Math.floor(rng() * Math.max(1, steps - 3)) : -1;
+    let branchSide = rng() > 0.5 ? 1 : -1;
+    for (let i = 0; i < steps; i++) {
+      a += curl * 0.34 + (rng() - 0.5) * 0.72;
+      px += Math.cos(a) * step;
+      py += Math.sin(a) * step;
+      if (!inBounds(px, py)) break;
+      pts.push([px, py]);
+      if (depth > 0 && i === branchAt) {
+        tendril(px, py, a + branchSide * (0.5 + rng() * 0.55), len * (0.32 + rng() * 0.24), width * 0.56, depth - 1);
+        branchSide *= -1;
+        branchAt += 2 + Math.floor(rng() * 3);
+        if (branchAt >= steps - 1) branchAt = -1;
+      }
+    }
+    if (pts.length < 2) return;
+    inkStroke(pts, width, Math.max(1.8, width * 0.3), 0.86);
+
+    // Wiry curled tip on some of the longest tendrils.
+    if (depth === 0 && rng() > 0.4) {
+      const tipW = Math.max(1.6, width * 0.3);
+      const tip: Array<[number, number]> = [[px, py]];
+      let tx = px;
+      let ty = py;
+      let ta = a;
+      for (let i = 0; i < 5; i++) {
+        ta += 0.52 + rng() * 0.3;
+        tx += Math.cos(ta) * (tipW * 2.8 + 2.5);
+        ty += Math.sin(ta) * (tipW * 2.8 + 2.5);
+        if (!inBounds(tx, ty)) break;
+        tip.push([tx, ty]);
+      }
+      if (tip.length > 2) inkStroke(tip, tipW, tipW * 0.55, 0.8);
+    }
+  };
+
+  /** Bracket-fungus shelf cluster: overlapping hatched fans anchored at (x,y). */
+  const shelfCluster = (x: number, y: number, r: number, side: number): void => {
+    const count = 2 + Math.floor(rng() * 3);
+    for (let s = 0; s < count; s++) {
+      const sr = r * (0.62 + rng() * 0.48);
+      const ang = side * (0.1 + rng() * 0.55) + (rng() - 0.5) * 0.35;
+      const a0 = ang - 0.62 - rng() * 0.25;
+      const a1 = ang + 0.62 + rng() * 0.25;
+      const ox = x + (rng() - 0.5) * r * 0.55;
+      const oy = y + (rng() - 0.5) * r * 0.55;
+      stain(ox + Math.cos(ang) * sr * 0.4, oy + Math.sin(ang) * sr * 0.4, sr * 1.05, sr * 0.8, ang, DARK, 0.32);
+
+      const segs = 7;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      for (let i = 0; i <= segs; i++) {
+        const aa = a0 + ((a1 - a0) * i) / segs;
+        const rr = sr * (0.84 + 0.16 * Math.sin(i * 2.4 + s));
+        ctx.lineTo(ox + Math.cos(aa) * rr, oy + Math.sin(aa) * rr);
+      }
+      ctx.closePath();
+      ctx.fillStyle = pc(s % 2 === 0 ? OLIVE : DARK, 0.56 + rng() * 0.18);
+      ctx.fill();
+      ctx.strokeStyle = pc(INK, 0.82);
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+
+      // Concentric growth bands + radial gill hatching.
+      for (let b = 1; b <= 2; b++) {
+        ctx.strokeStyle = pc(b === 1 ? DARK : PALE, b === 1 ? 0.55 : 0.4);
+        ctx.lineWidth = 1.6 + b * 0.6;
+        ctx.beginPath();
+        ctx.arc(ox, oy, sr * (0.34 + b * 0.22), a0 + 0.08, a1 - 0.08);
+        ctx.stroke();
+      }
+      const gills = 4 + Math.floor(rng() * 3);
+      for (let g = 1; g < gills; g++) {
+        const aa = a0 + ((a1 - a0) * g) / gills;
+        ctx.strokeStyle = pc(INK, 0.4 + rng() * 0.18);
+        ctx.lineWidth = 1 + rng() * 1.1;
+        ctx.beginPath();
+        ctx.moveTo(ox + Math.cos(aa) * sr * 0.3, oy + Math.sin(aa) * sr * 0.3);
+        ctx.lineTo(ox + Math.cos(aa) * sr * 0.92, oy + Math.sin(aa) * sr * 0.92);
+        ctx.stroke();
+      }
+    }
+  };
+
+  // Colony anchors: one main patch + two satellites inside the safe margin.
+  const anchors: Array<[number, number, number]> = [
+    [244, 246, 1],
+    [348, 340, 0.62],
+    [172, 352, 0.55],
+  ];
+  for (const [ax, ay, scale] of anchors) {
+    const spread = 128 * scale;
+    // Damp rot wash
+    for (let i = 0; i < 4; i++) {
+      const ang = rng() * TAU;
+      const rr = rng() * spread * 0.62;
+      const rx = (46 + rng() * 44) * scale;
+      stain(
+        Math.max(PAD + rx, Math.min(S - PAD - rx, ax + Math.cos(ang) * rr)),
+        Math.max(PAD + rx, Math.min(S - PAD - rx, ay + Math.sin(ang) * rr)),
+        rx,
+        rx * (0.55 + rng() * 0.35),
+        rng() * Math.PI,
+        i % 2 === 0 ? OLIVE : DARK,
+        0.2 + rng() * 0.12,
+      );
+    }
+
+    // Tendril roots radiating out from the colony core.
+    const roots = Math.round(7 * scale) + 2;
+    for (let i = 0; i < roots; i++) {
+      const ang = (i / roots) * TAU + (rng() - 0.5) * 0.9;
+      const rr = rng() * spread * 0.4;
+      const rx = ax + Math.cos(ang) * rr;
+      const ry = ay + Math.sin(ang) * rr;
+      if (!inBounds(rx, ry)) continue;
+      tendril(rx, ry, ang + (rng() - 0.5) * 0.5, (66 + rng() * 86) * (0.65 + scale * 0.6), 4.4 + rng() * 3.2, 2);
+    }
+
+    // Shelf blobs nested around the core.
+    const shelves = Math.round(3 * scale) + 1;
+    for (let i = 0; i < shelves; i++) {
+      const ang = rng() * TAU;
+      const rr = rng() * spread * 0.34;
+      const sx = Math.max(PAD + 34, Math.min(S - PAD - 34, ax + Math.cos(ang) * rr));
+      const sy = Math.max(PAD + 34, Math.min(S - PAD - 34, ay + Math.sin(ang) * rr));
+      shelfCluster(sx, sy, (20 + rng() * 16) * (0.6 + scale * 0.6), rng() > 0.5 ? 1 : -1);
+    }
+
+    // Spore flecks / pencil stipple.
+    for (let i = 0; i < Math.round(36 * scale); i++) {
+      const ang = rng() * TAU;
+      const rr = Math.sqrt(rng()) * spread * 1.05;
+      const fx = ax + Math.cos(ang) * rr;
+      const fy = ay + Math.sin(ang) * rr;
+      if (!inBounds(fx, fy)) continue;
+      const s = 1.2 + rng() * 2.6;
+      ctx.fillStyle = pc(i % 3 === 0 ? PALE : i % 3 === 1 ? OLIVE : DARK, 0.24 + rng() * 0.32);
+      ctx.fillRect(fx, fy, s, s);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 8;
+  return tex;
+}
+
 /** Tileable wet asphalt for the open-city streets. */
 export function createStreetTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
   const size = 512;
