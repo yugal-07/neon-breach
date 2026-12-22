@@ -174,34 +174,34 @@ export class EnemyManager {
     };
     this.kinds = {
       shambler: {
-        skin: cel(0xb2b9a2), // runner: pale grey-green corpse skin
-        cloth: cel(0x6d695c, 0.22), // grey-brown torn clothes
+        skin: cel(0xb7b6a6), // runner: pale grey corpse skin
+        cloth: cel(0x66615a, 0.22), // grey-brown torn clothes
         accent: glow(1.25, 1.35, 0.72),
       },
       crawler: {
-        skin: cel(0x969d87), // stalker: grey-green
-        cloth: cel(0x5e584b, 0.22), // grey-brown rags
+        skin: cel(0x9a9a8c), // stalker: grey-green
+        cloth: cel(0x5c574f, 0.22), // grey-brown rags
         accent: glow(1.2, 1.32, 0.7),
       },
       spitter: {
-        skin: cel(0xb8b3a1), // clicker: bone-grey
-        cloth: cel(0x625c50, 0.22), // grey-brown torn cloth
-        accent: glow(1.3, 0.82, 0.56), // muted gore
+        skin: cel(0xc2b79a), // clicker: bone/cream
+        cloth: cel(0x5f594e, 0.22), // grey-brown torn cloth
+        accent: glow(1.35, 1.05, 0.62), // muted gore
       },
       bloater: {
-        skin: cel(0x8e8a5c), // bloater: olive-brown
-        cloth: cel(0x585043, 0.22), // grey-brown stained rags
-        accent: glow(1.1, 1.35, 0.55),
+        skin: cel(0x8f8a5a), // bloater: olive-rot
+        cloth: cel(0x564f43, 0.22), // grey-brown stained rags
+        accent: glow(1.2, 1.42, 0.5),
       },
       screamer: {
-        skin: cel(0xbab29b), // shambler: bone-grey/cream
-        cloth: cel(0x665c50, 0.22), // grey-brown rags
-        accent: glow(1.15, 1.4, 0.68),
+        skin: cel(0xc4bca6), // shambler: cream/bone
+        cloth: cel(0x625b50, 0.22), // grey-brown rags
+        accent: glow(1.2, 1.38, 0.62),
       },
       brute: {
-        skin: cel(0x733f33, 0.28, 0.98), // rat king: dark red-brown
-        cloth: cel(0x4c3830, 0.22, 0.95), // dark grey-brown cloth
-        accent: glow(1.6, 0.72, 0.38), // muted gore
+        skin: cel(0x6d3a30, 0.28, 0.98), // rat king: dark red-brown
+        cloth: cel(0x453730, 0.22, 0.95), // dark grey-brown cloth
+        accent: glow(1.55, 0.7, 0.36), // muted gore
       },
     };
     this.dark = new THREE.MeshStandardMaterial({ color: 0x1a1216, roughness: 0.92, metalness: 0, envMapIntensity: 0.2 });
@@ -226,6 +226,10 @@ export class EnemyManager {
       ribBone: cap(0.019, 0.13, 5),
       spike: coneG(0.075, 0.34, 6),
       rag: new THREE.BoxGeometry(0.12, 0.3, 0.028),
+      capDome: new THREE.SphereGeometry(1, 12, 8, 0, TAU, 0, Math.PI * 0.55),
+      gill: coneG(0.05, 0.22, 5),
+      drip: cap(0.018, 0.16, 6),
+      knob: sph(0.04, 8, 6),
     };
 
     // projectile pool
@@ -323,23 +327,23 @@ export class EnemyManager {
     let glowRgb: [number, number, number];
     let fxRgb: [number, number, number];
     if (kind === 'shambler') {
-      glowRgb = [1.35, 1.55, 0.7];
-      fxRgb = [1.35, 1.48, 0.55];
+      glowRgb = [1.25, 1.4, 0.75];
+      fxRgb = [1.25, 1.38, 0.62];
     } else if (kind === 'crawler') {
-      glowRgb = [1.4, 1.55, 0.72];
-      fxRgb = [1.3, 1.42, 0.52];
+      glowRgb = [1.25, 1.38, 0.72];
+      fxRgb = [1.2, 1.35, 0.58];
     } else if (kind === 'spitter') {
-      glowRgb = [1.25, 1.4, 0.76];
-      fxRgb = [1.05, 1.45, 0.65];
+      glowRgb = [1.35, 1.08, 0.64];
+      fxRgb = [1.25, 1.35, 0.62];
     } else if (kind === 'bloater') {
-      glowRgb = [1.15, 1.55, 0.58];
-      fxRgb = [0.72, 1.72, 0.44];
+      glowRgb = [1.2, 1.45, 0.52];
+      fxRgb = [0.82, 1.62, 0.46];
     } else if (kind === 'screamer') {
-      glowRgb = [1.3, 1.55, 0.9];
-      fxRgb = [1.0, 1.5, 0.66];
+      glowRgb = [1.22, 1.4, 0.66];
+      fxRgb = [1.05, 1.45, 0.66];
     } else {
-      glowRgb = [1.7, 0.82, 0.4];
-      fxRgb = [1.65, 0.55, 0.32];
+      glowRgb = [1.58, 0.74, 0.38];
+      fxRgb = [1.6, 0.58, 0.32];
     }
 
     const fxColor = new THREE.Color(fxRgb[0], fxRgb[1], fxRgb[2]);
