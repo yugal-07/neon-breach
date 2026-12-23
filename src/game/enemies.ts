@@ -844,14 +844,35 @@ export class EnemyManager {
       put(torso, 'ball', boil, -0.2, 0.56, -0.39, 0, 0, 0, 0.032, 0.042, 0.028, false);
       put(torso, 'rag', cloth, 0.05, 0.48, 0.3, 0.1, 0.2, 1.15, 1.15, 1.05, 0.8, false);
     } else if (spitter) {
-      // bloated belly, skinny upper chest, torn vest scraps
-      put(torso, 'ball', skin, 0, 0.26, 0.09, 0, 0, 0, 0.32, 0.29, 0.27);
-      put(torso, 'ball', skin, 0, 0.5, 0.04, 0, 0, 0, 0.23, 0.22, 0.19);
-      put(torso, 'ball', skin, 0, 0.63, 0.02, 0, 0, 0, 0.25, 0.12, 0.16);
-      put(torso, 'ball', cloth, -0.19, 0.49, 0.04, 0, 0.2, 0.08, 0.1, 0.2, 0.17);
-      put(torso, 'ball', cloth, 0.19, 0.49, 0.04, 0, -0.2, -0.08, 0.1, 0.2, 0.17);
-      put(torso, 'rag', cloth, -0.16, 0.34, 0.18, 0.12, 0, 0.15, 0.9, 0.8, 0.8, false);
-      put(torso, 'rag', cloth, 0.16, 0.35, -0.14, -0.1, 0, -0.12, 0.8, 0.85, 0.8, false);
+      // gaunt ribbed chest under a torn open shirt, slight paunch, bile spilling down the front
+      put(torso, 'ball', skin, 0, 0.27, 0.07, 0, 0, 0, 0.27, 0.26, 0.21);
+      put(torso, 'ball', skin, 0, 0.52, 0.02, 0, 0, 0, 0.22, 0.21, 0.18);
+      put(torso, 'ball', skin, 0, 0.63, 0.02, 0, 0, 0, 0.24, 0.11, 0.15);
+      // exposed gore chest well with rib arcs poking through the open shirt
+      put(torso, 'ball', gore, 0, 0.47, 0.13, 0.1, 0, 0, 0.135, 0.2, 0.07, false);
+      for (let i = 0; i < 5; i++) {
+        const ry = 0.375 + i * 0.052;
+        const tilt = 1.08 - (i === 0 ? 0.1 : 0);
+        put(torso, 'ribBone', bone, -0.085, ry, 0.195, 0.15, 0, tilt, 1.15, 1.22, 1.05, false);
+        put(torso, 'ribBone', bone, 0.085, ry, 0.195, 0.15, 0, -tilt, 1.15, 1.22, 1.05, false);
+      }
+      // torn grey-green shirt: back shell, open front panels, ragged collar and hem
+      put(torso, 'ball', cloth, 0, 0.46, -0.07, -0.08, 0, 0, 0.3, 0.26, 0.17);
+      put(torso, 'ball', cloth, -0.2, 0.48, 0.05, 0.04, 0.32, 0.1, 0.115, 0.235, 0.17);
+      put(torso, 'ball', cloth, 0.2, 0.48, 0.05, 0.04, -0.32, -0.1, 0.115, 0.235, 0.17);
+      put(torso, 'ball', cloth, -0.17, 0.28, 0.11, 0.1, 0.35, 0.12, 0.115, 0.15, 0.12);
+      put(torso, 'ball', cloth, -0.095, 0.6, 0.135, 0.3, 0, 0.5, 0.075, 0.1, 0.07, false);
+      put(torso, 'ball', cloth, 0.1, 0.595, 0.13, 0.3, 0, -0.5, 0.075, 0.095, 0.07, false);
+      put(torso, 'rag', cloth, -0.16, 0.33, 0.19, 0.12, 0, 0.15, 0.9, 0.75, 0.8, false);
+      put(torso, 'rag', cloth, 0.17, 0.35, -0.15, -0.1, 0, -0.12, 0.85, 0.85, 0.8, false);
+      // bile splatter running over the right shoulder and down the chest/belly
+      put(torso, 'ball', this.slime, 0.25, 0.625, 0.13, 0, 0, 0, 0.085, 0.06, 0.07, false);
+      put(torso, 'ball', this.slime, 0.19, 0.49, 0.215, 0, 0, 0.28, 0.055, 0.11, 0.03, false);
+      put(torso, 'ball', this.slime, 0.16, 0.32, 0.26, 0, 0, -0.18, 0.05, 0.12, 0.03, false);
+      put(torso, 'ball', this.slime, 0.1, 0.59, 0.165, 0, 0, 0, 0.032, 0.042, 0.028, false);
+      put(torso, 'ball', this.slime, 0.265, 0.53, 0.135, 0, 0, 0, 0.034, 0.05, 0.028, false);
+      put(torso, 'drip', this.slime, 0.19, 0.4, 0.235, 0.08, 0, 0.1, 1.15, 1.7, 1.15, false);
+      put(torso, 'drip', this.slime, 0.07, 0.37, 0.24, 0.05, 0, -0.08, 0.95, 1.8, 0.95, false);
     } else if (bloater) {
       // massively obese pear mass: sagging belly, wide hips/chest, rounded back hump
       put(torso, 'ball', skin, 0, 0.12, 0.24, 0.12, 0, 0, 0.44, 0.4, 0.42);
@@ -1105,9 +1126,27 @@ export class EnemyManager {
     }
 
     if (spitter) {
-      // inert fungal plate dressing at the throat (the clicker no longer spits)
-      put(head, 'ball', skin, 0, -0.2, 0.06, 0, 0, 0, 0.19, 0.23, 0.16, false);
-      put(head, 'ball', bone, 0, -0.2, 0.14, 0, 0, 0, 0.17, 0.2, 0.14, false);
+      // gore throat under the bloom (the clicker no longer spits)
+      put(head, 'ball', gore, 0, -0.2, 0.07, 0, 0, 0, 0.15, 0.22, 0.13, false);
+      put(head, 'ball', skin, 0, -0.25, 0.06, 0, 0, 0, 0.18, 0.19, 0.15, false);
+      // open maw: wide dark gullet, gore lips/jowls and full rows of teeth (no eyes/face)
+      put(head, 'ball', dark, 0, 0.045, 0.2, -0.12, 0, 0, 0.12, 0.08, 0.085, false);
+      put(head, 'ball', gore, 0, 0.104, 0.215, 0, 0, 0, 0.115, 0.022, 0.05, false);
+      put(head, 'ball', gore, -0.145, 0.07, 0.14, 0, 0, 0.15, 0.05, 0.09, 0.065, false);
+      put(head, 'ball', gore, 0.145, 0.07, 0.14, 0, 0, -0.15, 0.05, 0.09, 0.065, false);
+      put(head, 'ribBone', gore, -0.15, 0.125, 0.18, 0.05, 0, 0.1, 1.55, 1.55, 1.55, false);
+      put(head, 'ribBone', gore, 0.15, 0.125, 0.18, 0.05, 0, -0.1, 1.55, 1.55, 1.55, false);
+      // extra upper teeth: canines + the missing front tooth
+      put(head, 'tooth', bone, -0.09, 0.058, 0.245, Math.PI + 0.12, 0, -0.18, 1.2, 1.65, 1.15, false);
+      put(head, 'tooth', bone, 0.09, 0.058, 0.245, Math.PI + 0.12, 0, 0.18, 1.2, 1.65, 1.15, false);
+      put(head, 'tooth', bone, -0.025, 0.068, 0.262, Math.PI + 0.08, 0, 0, 1.05, 1.1, 1, false);
+      // extra lower teeth + gore lower lip
+      put(jaw, 'tooth', bone, 0.05, -0.035, 0.225, 0.12, 0, 0, 1, 1, 1, false);
+      put(jaw, 'tooth', bone, -0.085, -0.04, 0.205, 0.16, 0, 0.15, 1.1, 1.4, 1.05, false);
+      put(jaw, 'tooth', bone, 0.085, -0.04, 0.205, 0.16, 0, -0.15, 1.1, 1.4, 1.05, false);
+      put(jaw, 'ball', gore, 0, -0.018, 0.205, 0, 0, 0, 0.115, 0.026, 0.06, false);
+      put(jaw, 'ball', gore, -0.115, -0.04, 0.13, 0, 0.3, 0.2, 0.045, 0.085, 0.07, false);
+      put(jaw, 'ball', gore, 0.115, -0.04, 0.13, 0, -0.3, -0.2, 0.045, 0.085, 0.07, false);
       const mouth = new THREE.Object3D();
       mouth.position.set(0, 0.02, 0.28);
       head.add(mouth);
@@ -1161,9 +1200,9 @@ export class EnemyManager {
       }
     }
 
-    // fungal tendrils at the neck and forearms (all variants except runner)
+    // fungal tendrils at the neck and forearms (all variants except runner/clicker)
     const armLen = heavy ? heavyArmLen : screamer ? 1.1 : bloater ? 0.84 : 1;
-    if (!shambler) {
+    if (!shambler && !spitter) {
       put(torso, 'spike', bone, -0.09, 0.67, 0.0, -0.35, 0, -0.55, 0.3, 1.05, 0.3, false);
       put(torso, 'spike', bone, 0.09, 0.68, -0.02, -0.4, 0, 0.6, 0.26, 0.95, 0.26, false);
       for (const [fore, side] of [
@@ -1176,52 +1215,61 @@ export class EnemyManager {
     }
 
     if (spitter) {
-      // big fungal cap swallowing the whole head: cream dome over skull, gore rim underneath
-      put(head, 'capDome', bone, 0, 0.225, 0.05, 0.2, 0, 0, 0.3, 0.2, 0.3);
-      put(head, 'ball', gore, 0, 0.2, 0.05, 0.2, 0, 0, 0.29, 0.05, 0.29, false);
-      // ring of gill plates radiating under the cap edge
-      for (let i = 0; i < 10; i++) {
-        const a = (i / 10) * TAU + Math.PI / 10;
-        put(
-          head,
-          'gill',
-          i % 3 === 0 ? skin : bone,
-          Math.cos(a) * 0.215,
-          0.175,
-          0.05 + Math.sin(a) * 0.215,
-          -Math.sin(a) * 0.85,
-          0,
-          Math.PI + Math.cos(a) * 0.85,
-          0.8,
-          0.95,
-          0.34,
-          false,
-        );
+      // brain/coral fungal bloom swallowing the whole head: two lumpy hemispheres (cream cores,
+      // warm ochre rim lobes) over the cap base, split by a gore centre crease
+      put(head, 'capDome', this.fungus, 0, 0.25, 0.045, 0.12, 0, 0, 0.3, 0.2, 0.28);
+      put(head, 'ball', gore, 0, 0.16, 0.11, 0, 0, 0, 0.2, 0.04, 0.15, false);
+      for (const side of [-1, 1]) {
+        const o = side < 0 ? 0.012 : 0; // lopsided growth
+        put(head, 'ball', this.fungus, side * 0.155, 0.3 + o, 0.06, 0, 0, side * 0.12, 0.155, 0.165, 0.15);
+        put(head, 'ball', bone, side * 0.105, 0.28, 0.19, 0, 0, side * 0.1, 0.085, 0.115, 0.06, false);
+        put(head, 'ball', this.fungus, side * 0.18, 0.41 + o, 0.15, 0, 0, 0, 0.09, 0.1, 0.08);
+        put(head, 'ball', bone, side * 0.135, 0.47 + o, 0.055, 0, 0, 0, 0.095, 0.105, 0.085);
+        put(head, 'ball', this.fungus, side * 0.255, 0.425 + o, 0.045, 0, 0, 0, 0.085, 0.09, 0.08);
+        put(head, 'ball', this.fungus, side * 0.345, 0.32 + o, 0.03, 0, 0, 0, 0.08, 0.085, 0.08);
+        put(head, 'ball', bone, side * 0.325, 0.215 + o, 0.07, 0, 0, 0, 0.07, 0.065, 0.072);
+        put(head, 'ball', this.fungus, side * 0.235, 0.17 + o, 0.14, 0, 0, 0, 0.075, 0.065, 0.072);
+        put(head, 'ball', bone, side * 0.135, 0.56 + o, 0.035, 0, 0, 0, 0.06, 0.07, 0.06);
+        put(head, 'ball', this.fungus, side * 0.27, 0.27 + o, -0.07, 0, 0, 0, 0.085, 0.09, 0.075);
+        put(head, 'ball', this.fungus, side * 0.115, 0.3 + o, -0.095, 0, 0, 0, 0.13, 0.15, 0.11);
+        put(head, 'ball', bone, side * 0.17, 0.44 + o, -0.07, 0, 0, 0, 0.09, 0.1, 0.08);
       }
-      // neck growth collar connecting the cap to the shoulders
-      put(head, 'ball', bone, 0, -0.02, 0.04, 0.1, 0, 0, 0.2, 0.11, 0.17, false);
-      put(head, 'ball', skin, 0, -0.1, 0.05, 0.08, 0, 0, 0.18, 0.1, 0.16, false);
-      // bile strands streaming from the maw/jaw
-      put(jaw, 'drip', gore, -0.075, -0.15, 0.19, 0.12, 0, 0.1, 1, 1.5, 1, false);
-      put(jaw, 'drip', gore, -0.015, -0.17, 0.215, 0.05, 0, -0.05, 1, 1.9, 1, false);
-      put(jaw, 'drip', gore, 0.05, -0.145, 0.2, -0.08, 0, -0.08, 1, 1.3, 1, false);
-      put(jaw, 'ribBone', gore, 0.09, -0.155, 0.175, 0.1, 0, -0.15, 0.9, 1.5, 0.9, false);
-      put(head, 'drip', gore, 0.02, -0.02, 0.26, 0.15, 0, 0, 1, 1.1, 1, false);
-      // fungal pustules clustered on both shoulders and upper back
-      put(torso, 'ball', boil, -0.37, 0.645, 0, 0, 0, 0, 0.048, 0.042, 0.044, false);
-      put(torso, 'ball', boil, -0.39, 0.57, -0.04, 0, 0, 0, 0.034, 0.03, 0.032, false);
-      put(torso, 'ball', boil, -0.29, 0.665, -0.04, 0, 0, 0, 0.03, 0.028, 0.028, false);
-      put(torso, 'ball', boil, 0.365, 0.625, 0.01, 0, 0, 0, 0.052, 0.046, 0.048, false);
-      put(torso, 'ball', boil, 0.385, 0.55, -0.03, 0, 0, 0, 0.036, 0.032, 0.034, false);
-      put(torso, 'ball', boil, 0.28, 0.645, -0.04, 0, 0, 0, 0.028, 0.026, 0.026, false);
-      put(torso, 'ball', boil, -0.1, 0.67, -0.125, 0, 0, 0, 0.042, 0.038, 0.036, false);
-      put(torso, 'ball', boil, 0.1, 0.63, -0.135, 0, 0, 0, 0.05, 0.044, 0.04, false);
-      put(torso, 'ball', boil, 0.01, 0.55, -0.155, 0, 0, 0, 0.034, 0.03, 0.03, false);
-      put(torso, 'ball', boil, 0.17, 0.67, -0.07, 0, 0, 0, 0.027, 0.025, 0.025, false);
-      put(jaw, 'spike', bone, -0.06, -0.035, 0.2, 0.2, 0, 0.8, 0.55, 0.7, 0.35, false);
-      put(jaw, 'spike', bone, 0.06, -0.035, 0.2, 0.2, 0, -0.8, 0.55, 0.7, 0.35, false);
-      put(torso, 'spike', bone, -0.24, 0.61, -0.1, -0.45, 0.2, -0.7, 0.8, 0.95, 0.42, false);
-      put(torso, 'spike', bone, 0.22, 0.62, -0.12, -0.55, -0.2, 0.68, 0.72, 0.85, 0.38, false);
+      // narrow gore folds splitting the hemispheres front and back + glowing nodules in the folds
+      put(head, 'ball', gore, 0, 0.3, 0.195, 0, 0, 0, 0.014, 0.155, 0.06, false);
+      put(head, 'ball', gore, 0, 0.3, 0.03, 0, 0, 0, 0.014, 0.16, 0.12, false);
+      put(head, 'ball', boil, -0.1, 0.43, 0.185, 0, 0, 0, 0.028, 0.032, 0.024, false);
+      put(head, 'ball', boil, 0.11, 0.42, 0.19, 0, 0, 0, 0.026, 0.03, 0.022, false);
+      put(head, 'ball', boil, 0.02, 0.565, 0.095, 0, 0, 0, 0.026, 0.028, 0.024, false);
+      put(head, 'ball', boil, -0.285, 0.34, 0.08, 0, 0, 0, 0.024, 0.026, 0.022, false);
+      // bile strands streaming from the maw and drooping off the lower jaw
+      put(jaw, 'drip', this.slime, -0.075, -0.15, 0.19, 0.12, 0, 0.1, 1.6, 2.1, 1.6, false);
+      put(jaw, 'drip', this.slime, -0.015, -0.165, 0.215, 0.05, 0, -0.05, 1.85, 2.6, 1.85, false);
+      put(jaw, 'drip', this.slime, 0.055, -0.15, 0.2, -0.08, 0, -0.08, 1.45, 1.8, 1.45, false);
+      put(jaw, 'ribBone', this.slime, 0.095, -0.175, 0.17, 0.1, 0, -0.15, 1.1, 1.9, 1.1, false);
+      put(jaw, 'drip', this.slime, 0.115, -0.235, 0.155, 0.05, 0, 0.2, 1.05, 1.6, 1.05, false);
+      put(jaw, 'ball', this.slime, -0.015, -0.31, 0.2, 0, 0, 0, 0.036, 0.046, 0.036, false);
+      put(jaw, 'ball', this.slime, 0.06, -0.225, 0.19, 0, 0, 0.1, 0.03, 0.04, 0.03, false);
+      put(head, 'drip', this.slime, 0.02, -0.035, 0.262, 0.15, 0, 0, 1.4, 1.5, 1.4, false);
+      put(head, 'ball', this.slime, 0.035, -0.115, 0.268, 0, 0, 0, 0.03, 0.04, 0.03, false);
+      // prominent fungal pustules clustered on both shoulders and upper back
+      for (const side of [-1, 1]) {
+        const o = side < 0 ? 0.02 : 0;
+        put(torso, 'ball', this.fungus, side * 0.325, 0.645 + o, 0.01, 0, 0, side * 0.2, 0.075, 0.07, 0.072, false);
+        put(torso, 'ball', this.fungus, side * 0.39, 0.57 + o, 0.02, 0, 0, side * 0.35, 0.052, 0.055, 0.052, false);
+        put(torso, 'ball', bone, side * 0.27, 0.665 + o, -0.05, 0, 0, 0, 0.052, 0.05, 0.055, false);
+        put(torso, 'ball', bone, side * 0.28, 0.62 + o, -0.135, 0, 0, 0, 0.055, 0.058, 0.055, false);
+        put(torso, 'ball', boil, side * 0.36, 0.59 + o, 0.075, 0, 0, 0, 0.036, 0.034, 0.032, false);
+        put(torso, 'ball', boil, side * 0.3, 0.69 + o, 0.03, 0, 0, 0, 0.028, 0.026, 0.026, false);
+        put(torso, 'ball', boil, side * 0.2, 0.665 + o, -0.16, 0, 0, 0, 0.03, 0.028, 0.028, false);
+      }
+      put(torso, 'ball', this.fungus, 0, 0.67, -0.12, 0, 0, 0, 0.065, 0.06, 0.06, false);
+      put(torso, 'ball', bone, -0.06, 0.6, -0.185, 0, 0, 0, 0.05, 0.055, 0.045, false);
+      put(torso, 'ball', this.fungus, 0.08, 0.57, -0.185, 0, 0, 0, 0.052, 0.05, 0.048, false);
+      put(torso, 'ball', boil, 0.02, 0.61, -0.195, 0, 0, 0, 0.035, 0.033, 0.03, false);
+      put(torso, 'ball', boil, -0.1, 0.555, -0.19, 0, 0, 0, 0.028, 0.027, 0.026, false);
+      // bile beading off the shoulder growths
+      put(torso, 'drip', this.slime, 0.3, 0.6, 0.09, 0.1, 0, 0.18, 1.1, 1.2, 1.1, false);
+      put(torso, 'ball', this.slime, 0.285, 0.52, 0.13, 0, 0, 0, 0.04, 0.05, 0.032, false);
     } else if (screamer) {
       // blind face growth + small shoulder/back shelves
       put(head, 'ball', gore, 0, 0.17, 0.245, 0, 0, 0, 0.05, 0.075, 0.025, false);
@@ -1327,8 +1375,8 @@ export class EnemyManager {
     // hit spheres (base units * scale)
     e.bodyY = (bloater ? 1.06 : 1.08) * s;
     e.bodyR = (heavy ? 0.8 : screamer ? 0.68 : bloater ? 0.88 : 0.74) * s;
-    e.critY = (heavy ? 1.88 : screamer ? 2.02 : bloater ? 1.62 : shambler ? 1.92 : 1.95) * s;
-    e.critR = (heavy ? 0.28 : spitter ? 0.3 : bloater ? 0.18 : shambler ? 0.29 : 0.27) * s;
+    e.critY = (heavy ? 1.88 : screamer ? 2.02 : bloater ? 1.62 : spitter ? 2.02 : shambler ? 1.92 : 1.95) * s;
+    e.critR = (heavy ? 0.28 : spitter ? 0.34 : bloater ? 0.18 : shambler ? 0.29 : 0.27) * s;
     e.critFwd = (heavy ? 0.2 : bloater ? 0.16 : shambler ? 0.24 : 0.14) * s; // runner's skull leads the hunched torso
     e.radius = (heavy ? 1.0 : screamer ? 0.58 : bloater ? 0.72 : 0.62) * s;
 
@@ -1945,17 +1993,23 @@ export class EnemyManager {
       e.parts.kneeR!.rotation.x = Math.max(0, Math.sin(e.gait)) * (heavy ? 0.5 : shambler ? 0.98 : 0.7) * gaitAmt;
 
       const breath = Math.sin(elapsed * 1.7 + e.phase) * 0.02;
-      const bodyBob = Math.abs(Math.sin(e.gait)) * (heavy ? 0.07 : bloater ? 0.06 : shambler ? 0.075 : 0.045) * gaitAmt;
+      const bodyBob = Math.abs(Math.sin(e.gait)) * (heavy ? 0.07 : bloater ? 0.06 : shambler ? 0.075 : spitter ? 0.052 : 0.045) * gaitAmt;
       const model = e.scaleRoot;
       const dashCrouch = heavy && e.dashWindT > 0 ? clamp(1 - e.dashWindT / 0.6, 0, 1) : 0;
       model.position.y = bodyBob - dashCrouch * 0.22;
       model.rotation.x = charging ? (e.slamT > 0 ? -0.1 : e.dashWindT > 0 ? -0.24 : -0.05) : shambler ? 0.08 * gaitAmt : 0;
-      model.rotation.z = Math.sin(e.gait) * (shambler ? 0.085 : bloater ? 0.075 : heavy ? 0.03 : 0.032) * gaitAmt;
+      model.rotation.z = Math.sin(e.gait) * (shambler ? 0.085 : bloater ? 0.075 : spitter ? 0.06 : heavy ? 0.03 : 0.032) * gaitAmt;
       if (e.parts.torso) {
-        e.parts.torso.rotation.z = bloater
-          ? Math.sin(e.gait) * 0.11 * gaitAmt + Math.sin(elapsed * 1.1 + e.phase) * 0.04
-          : Math.sin(e.gait) * (heavy ? 0.025 : shambler ? 0.07 : 0.05) * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.015;
-        if (shambler) e.parts.torso.rotation.y = -Math.sin(e.gait) * 0.14 * gaitAmt;
+        if (spitter) {
+          // top-heavy bloom sways with the slow deliberate shamble
+          e.parts.torso.rotation.z = Math.sin(e.gait) * 0.085 * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.03;
+          e.parts.torso.rotation.x = 0.16 + Math.sin(e.gait) * 0.035 * gaitAmt + breath * 0.8;
+        } else {
+          e.parts.torso.rotation.z = bloater
+            ? Math.sin(e.gait) * 0.11 * gaitAmt + Math.sin(elapsed * 1.1 + e.phase) * 0.04
+            : Math.sin(e.gait) * (heavy ? 0.025 : shambler ? 0.07 : 0.05) * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.015;
+          if (shambler) e.parts.torso.rotation.y = -Math.sin(e.gait) * 0.14 * gaitAmt;
+        }
       }
 
       // arm poses: shamblers and brutes reach forward, spitters hang wide, screamers spread wide
@@ -1983,6 +2037,13 @@ export class EnemyManager {
         armL.rotation.z = -0.34;
         armR.rotation.x = -0.68 - swing * 0.3 - e.armKick * 0.55 + breath * 0.6;
         armR.rotation.z = 0.36;
+      } else if (spitter) {
+        // clicker: arms hang slightly wide with a slow sway, one hand dragged by the shamble
+        const sway = Math.sin(elapsed * 0.9 + e.phase) * 0.04;
+        armL.rotation.x = -0.14 + swing * 0.17 + breath + sway * 0.5;
+        armL.rotation.z = -0.38 - sway;
+        armR.rotation.x = -0.18 - swing * 0.15 - e.armKick * 0.55 + breath * 0.6 - sway * 0.5;
+        armR.rotation.z = 0.4 + sway;
       } else {
         armL.rotation.x = -0.34 + swing * 0.22 + breath;
         armL.rotation.z = -0.28;
@@ -1999,14 +2060,14 @@ export class EnemyManager {
       head.rotation.x =
         clamp(-Math.atan2(chestY - (bloater ? 1.62 : 1.95) * e.modelScale, dist), -0.5, 0.5) * 0.7 -
         (screamer ? e.telegraph * 0.7 : 0) +
-        (shambler || bloater ? 0.08 : 0);
+        (shambler || bloater ? 0.08 : spitter ? 0.06 : 0);
       head.rotation.y =
         spitter && !seesPlayer ? Math.sin(elapsed * 1.25 + e.phase) * 0.82 : clamp(dyaw, -0.5, 0.5) * 0.5;
       head.rotation.z =
         Math.sin(elapsed * 1.4 + e.phase) * (heavy ? 0.04 : 0.09) +
         Math.sin(elapsed * 27 + e.phase * 3) * (Math.sin(elapsed * 0.8 + e.phase) > 0.86 ? 0.09 : 0.006);
       if (e.parts.jaw) {
-        const baseJaw = heavy ? 0.26 : spitter ? 0.34 : screamer ? 0.52 : shambler ? 0.72 : 0.42;
+        const baseJaw = heavy ? 0.26 : spitter ? 0.4 : screamer ? 0.52 : shambler ? 0.72 : 0.42;
         e.parts.jaw.rotation.x =
           baseJaw +
           Math.sin(elapsed * 2.2 + e.phase) * 0.06 +
