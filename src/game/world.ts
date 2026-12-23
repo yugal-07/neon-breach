@@ -55,7 +55,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   };
 
   // Dense cold night haze; buildings dissolve into the dark.
-  scene.fog = new THREE.FogExp2(0x05070c, 0.0078);
+  scene.fog = new THREE.FogExp2(0x05070c, 0.0115);
   // ------------------------------------------------------------------ sky
   const skyUniforms = {
     uTop: { value: new THREE.Color('#010204') },

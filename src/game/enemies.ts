@@ -171,44 +171,44 @@ export class EnemyManager {
     this.host = host;
 
     // Matte cel bodies (see cel.ts): flat two-tone fill, teal-mixed shadows,
-    // emerald rim, fine cross-hatch in shade. Shadow kept lifted (0.85+) so
-    // the dark night sketch pass doesn't crush the zombies to silhouettes.
-    const cel = (color: number, hatchStrength = 0.28, shadowDarken = 0.85) =>
-      createCelMaterial({ baseColor: color, hatchStrength, hatchScale: 6, rimStrength: 0.5, shadowDarken });
+    // faint cold grey-blue rim, fine cross-hatch in shade. Shadow kept lifted
+    // (0.9+) so near-black bodies still read against the night pass.
+    const cel = (color: number, hatchStrength = 0.28, shadowDarken = 0.9) =>
+      createCelMaterial({ baseColor: color, hatchStrength, hatchScale: 6, rimStrength: 0.12, shadowDarken });
     this.kinds = {
       shambler: {
-        skin: cel(0xa6a391), // runner: grey corpse flesh
-        cloth: cel(0x5f5a53, 0.22), // grey-brown torn clothes
+        skin: cel(0x6f6c60), // runner: dark grey corpse flesh
+        cloth: cel(0x3b3833, 0.22), // near-black torn clothes
         accent: cel(0x8a7a5f, 0.24), // dull sores, not glowing
       },
       crawler: {
-        skin: cel(0x8d8f80), // stalker: grey-green
-        cloth: cel(0x544f48, 0.22), // grey-brown rags
+        skin: cel(0x5f6157), // stalker: dark grey-green
+        cloth: cel(0x36332f, 0.22), // near-black rags
         accent: cel(0x837862, 0.24),
       },
       spitter: {
-        skin: cel(0xaea183), // clicker: sallow flesh
-        cloth: cel(0x575247, 0.22), // grey-brown torn cloth
+        skin: cel(0x766d57), // clicker: dark sallow flesh
+        cloth: cel(0x39362f, 0.22), // near-black torn cloth
         accent: cel(0x9e8556, 0.24), // muted fungal growth
       },
       bloater: {
-        skin: cel(0x8b8654), // bloater: olive-rot
-        cloth: cel(0x504a3f, 0.22), // grey-brown stained rags
+        skin: cel(0x5e5a38), // bloater: dark olive-rot
+        cloth: cel(0x35312a, 0.22), // near-black stained rags
         accent: cel(0x9a8848, 0.24),
       },
       screamer: {
-        skin: cel(0xaba08a), // shambler: gaunt grey flesh
-        cloth: cel(0x5a544a, 0.22), // grey-brown rags
+        skin: cel(0x746c5c), // shambler: dark gaunt grey flesh
+        cloth: cel(0x3a362f, 0.22), // near-black rags
         accent: cel(0x8b7d63, 0.24),
       },
       brute: {
-        skin: cel(0x6d3a30, 0.28, 0.98), // rat king: dark red-brown
-        cloth: cel(0x453730, 0.22, 0.95), // dark grey-brown cloth
+        skin: cel(0x4a2620, 0.28, 0.98), // rat king: near-black red-brown
+        cloth: cel(0x2e2420, 0.22, 0.95), // near-black cloth
         accent: cel(0x8f5632, 0.26), // raw gore
       },
     };
     this.dark = new THREE.MeshStandardMaterial({ color: 0x1a1216, roughness: 0.92, metalness: 0, envMapIntensity: 0.2 });
-    this.pants = cel(0x6f6259, 0.22);
+    this.pants = cel(0x4a413b, 0.22);
     this.bone = cel(0xa89a80, 0.18);
     this.eye = cel(0xa9a394, 0.2, 0.95);
     this.gore = cel(0x6e2f27, 0.5, 0.95);

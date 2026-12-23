@@ -11,7 +11,7 @@ import * as THREE from 'three';
  * - uShadowColor / uShadowMix / uShadowDarken: shadow colour = base colour
  *   mixed toward this teal (uShadowMix 0..1), then scaled by uShadowDarken.
  *   Raise uShadowDarken (or lower uShadowMix) if shadows crush to black.
- * - uRimColor / uRimStrength / uRimPower: emerald rim tint, intensity, and falloff
+ * - uRimColor / uRimStrength / uRimPower: cold grey-blue rim tint, intensity, and falloff
  *   (higher power = thinner rim hugging the silhouette).
  * - uRimDir: secondary light direction; the rim is masked to the surface side
  *   facing it, so it never wraps the whole model.
@@ -157,10 +157,10 @@ export function createCelMaterial(opts: CelOptions = {}): THREE.ShaderMaterial {
       uLightDir: { value: (opts.lightDir ?? DEFAULT_LIGHT_DIR).clone() },
       uShadowThreshold: { value: opts.shadowThreshold ?? 0.05 },
       uShadowSoftness: { value: opts.shadowSoftness ?? 0.08 },
-      uRimColor: { value: new THREE.Color(opts.rimColor ?? 0x18e07a) },
+      uRimColor: { value: new THREE.Color(opts.rimColor ?? 0x7d8ea3) },
       uRimDir: { value: (opts.rimDir ?? DEFAULT_RIM_DIR).clone() },
       uRimPower: { value: opts.rimPower ?? 3.0 },
-      uRimStrength: { value: opts.rimStrength ?? 0.7 },
+      uRimStrength: { value: opts.rimStrength ?? 0.12 },
       uHatchMap: { value: opts.hatchMap ?? defaultHatchTexture() },
       uHatchScale: { value: opts.hatchScale ?? 3.0 },
       uHatchStrength: { value: opts.hatchStrength ?? 0.55 },
