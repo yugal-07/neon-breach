@@ -917,23 +917,52 @@ export class EnemyManager {
         );
       }
     } else if (screamer) {
-      // lean stretched torso: bare chest, exposed ribcage + gore muscle, minimal rags
-      put(torso, 'ball', skin, 0, 0.27, 0.02, 0, 0, 0, 0.17, 0.25, 0.14);
-      put(torso, 'ball', skin, 0, 0.52, 0.03, 0, 0, 0, 0.23, 0.22, 0.17);
-      // gore muscle patches over chest and abdomen
-      put(torso, 'ball', gore, 0, 0.45, 0.17, 0.05, 0, 0.05, 0.17, 0.21, 0.035, false);
-      put(torso, 'ball', gore, 0.03, 0.29, 0.145, 0, 0, -0.1, 0.09, 0.17, 0.03, false);
-      put(torso, 'ball', gore, 0.23, 0.4, 0.09, 0, 0, -0.25, 0.05, 0.08, 0.04, false);
-      // rib arcs poking through both sides of the chest
-      for (let i = 0; i < 4; i++) {
-        put(torso, 'ribBone', bone, -0.19, 0.37 + i * 0.062, 0.15, 0.2, 0, 0.95, 1.05, 1.08 + i * 0.04, 1, false);
-        put(torso, 'ribBone', bone, 0.19, 0.38 + i * 0.064, 0.15, 0.2, 0, -0.95, 1.05, 1.06 + i * 0.04, 1, false);
+      // tall lean skinless frame: bare muscle torso with exposed ribcage, sternum, abs and gore sinew
+      put(torso, 'ball', skin, 0, 0.25, 0.02, 0, 0, 0, 0.155, 0.245, 0.13);
+      put(torso, 'ball', skin, 0, 0.52, 0.03, 0, 0, 0, 0.225, 0.215, 0.165);
+      // sloped trapezius muscles running from the neck out to the shoulders
+      for (const side of [-1, 1]) {
+        put(torso, 'ball', skin, side * 0.15, 0.685, -0.01, 0, 0, -side * 0.41, 0.13, 0.04, 0.075, false);
       }
-      // minimal torn rags at the waist
-      for (let i = 0; i < 2; i++) {
-        put(torso, 'rag', cloth, (i - 0.5) * 0.16, 0.28, 0.08 + i * 0.06, 0.08, 0, -(i - 0.5) * 0.25, 0.9, 0.7, 0.8, false);
+      // neck tendons from behind the skull down to the breastbone
+      for (const side of [-1, 1]) {
+        put(torso, 'ribBone', skin, side * 0.036, 0.675, 0.14, -0.5, 0, -side * 0.25, 1.2, 1.35, 1.1, false);
       }
-      put(torso, 'ball', boil, 0, 0.6, 0.12, 0, 0, 0, 0.06, 0.075, 0.05, false);
+      put(torso, 'ball', gore, 0, 0.622, 0.155, 0, 0, 0, 0.05, 0.03, 0.032, false);
+      // prominent clavicles out to both shoulders
+      for (const side of [-1, 1]) {
+        put(torso, 'ribBone', bone, side * 0.118, 0.616, 0.15, 0, side * 0.32, -side * 1.62, 1.05, 1.55, 1.05, false);
+      }
+      // sternum ridge with gore notches and a faint ember in the wound
+      put(torso, 'ribBone', bone, 0, 0.5, 0.172, 0.12, 0, 0, 1.2, 1.5, 1.15, false);
+      put(torso, 'ball', gore, -0.008, 0.562, 0.196, 0, 0, 0.2, 0.03, 0.022, 0.018, false);
+      put(torso, 'ball', gore, 0.008, 0.5, 0.2, 0, 0, -0.15, 0.028, 0.026, 0.018, false);
+      put(torso, 'ball', gore, 0, 0.44, 0.188, 0, 0, 0.1, 0.026, 0.03, 0.018, false);
+      put(torso, 'ball', boil, 0, 0.5, 0.212, 0, 0, 0, 0.013, 0.02, 0.009, false);
+      // ribcage: arcs fanning from the sternum across the chest and wrapping round the flanks
+      const ribZ = [0.166, 0.166, 0.162, 0.152, 0.132];
+      for (let i = 0; i < 5; i++) {
+        for (const side of [-1, 1]) {
+          put(torso, 'ribBone', bone, side * 0.078, 0.555 - i * 0.042, ribZ[i]!, 0, side * 0.22, -side * 1.62, 1.05, 1.3, 1.05, false);
+          if (i < 4) {
+            put(torso, 'ribBone', bone, side * 0.185, 0.53 - i * 0.048, 0.075, 0, side * 0.8, -side * 1.65, 1.05, 1.15, 1.05, false);
+          }
+        }
+      }
+      // gore sinew across the flanks
+      for (const side of [-1, 1]) {
+        put(torso, 'ball', gore, side * 0.13, 0.295 + side * 0.01, 0.084, 0.1, 0, -side * 0.32, 0.022, 0.085 + side * 0.012, 0.03, false);
+        put(torso, 'ball', gore, side * 0.188, 0.4 - side * 0.015, 0.035, 0, 0, side * 0.2, 0.026, 0.07, 0.042, false);
+      }
+      // abdominal muscle blocks with a dark gore seam down the middle
+      const abZ = [0.138, 0.123, 0.129];
+      for (let r = 0; r < 3; r++) {
+        for (const side of [-1, 1]) {
+          put(torso, 'ball', skin, side * 0.051, 0.385 - r * 0.06, abZ[r]!, 0, 0, side * 0.08, 0.048, 0.038, 0.04, false);
+        }
+      }
+      put(torso, 'ball', gore, 0, 0.33, 0.148, 0.06, 0, 0, 0.014, 0.15, 0.02, false);
+      put(torso, 'ball', dark, 0, 0.215, 0.146, 0, 0, 0, 0.013, 0.018, 0.012, false);
     } else {
       // runner: emaciated torso in a torn short-sleeved shirt, ribs showing through an open chest tear
       put(torso, 'ball', skin, 0, 0.31, 0.01, 0, 0, 0, 0.175, 0.3, 0.13); // sunken belly
@@ -1004,12 +1033,18 @@ export class EnemyManager {
 
     const buildArm = (arm: THREE.Group, side: number, sleeve: boolean, thick: number, handScale: number): THREE.Group => {
       const longArm = heavy ? heavyArmLen : shambler || screamer ? 1.1 : bloater ? 0.84 : 1;
+      if (screamer) handScale *= 1.18; // oversize clawed hands
       put(arm, 'upperArm', sleeve ? cloth : skin, 0, -0.2 * longArm, 0, 0.02, 0, side * (heavy ? 0.1 : bloater ? 0.16 : 0.04), thick, longArm, thick);
       if (sleeve) {
         put(arm, 'rag', cloth, side * 0.02, -0.34 * longArm, 0.01, 0.1, 0.2, side * 0.15, 0.85, 0.45, 0.9, false);
-      } else if (!heavy) {
+      } else if (!heavy && !screamer) {
         // ragged bandage/wrap around upper arm
         put(arm, 'rag', cloth, side * 0.015, -0.26, 0.01, 0.15, 0.25, side * 0.28, 0.8, 0.3, 0.85, false);
+      }
+      if (screamer) {
+        // bare sinewy arm: gore muscle strip down the bicep and a pale tendon by the elbow
+        put(arm, 'ball', gore, side * -0.02, -0.24 * longArm, 0.055, 0.05, 0, side * 0.12, 0.04, 0.11, 0.03, false);
+        put(arm, 'ribBone', skin, side * 0.035, -0.13 * longArm, 0.058, 0.2, 0, side * 0.35, 0.9, 1.1, 0.9, false);
       }
       if (bloater) {
         // arm pustules
@@ -1025,7 +1060,11 @@ export class EnemyManager {
       fore.position.set(0, -0.42 * longArm, 0.01);
       fore.rotation.x = heavy ? -0.35 : -0.45;
       arm.add(fore);
+      if (screamer) arm.userData.fore = fore; // walker pose bends the elbow into a raised claw
       put(fore, 'foreArm', skin, 0, -0.16 * longArm, 0, 0, 0, 0, thick * 1.02, longArm, thick * 1.02);
+      if (screamer) {
+        put(fore, 'ball', gore, side * -0.015, -0.17 * longArm, 0.045, 0.05, 0, side * 0.1, 0.035, 0.12, 0.025, false);
+      }
       if (heavy) {
         // gore muscle patch on the forearm
         put(fore, 'ball', gore, side * -0.02, -0.16 * longArm, 0.11, 0, 0, 0, 0.1, 0.15, 0.06, false);
@@ -1042,7 +1081,7 @@ export class EnemyManager {
         const t = fingerCount === 4 ? (i - 1.5) / 1.65 : i - 1;
         const fg = new THREE.Group();
         fg.position.set(t * 0.052 * handScale, -0.065 * handScale, 0.012 * handScale);
-        const spread = shambler ? 1.35 : 1;
+        const spread = shambler || screamer ? 1.35 : 1;
         fg.rotation.set(0.38 + (i % 2) * 0.2, t * 0.25 * spread, -t * 0.18 * spread);
         hand.add(fg);
         const fs = handScale * (i === 1 ? 1.1 : 0.95);
@@ -1072,6 +1111,7 @@ export class EnemyManager {
     const head = new THREE.Group();
     head.position.set(0, heavy ? 0.66 : screamer ? 0.78 : bloater ? 0.58 : 0.7, heavy ? 0.1 : shambler ? 0.085 : bloater ? 0.1 : 0.03);
     if (bloater) head.scale.setScalar(0.68);
+    if (screamer) head.scale.setScalar(0.9); // smaller skull on the tall lean frame
     torso.add(head);
     e.parts.head = head;
     if (bloater) {
@@ -1202,7 +1242,7 @@ export class EnemyManager {
 
     // fungal tendrils at the neck and forearms (all variants except runner/clicker)
     const armLen = heavy ? heavyArmLen : screamer ? 1.1 : bloater ? 0.84 : 1;
-    if (!shambler && !spitter) {
+    if (!shambler && !spitter && !screamer) {
       put(torso, 'spike', bone, -0.09, 0.67, 0.0, -0.35, 0, -0.55, 0.3, 1.05, 0.3, false);
       put(torso, 'spike', bone, 0.09, 0.68, -0.02, -0.4, 0, 0.6, 0.26, 0.95, 0.26, false);
       for (const [fore, side] of [
@@ -1271,26 +1311,22 @@ export class EnemyManager {
       put(torso, 'drip', this.slime, 0.3, 0.6, 0.09, 0.1, 0, 0.18, 1.1, 1.2, 1.1, false);
       put(torso, 'ball', this.slime, 0.285, 0.52, 0.13, 0, 0, 0, 0.04, 0.05, 0.032, false);
     } else if (screamer) {
-      // blind face growth + small shoulder/back shelves
-      put(head, 'ball', gore, 0, 0.17, 0.245, 0, 0, 0, 0.05, 0.075, 0.025, false);
-      put(head, 'spike', bone, -0.075, 0.24, 0.19, -0.2, 0, -0.65, 0.66, 0.9, 0.38, false);
-      put(head, 'spike', bone, 0.07, 0.23, 0.18, -0.2, 0, 0.65, 0.66, 0.9, 0.38, false);
-      put(head, 'spike', skin, 0, 0.31, 0.11, -0.45, 0, 0.05, 0.74, 1.0, 0.42, false);
-      put(head, 'spike', bone, -0.12, 0.2, 0.13, 0.05, 0.4, -1.0, 0.58, 0.72, 0.34, false);
-      put(head, 'spike', bone, 0.12, 0.19, 0.14, 0.05, -0.4, 1.0, 0.58, 0.72, 0.34, false);
-      // sharp bone spikes jutting up/out from both shoulders and the upper back (asymmetric)
-      put(torso, 'spike', bone, -0.31, 0.66, -0.02, -0.3, 0.12, -0.42, 0.62, 1.35, 0.52, false);
-      put(torso, 'spike', bone, -0.37, 0.62, 0.04, -0.15, 0.25, -0.88, 0.48, 1.02, 0.4, false);
-      put(torso, 'spike', bone, -0.22, 0.58, -0.1, -0.55, 0.2, -0.75, 0.8, 0.92, 0.4, false);
-      put(torso, 'spike', bone, 0.31, 0.64, -0.03, -0.35, -0.12, 0.5, 0.56, 1.18, 0.48, false);
-      put(torso, 'spike', bone, 0.36, 0.6, 0.04, -0.1, -0.25, 0.92, 0.44, 0.92, 0.38, false);
-      put(torso, 'spike', bone, 0.2, 0.6, -0.12, -0.62, -0.15, 0.7, 0.72, 0.82, 0.38, false);
-      put(torso, 'spike', bone, -0.13, 0.74, -0.17, -0.75, 0.05, -0.32, 0.48, 1.05, 0.4, false);
-      put(torso, 'spike', bone, 0.02, 0.78, -0.2, -0.9, 0, 0.08, 0.44, 1.2, 0.4, false);
-      put(torso, 'spike', bone, 0.15, 0.73, -0.18, -0.7, -0.05, 0.3, 0.42, 0.92, 0.36, false);
-      put(torso, 'ribBone', bone, 0, 0.62, -0.18, -0.45, 0, 0, 1.9, 1.5, 1.3, false);
-      // small fungal shelf on the left shoulder
-      put(torso, 'capDome', bone, -0.34, 0.68, -0.01, 0.12, 0, -0.38, 0.14, 0.075, 0.12, false);
+      // raw skull face: sunken sockets with dim kind-glow eyes, gaping toothy maw
+      put(head, 'ball', dark, -0.076, 0.176, 0.225, 0, 0, 0.12, 0.064, 0.05, 0.036, false);
+      put(head, 'ball', dark, 0.083, 0.166, 0.216, 0, 0, -0.15, 0.06, 0.052, 0.036, false);
+      put(head, 'ball', gm, -0.073, 0.173, 0.249, 0, 0, 0, 0.019, 0.015, 0.018, false);
+      put(head, 'ball', gm, 0.081, 0.163, 0.24, 0, 0, 0, 0.017, 0.014, 0.018, false);
+      // deep dark maw behind the teeth so the scream reads as a gaping void
+      put(head, 'ball', dark, 0, 0.04, 0.16, -0.15, 0, 0, 0.082, 0.1, 0.075, false);
+      // full rows of bared teeth in front of the maw (cream skull grin)
+      for (let i = 0; i < 5; i++) {
+        const t = i - 2;
+        put(head, 'tooth', bone, t * 0.031, 0.071, 0.274 - Math.abs(t) * 0.004, Math.PI - 0.12, 0, 0, 1.2, t === 0 ? 1.05 : 0.98, 1.1, false);
+        put(jaw, 'tooth', bone, t * 0.026, -0.03, 0.246 - Math.abs(t) * 0.005, 0.1, 0, 0, 1.1, t === 0 ? 1.0 : 0.9, 1, false);
+      }
+      // just two small bony spurs on the shoulders (no big fans)
+      put(torso, 'spike', bone, -0.27, 0.665, -0.03, -0.25, 0.1, -0.35, 0.34, 0.62, 0.3, false);
+      put(torso, 'spike', bone, 0.275, 0.66, -0.04, -0.3, -0.1, 0.42, 0.3, 0.56, 0.28, false);
     } else if (bloater) {
       // crown + back plate fans
       put(head, 'spike', bone, 0, 0.36, 0.0, -0.55, 0, 0.02, 1.25, 1.45, 0.6, false);
@@ -2011,16 +2047,38 @@ export class EnemyManager {
           if (shambler) e.parts.torso.rotation.y = -Math.sin(e.gait) * 0.14 * gaitAmt;
         }
       }
+      if (screamer && e.parts.torso) {
+        // tall shambling lurch: shoulders rock with the step, chest arches back through the scream wind-up
+        const sway = Math.sin(e.gait) * gaitAmt;
+        model.rotation.z = Math.sin(e.gait) * 0.06 * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.02;
+        e.parts.torso.rotation.x =
+          0.07 + Math.sin(elapsed * 1.4 + e.phase) * 0.03 + Math.sin(e.gait * 2 + 0.6) * 0.025 * gaitAmt - e.telegraph * 0.22;
+        e.parts.torso.rotation.y = sway * 0.09;
+        e.parts.torso.rotation.z = Math.sin(e.gait) * 0.085 * gaitAmt + Math.sin(elapsed * 1.1 + e.phase) * 0.045;
+      }
 
       // arm poses: shamblers and brutes reach forward, spitters hang wide, screamers spread wide
       const armL = e.parts.armL!;
       const armR = e.parts.armR!;
       if (screamer) {
         const fling = e.telegraph;
-        armL.rotation.x = 0.25 + swing * 0.08 + breath - fling * 0.15;
-        armL.rotation.z = -0.95 - fling * 0.45;
-        armR.rotation.x = 0.25 - swing * 0.08 - e.armKick * 0.35 + breath * 0.6 - fling * 0.15;
-        armR.rotation.z = 0.95 + fling * 0.45;
+        const sway = Math.sin(e.gait) * gaitAmt;
+        const float = Math.sin(elapsed * 1.6 + e.phase);
+        const float2 = Math.sin(elapsed * 1.13 + e.phase * 1.7);
+        // arms spread wide with bent elbows and floating claws; flung higher and wider during the scream
+        armL.rotation.x = 0.26 + sway * 0.1 + breath + float * 0.06 - fling * 0.28;
+        armL.rotation.z = -0.74 - sway * 0.05 - float2 * 0.05 - fling * 0.42;
+        armR.rotation.x = 0.26 - sway * 0.1 - e.armKick * 0.35 + breath * 0.6 + float * 0.06 - fling * 0.28;
+        armR.rotation.z = 0.74 + sway * 0.05 + float2 * 0.05 + fling * 0.42;
+        for (const [arm, side] of [
+          [armL, -1],
+          [armR, 1],
+        ] as Array<[THREE.Object3D, number]>) {
+          const fore = arm.userData.fore as THREE.Object3D | undefined;
+          if (!fore) continue;
+          fore.rotation.x = -0.45 + fling * 0.7 + breath * 0.5;
+          fore.rotation.z = side * (0.42 + float * 0.07 + fling * 1.55);
+        }
       } else if (shambler) {
         // runner: right arm raised high with spread claw, left arm lower and wide, both pumping with the stride
         armL.rotation.x = -0.92 + swing * 0.62 + breath;
@@ -2072,6 +2130,14 @@ export class EnemyManager {
           baseJaw +
           Math.sin(elapsed * 2.2 + e.phase) * 0.06 +
           (heavy ? e.telegraph * 0.5 : screamer ? e.telegraph * 0.62 : spitter ? e.telegraph * 0.45 : 0);
+      }
+      if (screamer) {
+        // skull thrown back and lolling; jaw unhinges wider as the scream winds up
+        const t = e.telegraph;
+        head.rotation.x += -0.06 - Math.sin(elapsed * 1.35 + e.phase) * 0.055 - t * 0.16;
+        head.rotation.y += Math.sin(elapsed * 0.75 + e.phase) * 0.09;
+        head.rotation.z += Math.sin(elapsed * 1.5 + e.phase * 1.3) * 0.07 + Math.sin(e.gait) * 0.05 * gaitAmt;
+        if (e.parts.jaw) e.parts.jaw.rotation.x += t * 0.2 + Math.cos(elapsed * 1.9 + e.phase) * 0.035 * (1 - t);
       }
 
       // heavy footsteps
