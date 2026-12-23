@@ -1,4 +1,5 @@
 import type { WeaponId } from './constants';
+import type { EnemyKind } from './enemies';
 
 /**
  * All sound is synthesized with WebAudio — no audio files to download.
@@ -355,6 +356,42 @@ export class AudioEngine {
     this.tone('sine', 74, 48, 0.055, 0.045);
   }
 
+  /** Quiet per-kind gait shuffle for infected; brute stomps keep land() + host shake. */
+  enemyStep(kind: EnemyKind): void {
+    if (!this.ctx) return;
+    switch (kind) {
+      case 'shambler':
+        // runner: quick, light bare-foot tick
+        this.noise(0.04, 0.045, 'bandpass', 820 + Math.random() * 260, 1.3);
+        this.tone('triangle', 150 + Math.random() * 30, 90, 0.05, 0.03);
+        break;
+      case 'spitter':
+        // clicker: dry scuttling shuffle
+        this.noise(0.055, 0.04, 'bandpass', 620 + Math.random() * 240, 1.8);
+        this.noise(0.03, 0.02, 'highpass', 2400 + Math.random() * 600, 0.8, 0.012);
+        break;
+      case 'bloater':
+        // bloater: heavy wet drag and thud
+        this.noise(0.15, 0.075, 'lowpass', 150 + Math.random() * 40, 0.8);
+        this.noise(0.11, 0.03, 'bandpass', 330 + Math.random() * 130, 1.6, 0.015);
+        this.tone('sine', 68, 36, 0.14, 0.085);
+        break;
+      case 'crawler':
+        // stalker: rapid soft claw scuttle
+        this.noise(0.028, 0.035, 'bandpass', 1500 + Math.random() * 700, 2.4);
+        this.noise(0.02, 0.018, 'lowpass', 300, 1.0, 0.006);
+        break;
+      case 'screamer':
+        // shambler: soft dry scrape
+        this.noise(0.085, 0.032, 'bandpass', 1150 + Math.random() * 450, 1.1);
+        this.tone('triangle', 110, 78, 0.07, 0.018);
+        break;
+      case 'brute':
+        this.land();
+        break;
+    }
+  }
+
   spawnPortal(): void {
     if (!this.ctx) return;
     this.tone('sawtooth', 80, 40, 0.95, 0.22, 0, 0.09);
@@ -417,7 +454,7 @@ export class AudioEngine {
     formant.frequency.linearRampToValueAtTime(260, t + dur);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(big ? 0.17 : 0.075, t + 0.16);
+    g.gain.linearRampToValueAtTime(big ? 0.085 : 0.038, t + 0.16);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     osc.connect(formant);
     formant.connect(g);
@@ -435,7 +472,7 @@ export class AudioEngine {
     bf.Q.value = 1.4;
     const bg = ctx.createGain();
     bg.gain.setValueAtTime(0.0001, t);
-    bg.gain.linearRampToValueAtTime(big ? 0.07 : 0.035, t + 0.22);
+    bg.gain.linearRampToValueAtTime(big ? 0.035 : 0.018, t + 0.22);
     bg.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.9);
     breath.connect(bf);
     bf.connect(bg);
@@ -453,10 +490,10 @@ export class AudioEngine {
     for (let i = 0; i < pulses; i++) {
       const when = i * step + Math.random() * 0.04;
       const freq = 420 + Math.random() * 260;
-      this.noise(step * 0.85, i === pulses - 1 ? 0.055 : 0.09, 'bandpass', freq, 2, when, 0.14);
-      this.noise(step * 0.6, 0.03, 'lowpass', 180, 1.1, when + 0.05, 0.12);
+      this.noise(step * 0.85, i === pulses - 1 ? 0.028 : 0.045, 'bandpass', freq, 2, when, 0.14);
+      this.noise(step * 0.6, 0.016, 'lowpass', 180, 1.1, when + 0.05, 0.12);
     }
-    this.tone('triangle', 62 + Math.random() * 16, 34 + Math.random() * 8, dur, 0.07, 0, 0.25);
+    this.tone('triangle', 62 + Math.random() * 16, 34 + Math.random() * 8, dur, 0.035, 0, 0.25);
   }
 
   whisper(): void {

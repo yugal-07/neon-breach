@@ -2058,11 +2058,11 @@ export class EnemyManager {
         }
       }
 
-      // ambient groans drifting out of the fog
+      // sparse ambient groans drifting out of the fog (no constant loop)
       e.moanT -= dt;
       if (e.moanT <= 0) {
-        e.moanT = rand(4.5, 11) * (e.kind === 'brute' ? 0.55 : e.kind === 'crawler' ? 0.8 : 1);
-        if (dist < 34) {
+        e.moanT = rand(12, 26) * (e.kind === 'brute' ? 0.55 : e.kind === 'crawler' ? 0.8 : 1);
+        if (dist < 22) {
           if (e.kind === 'bloater' || e.kind === 'screamer') this.audio.wheeze();
           else this.audio.moan(e.kind === 'brute' || (e.kind === 'spitter' && Math.random() < 0.25));
         }
@@ -2251,6 +2251,12 @@ export class EnemyManager {
         const armCoil = windup * 0.16 - lunge * 0.55;
         const legPounce = windup * 0.28 + lunge * 0.42;
         const legSwing = sw * 0.42 * crawl;
+        // soft scuttle footsteps on each half-phase, only while actually crawling nearby
+        const crawlStep = Math.floor(cyc / Math.PI);
+        if (crawlStep !== e.lastStep) {
+          e.lastStep = crawlStep;
+          if (crawl > 0.25 && dist < 14) this.audio.enemyStep('crawler');
+        }
         if (e.parts.armL) {
           const ax = armSwing + armCoil;
           setR(e.parts.armL, 'x', ax, 16);
@@ -2617,15 +2623,17 @@ export class EnemyManager {
         setR(e.parts.jaw, 'x', jawX, 12);
       }
 
-      // heavy footsteps
-      if (heavy) {
-        const stepIndex = Math.floor(e.gait / Math.PI);
-        if (stepIndex !== e.lastStep) {
-          e.lastStep = stepIndex;
+      // footsteps: brute stomp keeps land()+shake; other kinds get soft per-kind shuffles
+      const stepIndex = Math.floor(e.gait / Math.PI);
+      if (stepIndex !== e.lastStep) {
+        e.lastStep = stepIndex;
+        if (heavy) {
           if (gaitAmt > 0.2 && dist < 18) {
             this.audio.land();
             this.host.shake(0.16 * (1 - dist / 22));
           }
+        } else if (gaitAmt > 0.25 && dist < 15) {
+          this.audio.enemyStep(e.kind);
         }
       }
 
@@ -2651,7 +2659,7 @@ export class EnemyManager {
               e.attackCd = 1.15;
               e.armKick = 1;
               this.host.hurtPlayer(dmgBase * e.dmgMul, e.pos);
-              if (shambler && Math.random() < 0.5) this.audio.screech();
+              if (shambler) this.audio.screech();
               else this.audio.zap();
               this.effects.flash(
                 this.tmpA.set(e.pos.x + nx * 1.0, 1.3 * e.modelScale, e.pos.z + nz * 1.0),
@@ -2677,7 +2685,8 @@ export class EnemyManager {
         e.armKick = 1;
         // clickers have a deadly grab; the rest hit hard up close
         this.host.hurtPlayer(dmgBase * e.dmgMul, e.pos);
-        this.audio.zap();
+        if (shambler) this.audio.screech();
+        else this.audio.zap();
         this.effects.flash(
           this.tmpA.set(e.pos.x + nx * 1.0, 1.3 * e.modelScale, e.pos.z + nz * 1.0),
           heavy ? this.flashBlaze : spitter ? this.flashBlood : this.flashWarm,
