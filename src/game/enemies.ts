@@ -479,12 +479,12 @@ export class EnemyManager {
     e.scaleRoot = model;
     e.modelScale = 1;
     e.hitBaseY = 0;
-    e.bodyY = 0.42;
-    e.bodyR = 0.52;
-    e.critY = 0.45;
+    e.bodyY = 0.46;
+    e.bodyR = 0.54;
+    e.critY = 0.42;
     e.critR = 0.27;
-    e.critFwd = 0.43;
-    e.radius = 0.52;
+    e.critFwd = 0.47;
+    e.radius = 0.54;
 
     const K = this.kinds.crawler;
     const skin = K.skin;
@@ -515,123 +515,189 @@ export class EnemyManager {
       return m;
     };
 
-    // low slung, skeletal torso: pinched waist between narrowed ribcage + haunches, torn shorts
-    const cBody = put(model, 'ball', skin, 0, 0.44, 0.02, 0.12, 0, 0, 0.205, 0.16, 0.31);
-    const cWaist = put(model, 'ball', skin, 0, 0.425, -0.11, 0, 0, 0, 0.125, 0.115, 0.14);
-    const cHaunch = put(model, 'ball', cloth, 0, 0.45, -0.22, -0.08, 0, 0, 0.175, 0.135, 0.16);
-    const cShorts = put(model, 'ball', pants, 0, 0.41, -0.31, 0, 0, 0, 0.155, 0.125, 0.15);
+    // hunched arched body: high shoulder hump + ribcage over a pinched waist, emaciated hips
+    const cBody = put(model, 'ball', skin, 0, 0.5, 0.1, 0.28, 0, 0, 0.192, 0.18, 0.235);
+    const cBack = put(model, 'ball', skin, 0, 0.575, -0.055, -0.2, 0, 0, 0.148, 0.15, 0.235);
+    const cWaist = put(model, 'ball', skin, 0, 0.485, -0.205, 0, 0, 0, 0.1, 0.115, 0.13);
+    const cHaunch = put(model, 'ball', cloth, 0, 0.45, -0.285, -0.08, 0, 0, 0.155, 0.14, 0.155);
+    const cShorts = put(model, 'ball', cloth, 0, 0.405, -0.36, 0, 0, 0, 0.142, 0.13, 0.135);
+    // neck stub joining the lowered skull to the shoulders
+    put(model, 'ball', skin, 0, 0.455, 0.295, 0.45, 0, 0, 0.095, 0.1, 0.12, false);
 
-    // exposed ribs down both flanks
-    for (let i = 0; i < 3; i++) {
-      const z = 0.16 - i * 0.12;
-      put(model, 'ribBone', bone, -0.2, 0.44 - i * 0.015, z, 0.15, 0.35, 0.95, 1, 1.1 + i * 0.16, 1, false);
-      put(model, 'ribBone', bone, 0.2, 0.44 - i * 0.015, z, 0.15, -0.35, -0.95, 1, 1.1 + i * 0.16, 1, false);
+    // exposed ribs wrapping both flanks of the ribcage, with dark grooves between
+    const ribRow: Array<[number, number, number]> = [
+      [0.172, 0.487, 0.21],
+      [0.195, 0.491, 0.135],
+      [0.194, 0.498, 0.06],
+      [0.173, 0.504, -0.012],
+    ];
+    for (const [x0, y0, z0] of ribRow) {
+      put(model, 'ribBone', bone, -x0, y0, z0, 0.1, 0.25, 0.22, 1.05, 1.55, 1.05, false);
+      put(model, 'ribBone', bone, x0, y0, z0, 0.1, -0.25, -0.22, 1.05, 1.55, 1.05, false);
+    }
+    for (const [x0, y0, z0] of [
+      [0.185, 0.488, 0.172],
+      [0.198, 0.494, 0.098],
+      [0.185, 0.502, 0.024],
+    ] as Array<[number, number, number]>) {
+      put(model, 'ribBone', dark, -x0, y0, z0, 0.1, 0.25, 0.22, 0.6, 1.65, 0.6, false);
+      put(model, 'ribBone', dark, x0, y0, z0, 0.1, -0.25, -0.22, 0.6, 1.65, 0.6, false);
     }
     // knobbly spine ridge of bone knobs along the arched back
-    for (let i = 0; i < 7; i++) {
-      const t = i / 6;
-      const z = -0.36 + t * 0.67;
-      const y = 0.52 + Math.sin(t * Math.PI) * 0.075 - t * 0.01;
+    for (let i = 0; i < 8; i++) {
+      const t = i / 7;
+      const z = -0.32 + t * 0.5;
+      const y = 0.59 + Math.sin(t * Math.PI) * 0.125 + t * t * 0.035;
       const off = i % 2 === 0 ? -1 : 1;
       put(
         model,
         'knob',
         bone,
-        off * 0.02,
+        off * 0.018,
         y,
         z,
         -0.25 + t * 0.55,
         0,
         off * 0.18,
-        1.1 + (i % 2) * 0.3,
-        1.6 + ((i + 1) % 2) * 0.45,
-        1.2 + (i % 2) * 0.2,
+        1.0 + (i % 2) * 0.2,
+        1.15 + ((i + 1) % 2) * 0.35,
+        1.05 + (i % 2) * 0.15,
         false,
       );
     }
-    // ragged cloth strips caught on the body
-    put(model, 'rag', cloth, 0.07, 0.4, 0.1, 0.4, 0.35, 0.25, 0.8, 0.55, 0.8, false);
-    put(model, 'rag', cloth, -0.05, 0.37, -0.17, -0.25, -0.4, 0.35, 0.7, 0.45, 0.8, false);
-    put(model, 'rag', pants, 0.1, 0.35, -0.3, -0.2, 0.7, -0.3, 0.75, 0.5, 0.8, false);
-    // raw wound + glowing infection sores
-    put(model, 'ball', gore, -0.175, 0.385, -0.08, 0, 0, 0.3, 0.042, 0.06, 0.08, false);
-    put(model, 'ball', boil, 0.145, 0.545, 0.1, 0, 0, 0, 0.026, 0.03, 0.026, false);
-    put(model, 'ball', boil, -0.09, 0.545, -0.19, 0, 0, 0, 0.022, 0.026, 0.022, false);
+    // dark ragged shorts + torn strips hanging from the hips
+    put(model, 'rag', dark, 0.15, 0.335, -0.31, 0.1, 0.2, -0.28, 0.5, 0.78, 0.85, false);
+    put(model, 'rag', cloth, -0.145, 0.33, -0.315, 0.12, -0.25, 0.26, 0.54, 0.84, 0.85, false);
+    put(model, 'rag', dark, 0.025, 0.315, -0.475, -0.3, 0.05, 0.04, 0.9, 0.86, 0.9, false);
+    put(model, 'rag', pants, -0.075, 0.35, -0.42, -0.24, 0.65, 0.25, 0.46, 0.56, 0.85, false);
+    put(model, 'rag', dark, 0.1, 0.34, -0.4, -0.2, -0.45, -0.22, 0.44, 0.62, 0.85, false);
+    put(model, 'rag', cloth, -0.135, 0.38, -0.25, 0.02, -0.5, 0.22, 0.38, 0.46, 0.85, false);
+    // raw flank wound + two small infection sores (minimal fungal growth)
+    put(model, 'ball', gore, -0.175, 0.455, 0.04, 0, 0, 0.3, 0.036, 0.052, 0.068, false);
+    put(model, 'ball', boil, 0.105, 0.645, -0.15, 0, 0, 0, 0.02, 0.024, 0.02, false);
+    put(model, 'ball', boil, -0.172, 0.465, 0.12, 0, 0, 0, 0.016, 0.02, 0.016, false);
 
-    // lowered skull-like head at the front
+    // lowered skull: tall bare cranium, huge hollow black sockets under a bony brow, gaping toothed maw
     const head = new THREE.Group();
-    head.position.set(0, 0.42, 0.33);
+    head.position.set(0, 0.395, 0.345);
     model.add(head);
     e.parts.head = head;
-    put(model, 'ball', skin, 0, 0.43, 0.31, 0.5, 0, 0, 0.085, 0.105, 0.11, false);
-    put(head, 'ball', skin, 0, 0.01, 0.13, 0.1, 0, 0.02, 0.135, 0.135, 0.18);
-    // deep dark sockets, no eyes, under a bone brow ridge
-    put(head, 'ball', dark, -0.062, 0.032, 0.278, 0, 0, 0.12, 0.058, 0.046, 0.036, false);
-    put(head, 'ball', dark, 0.066, 0.016, 0.274, 0, 0, -0.14, 0.056, 0.046, 0.036, false);
-    put(head, 'ball', bone, -0.065, 0.082, 0.272, 0.12, 0, 0.3, 0.078, 0.026, 0.046, false);
-    put(head, 'ball', bone, 0.066, 0.08, 0.27, 0.12, 0, -0.3, 0.076, 0.026, 0.046, false);
-    put(head, 'ball', bone, 0, 0.094, 0.282, 0, 0, 0, 0.036, 0.02, 0.034, false);
-    // gaping maw + sharp jagged teeth
-    put(head, 'ball', dark, 0, -0.04, 0.265, -0.12, 0, 0, 0.095, 0.05, 0.075, false);
-    for (let i = 0; i < 5; i++) {
-      if (i === 2) continue;
-      const t = i - 2;
+    put(head, 'ball', skin, 0, 0.075, 0.075, 0.1, 0, 0, 0.135, 0.15, 0.155);
+    put(head, 'ball', skin, 0, 0, 0.145, 0.12, 0, 0, 0.118, 0.115, 0.125);
+    put(head, 'ball', skin, 0, -0.045, 0.205, 0.2, 0, 0, 0.088, 0.042, 0.075);
+    // deep dark sockets, no eyes
+    put(head, 'ball', dark, -0.066, 0.04, 0.248, 0, 0, 0.14, 0.056, 0.062, 0.042, false);
+    put(head, 'ball', dark, 0.066, 0.04, 0.248, 0, 0, -0.14, 0.056, 0.062, 0.042, false);
+    // bony brow ridge, cheekbones and nasal hollow (skin-toned so they sculpt the skull)
+    put(head, 'ball', skin, -0.064, 0.1, 0.242, 0.18, 0, -0.34, 0.08, 0.026, 0.044, false);
+    put(head, 'ball', skin, 0.064, 0.1, 0.242, 0.18, 0, 0.34, 0.08, 0.026, 0.044, false);
+    put(head, 'ball', skin, 0, 0.113, 0.246, 0, 0, 0, 0.034, 0.02, 0.032, false);
+    put(head, 'ball', skin, -0.086, -0.002, 0.222, 0.1, 0, 0.34, 0.052, 0.032, 0.042, false);
+    put(head, 'ball', skin, 0.086, -0.002, 0.222, 0.1, 0, -0.34, 0.052, 0.032, 0.042, false);
+    put(head, 'ball', dark, 0, 0.006, 0.27, 0, 0, 0, 0.024, 0.032, 0.02, false);
+    // deep maw cavity behind the jaw
+    put(head, 'ball', dark, 0, -0.115, 0.236, 0, 0, 0, 0.074, 0.08, 0.036, false);
+    // jagged upper teeth hanging into the maw
+    for (let i = 0; i < 7; i++) {
+      const t = i - 3;
       const a = Math.abs(t);
-      put(head, 'tooth', bone, t * 0.038, -0.022 + a * 0.003, 0.308 - a * 0.014, Math.PI, 0, 0, 0.82, a === 1 ? 1.55 : 1.3, 0.82, false);
+      put(
+        head,
+        'tooth',
+        bone,
+        t * 0.025,
+        -0.032 + a * 0.0055,
+        0.288 - a * 0.016,
+        Math.PI + 0.12,
+        0,
+        0,
+        0.86,
+        a === 2 ? 2.15 : a === 3 ? 1.7 : 1.5,
+        0.86,
+        false,
+      );
     }
     const jaw = new THREE.Group();
-    jaw.position.set(0, -0.04, 0.16);
+    jaw.position.set(0, -0.095, 0.13);
+    jaw.rotation.x = 0.3;
     head.add(jaw);
     e.parts.jaw = jaw;
-    put(jaw, 'ball', skin, 0, -0.055, 0.15, 0.12, 0, 0, 0.092, 0.045, 0.135);
-    for (let i = 0; i < 3; i++) {
-      const t = i - 1;
-      put(jaw, 'tooth', bone, t * 0.042, -0.028, 0.255 - Math.abs(t) * 0.01, 0.1, 0, 0, 0.7, 1.15 + (t === 0 ? 0.2 : 0), 0.7, false);
+    put(jaw, 'ball', skin, 0, -0.022, 0.072, 0.12, 0, 0, 0.082, 0.038, 0.105);
+    put(jaw, 'ball', gore, 0, 0.004, 0.085, 0, 0, 0.1, 0.03, 0.018, 0.06, false);
+    for (let i = 0; i < 5; i++) {
+      const t = i - 2;
+      const a = Math.abs(t);
+      put(
+        jaw,
+        'tooth',
+        bone,
+        t * 0.027,
+        0.006 + a * 0.004,
+        0.158 - a * 0.014,
+        -0.1,
+        0,
+        0,
+        0.82,
+        a === 1 ? 1.95 : a === 2 ? 1.5 : 1.55,
+        0.82,
+        false,
+      );
     }
-    put(jaw, 'ball', gore, 0.01, -0.005, 0.17, 0, 0, 0.1, 0.035, 0.02, 0.07, false);
 
-    // long thin clawed crawl arms + shorter hind legs
+    // long spindly front arms planted forward like a gorilla, big splayed clawed hands; short bent hind legs
     for (const side of [-1, 1]) {
       const front = new THREE.Group();
-      front.position.set(side * 0.225, 0.44, 0.25);
+      front.position.set(side * 0.23, 0.5, 0.16);
+      front.rotation.z = side * 0.15;
       model.add(front);
-      put(front, 'ball', skin, side * 0.02, 0.02, 0, 0, 0, side * -0.2, 0.088, 0.095, 0.095, false);
-      put(front, 'upperArm', skin, side * 0.03, -0.11, 0.02, 0.35, 0, side * 0.2, 0.86, 1.22, 0.86);
-      put(front, 'ball', skin, side * 0.06, -0.27, 0.08, 0, 0, 0, 0.055, 0.052, 0.055, false);
+      put(front, 'ball', skin, side * 0.015, 0.015, 0, 0, 0, side * -0.15, 0.098, 0.105, 0.105, false);
+      put(front, 'upperArm', skin, side * 0.045, -0.155, 0.035, -0.2, 0, side * 0.26, 0.95, 1.12, 0.95);
+      put(front, 'ball', skin, side * 0.085, -0.33, 0.09, 0, 0, 0, 0.058, 0.056, 0.058, false);
+      put(front, 'spike', bone, side * 0.085, -0.315, 0.05, -2.1, 0, side * 0.3, 0.28, 0.55, 0.28, false);
       const fore = new THREE.Group();
-      fore.position.set(side * 0.06, -0.27, 0.08);
-      fore.rotation.x = -1.15;
+      fore.position.set(side * 0.085, -0.33, 0.09);
+      fore.rotation.x = -1.19;
       front.add(fore);
-      put(fore, 'foreArm', skin, 0, -0.17, 0, 0, 0, 0, 0.8, 1.42, 0.8);
-      put(fore, 'spike', bone, side * 0.05, -0.17, 0.03, 0.35, 0, side * 0.55, 0.26, 0.95, 0.26, false);
-      put(fore, 'spike', bone, side * -0.02, -0.27, 0.05, -0.15, 0, side * -0.45, 0.22, 0.75, 0.22, false);
+      put(fore, 'foreArm', skin, 0, -0.19, 0, 0, 0, 0, 0.86, 1.36, 0.86);
+      put(fore, 'ribBone', bone, side * 0.05, -0.25, 0, 0, 0, side * 0.08, 0.9, 1.45, 0.9, false);
       const hand = new THREE.Group();
-      hand.position.set(0, -0.4, 0.02);
+      hand.position.set(0, -0.41, 0);
+      hand.rotation.x = 1.19;
       fore.add(hand);
-      put(hand, 'ball', skin, 0, 0, 0, 0, 0, 0, 0.078, 0.05, 0.09, false);
-      for (let i = 0; i < 3; i++) {
-        const t = i - 1;
+      front.userData.hand = hand;
+      put(hand, 'ball', skin, 0, 0.012, 0.01, 0, 0, 0, 0.085, 0.038, 0.095, false);
+      for (let i = 0; i < 4; i++) {
+        const t = i - 1.5;
         const fg = new THREE.Group();
-        fg.position.set(t * 0.046, -0.005, 0.065);
-        fg.rotation.set(0.15, t * 0.3, 0);
+        fg.position.set(t * 0.038, 0.012, 0.075);
+        fg.rotation.set(0.08, t * 0.34, 0);
         hand.add(fg);
-        put(fg, 'finger', skin, 0, 0, 0.06, Math.PI / 2, 0, 0, 1.05, 1.3, 1.05, false);
-        put(fg, 'claw', bone, 0, 0, 0.15, Math.PI / 2, 0, 0, 1.05, 1.3, 1.05, false);
+        put(fg, 'finger', skin, 0, 0, 0.065, Math.PI / 2, 0, 0, 1.15, 1.35, 1.15, false);
+        put(fg, 'claw', bone, 0, -0.004, 0.16, Math.PI / 2 + 0.18, 0, 0, 1.05, 1.45, 1.05, false);
       }
+      const thumb = new THREE.Group();
+      thumb.position.set(-side * 0.075, 0.008, 0.015);
+      thumb.rotation.set(0.06, -side * 0.95, 0);
+      hand.add(thumb);
+      put(thumb, 'finger', skin, 0, 0, 0.05, Math.PI / 2, 0, 0, 1.0, 1.1, 1.0, false);
+      put(thumb, 'claw', bone, 0, -0.004, 0.125, Math.PI / 2 + 0.18, 0, 0, 0.95, 1.25, 0.95, false);
 
       const hind = new THREE.Group();
-      hind.position.set(side * 0.21, 0.43, -0.24);
+      hind.position.set(side * 0.19, 0.455, -0.285);
+      hind.rotation.z = side * 0.06;
       model.add(hind);
-      put(hind, 'ball', skin, side * 0.01, 0.02, 0, 0, 0, 0, 0.088, 0.095, 0.095, false);
-      put(hind, 'thigh', skin, side * 0.03, -0.1, -0.06, 0.62, 0, side * 0.25, 0.86, 1, 0.86);
+      put(hind, 'ball', skin, side * 0.005, 0.01, 0, 0, 0, 0, 0.085, 0.095, 0.1, false);
+      put(hind, 'thigh', skin, side * 0.045, -0.098, 0.015, -0.15, 0, side * 0.4, 0.86, 0.62, 0.86);
       const knee = new THREE.Group();
-      knee.position.set(side * 0.05, -0.29, -0.2);
+      knee.position.set(side * 0.085, -0.2, 0.03);
       hind.add(knee);
-      put(knee, 'ball', skin, 0, 0, 0, 0, 0, 0, 0.06, 0.06, 0.06, false);
-      put(knee, 'shin', skin, 0, -0.046, 0.207, -1.35, 0, 0, 0.8, 1, 0.8);
-      put(knee, 'ball', skin, 0, -0.1, 0.43, 0.1, 0, 0, 0.06, 0.035, 0.12);
-      for (let i = 0; i < 2; i++) {
-        put(knee, 'claw', bone, (i - 0.5) * 0.045, -0.11, 0.52, Math.PI / 2, 0, 0, 0.8, 0.8, 0.8, false);
+      put(knee, 'ball', skin, 0, 0, 0, 0, 0, 0, 0.058, 0.058, 0.058, false);
+      put(knee, 'ball', bone, 0, 0.005, 0.042, 0, 0, 0, 0.03, 0.034, 0.028, false);
+      put(knee, 'shin', skin, 0, -0.11, 0.0925, -0.71, 0, 0, 0.78, 0.72, 0.78);
+      put(knee, 'ball', skin, 0, -0.22, 0.2, 0.1, 0, 0, 0.06, 0.032, 0.1);
+      for (let i = 0; i < 3; i++) {
+        const t = i - 1;
+        put(knee, 'claw', bone, t * 0.034, -0.228, 0.29 + (i === 1 ? 0.015 : 0), Math.PI / 2 + 0.2, 0, 0, 0.72, 0.85, 0.72, false);
       }
       if (side < 0) {
         e.parts.armL = front;
@@ -644,17 +710,14 @@ export class EnemyManager {
       }
     }
 
-    // 1-2 small shelf growths on the shoulders/back only
-    put(model, 'spike', bone, -0.12, 0.55, -0.15, -0.75, 0.25, -0.75, 0.82, 0.98, 0.44, false);
-    put(model, 'spike', bone, 0.13, 0.56, -0.17, -0.85, -0.15, 0.72, 0.78, 0.92, 0.42, false);
-
-    e.sprite.scale.setScalar(2.5);
-    e.sprite.position.set(0, 0.42, 0);
-    e.chargeSprite.position.set(0, 0.42, 0.64);
+    e.sprite.scale.setScalar(2.6);
+    e.sprite.position.set(0, 0.48, 0);
+    e.chargeSprite.position.set(0, 0.48, 0.68);
     e.chargeSprite.scale.setScalar(1.05);
 
     // Ink outlines on the main masses only (limb outlines would swallow detail).
     addInkOutline(cBody, undefined, this.inkMat);
+    addInkOutline(cBack, undefined, this.inkMat);
     addInkOutline(cWaist, undefined, this.inkMat);
     addInkOutline(cHaunch, undefined, this.inkMat);
     addInkOutline(cShorts, undefined, this.inkMat);
@@ -1721,27 +1784,49 @@ export class EnemyManager {
         e.pos.x += e.vel.x * dt;
         e.pos.z += e.vel.z * dt;
         resolveCircle(e.pos, e.radius);
-        e.group.position.set(e.pos.x, Math.sin(elapsed * 7 + e.phase) * 0.015 - (stalking ? 0.13 : 0), e.pos.z);
-        const roll = Math.sin(elapsed * 3.1 + e.phase) * 0.15 + (e.slamT > 0 || stalking ? 0 : e.strafeDir * 0.24);
-        e.group.rotation.set(e.slamT > 0 ? -0.18 : stalking ? 0.08 : 0, e.yaw, roll);
-        const pulse = 1 + e.lungeT * 0.2 + e.telegraph * 0.08;
-        e.scaleRoot.scale.set(pulse, pulse * (stalking ? 0.9 : 1), pulse * (1 + e.lungeT * 0.16));
-        // scuttle limbs
         const crawl = clamp(Math.hypot(e.vel.x, e.vel.z) / (5.4 * Math.max(0.8, speedMul)), 0, 1);
         const cyc = elapsed * 11 + e.phase;
-        const pounce = e.slamT > 0 ? 0.4 : 0;
-        if (e.parts.armL) e.parts.armL.rotation.x = Math.sin(cyc) * 0.5 * crawl + pounce;
-        if (e.parts.legR) e.parts.legR.rotation.x = Math.sin(cyc) * 0.5 * crawl + pounce;
-        if (e.parts.armR) e.parts.armR.rotation.x = -Math.sin(cyc) * 0.5 * crawl + pounce;
-        if (e.parts.legL) e.parts.legL.rotation.x = -Math.sin(cyc) * 0.5 * crawl + pounce;
-        // head lolls, jaw gapes during pounce wind-up and lunge
+        const sw = Math.sin(cyc);
+        e.group.position.set(e.pos.x, Math.sin(cyc * 2 + 0.5) * 0.022 * crawl + Math.sin(elapsed * 2.6 + e.phase) * 0.008 - (stalking ? 0.13 : 0) - e.telegraph * 0.04, e.pos.z);
+        const roll = Math.sin(elapsed * 3.1 + e.phase) * 0.05 + sw * 0.15 * (0.35 + 0.65 * crawl) + (e.slamT > 0 || stalking ? 0 : e.strafeDir * 0.2);
+        e.group.rotation.set(e.slamT > 0 ? -0.18 : stalking ? 0.08 : 0.02 + Math.sin(cyc * 2) * 0.025 * crawl, e.yaw + sw * 0.05 * crawl, roll);
+        const pulse = 1 + e.lungeT * 0.2 + e.telegraph * 0.08;
+        e.scaleRoot.scale.set(pulse, pulse * (stalking ? 0.9 : 1), pulse * (1 + e.lungeT * 0.16));
+        // scuttle limbs: long arms alternate pulls with opposite hind leg; wind-up coils, lunge thrusts
+        const windup = e.chargeT > 0 ? e.telegraph : 0;
+        const lunge = e.slamT > 0 ? 1 : 0;
+        const armSwing = sw * 0.42 * crawl;
+        const armCoil = windup * 0.16 - lunge * 0.55;
+        const legPounce = windup * 0.28 + lunge * 0.42;
+        const legSwing = sw * 0.42 * crawl;
+        if (e.parts.armL) {
+          const ax = armSwing + armCoil;
+          e.parts.armL.rotation.x = ax;
+          e.parts.armL.rotation.z = -0.14 - windup * 0.16 + lunge * 0.05;
+          const hand = e.parts.armL.userData.hand as THREE.Object3D | undefined;
+          if (hand) hand.rotation.x = 1.19 - ax;
+        }
+        if (e.parts.armR) {
+          const ax = -armSwing + armCoil;
+          e.parts.armR.rotation.x = ax;
+          e.parts.armR.rotation.z = 0.14 + windup * 0.16 - lunge * 0.05;
+          const hand = e.parts.armR.userData.hand as THREE.Object3D | undefined;
+          if (hand) hand.rotation.x = 1.19 - ax;
+        }
+        if (e.parts.legR) e.parts.legR.rotation.x = legSwing + legPounce;
+        if (e.parts.legL) e.parts.legL.rotation.x = -legSwing + legPounce;
+        if (e.parts.kneeR) e.parts.kneeR.rotation.x = -(legSwing + legPounce) * 0.92 - Math.max(0, -sw) * 0.34 * crawl * (1 - lunge);
+        if (e.parts.kneeL) e.parts.kneeL.rotation.x = -(-legSwing + legPounce) * 0.92 - Math.max(0, sw) * 0.34 * crawl * (1 - lunge);
+        // head hangs low and bobs with the scuttle, rears and gapes on wind-up and lunge
         if (e.parts.head) {
-          e.parts.head.rotation.x = 0.08 + Math.sin(cyc * 0.5) * 0.07 - e.telegraph * 0.22 - (e.slamT > 0 ? 0.16 : 0);
-          e.parts.head.rotation.y = Math.sin(elapsed * 1.3 + e.phase) * 0.1;
-          e.parts.head.rotation.z = Math.sin(elapsed * 1.9 + e.phase) * 0.09;
+          e.parts.head.position.y = 0.395 + Math.sin(cyc * 2 + 0.8) * 0.016 * crawl + Math.sin(elapsed * 2.4 + e.phase) * 0.008 - windup * 0.03 + lunge * 0.02;
+          e.parts.head.position.z = 0.345 + lunge * 0.03;
+          e.parts.head.rotation.x = 0.1 + Math.sin(cyc * 2 + 0.6) * 0.08 * crawl + Math.sin(elapsed * 1.1 + e.phase) * 0.05 - windup * 0.28 - lunge * 0.2;
+          e.parts.head.rotation.y = Math.sin(elapsed * 1.3 + e.phase) * 0.11;
+          e.parts.head.rotation.z = Math.sin(elapsed * 1.9 + e.phase) * 0.08 - roll * 0.5;
         }
         if (e.parts.jaw) {
-          const open = e.chargeT > 0 ? 0.16 + e.telegraph * 0.7 : e.slamT > 0 ? 0.72 : 0.16;
+          const open = e.chargeT > 0 ? 0.3 + e.telegraph * 0.65 : e.slamT > 0 ? 0.8 : 0.3;
           e.parts.jaw.rotation.x = damp(e.parts.jaw.rotation.x, open, 14, dt);
         }
         if (e.chargeT > 0 || e.slamT > 0) {
