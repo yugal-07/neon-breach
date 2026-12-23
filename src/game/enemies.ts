@@ -134,6 +134,8 @@ export class EnemyManager {
   private readonly pants: THREE.ShaderMaterial;
   private readonly bone: THREE.ShaderMaterial;
   private readonly gore: THREE.ShaderMaterial;
+  private readonly fungus: THREE.ShaderMaterial;
+  private readonly slime: THREE.ShaderMaterial;
   private readonly inkMat = createOutlineMaterial(0.0038);
   private readonly glowProto: THREE.MeshBasicMaterial;
   private readonly geo: Record<string, THREE.BufferGeometry>;
@@ -208,6 +210,8 @@ export class EnemyManager {
     this.pants = cel(0x6f6259, 0.22);
     this.bone = cel(0xd6ccb0, 0.18);
     this.gore = cel(0x74332a, 0.5, 0.95);
+    this.fungus = cel(0xd9bd68, 0.24);
+    this.slime = cel(0x9fb33e, 0.3);
     this.glowProto = new THREE.MeshBasicMaterial({ toneMapped: false });
 
     const sph = (r: number, w = 12, h = 9) => new THREE.SphereGeometry(r, w, h);
