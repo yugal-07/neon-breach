@@ -2073,6 +2073,123 @@ export function createCreepTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Dark crimson blood pool decal: irregular overlapping lobes, thin run-off
+ * streaks, wet glints and a dried rim, fading to zero alpha at the edges so it
+ * sits on the deck without a hard cutout.
+ */
+export function createBloodTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const { canvas, ctx } = canvas2d(S, S);
+  const rng = makeRng(0xb100d57e);
+  ctx.clearRect(0, 0, S, S);
+  const cx = S / 2;
+  const cy = S / 2;
+
+  const DEEP = '92, 9, 10';
+  const DARK = '146, 14, 14';
+  const MID = '196, 22, 18';
+  const WET = '246, 78, 58';
+
+  const blob = (x: number, y: number, rx: number, ry: number, rot: number, color: string, alpha: number): void => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
+    g.addColorStop(0, pc(color, alpha));
+    g.addColorStop(0.62, pc(color, alpha * 0.82));
+    g.addColorStop(1, pc(color, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  // main pooled mass: wide overlapping lobes with uneven reach
+  const lobes = 8 + Math.floor(rng() * 4);
+  for (let i = 0; i < lobes; i++) {
+    const ang = (i / lobes) * TAU + (rng() - 0.5) * 0.75;
+    const dist = 16 + rng() * 34;
+    const rx = 34 + rng() * 34;
+    blob(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist, rx, rx * (0.62 + rng() * 0.3), rng() * Math.PI, i % 3 === 0 ? MID : DARK, 0.9);
+  }
+  blob(cx, cy, 58, 48, rng() * Math.PI, DEEP, 0.92);
+  blob(cx - 8, cy - 6, 44, 34, rng() * Math.PI, MID, 0.55);
+
+  // run-off / splatter streaks crawling away from the pool
+  const streaks = 8 + Math.floor(rng() * 5);
+  for (let i = 0; i < streaks; i++) {
+    const ang = rng() * TAU;
+    const start = 26 + rng() * 22;
+    const len = 30 + rng() * 44;
+    const w = 4 + rng() * 7;
+    const x0 = cx + Math.cos(ang) * start;
+    const y0 = cy + Math.sin(ang) * start;
+    const x1 = cx + Math.cos(ang) * (start + len);
+    const y1 = cy + Math.sin(ang) * (start + len);
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, pc(DARK, 0.7));
+    g.addColorStop(0.7, pc(DEEP, 0.55));
+    g.addColorStop(1, pc(DEEP, 0));
+    ctx.strokeStyle = g;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(
+      (x0 + x1) / 2 + (rng() - 0.5) * 14,
+      (y0 + y1) / 2 + (rng() - 0.5) * 14,
+      x1,
+      y1,
+    );
+    ctx.stroke();
+    // droplet at the tip
+    if (rng() > 0.35) {
+      ctx.fillStyle = pc(DEEP, 0.6 + rng() * 0.25);
+      ctx.beginPath();
+      ctx.arc(x1 + (rng() - 0.5) * 6, y1 + (rng() - 0.5) * 6, 1.6 + rng() * 2.2, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  // wet glossy highlights catching the moon
+  for (let i = 0; i < 14; i++) {
+    const ang = rng() * TAU;
+    const rr = Math.sqrt(rng()) * 62;
+    const x = cx + Math.cos(ang) * rr;
+    const y = cy + Math.sin(ang) * rr * 0.82;
+    const rx = 4 + rng() * 10;
+    blob(x, y, rx, rx * 0.32, ang + 0.6, WET, 0.22 + rng() * 0.2);
+  }
+
+  // dark ink rim flecks around the clot
+  for (let i = 0; i < 40; i++) {
+    const ang = rng() * TAU;
+    const rr = 46 + rng() * 54;
+    ctx.fillStyle = pc(DEEP, 0.25 + rng() * 0.35);
+    const s = 1 + rng() * 2.4;
+    ctx.fillRect(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr * 0.85, s, s);
+  }
+
+  // guarantee fully transparent edges (no clamped edge artifacts)
+  ctx.globalCompositeOperation = 'destination-in';
+  const mask = ctx.createRadialGradient(cx, cy, S * 0.3, cx, cy, S * 0.49);
+  mask.addColorStop(0, 'rgba(0,0,0,1)');
+  mask.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, S, S);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 8;
+  return tex;
+}
+
 /** Tileable wet asphalt for the open-city streets. */
 export function createStreetTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
   const size = 512;
