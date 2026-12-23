@@ -131,6 +131,12 @@ const hash01 = (x: number): number => {
   return v - Math.floor(v);
 };
 
+/** Deterministic 0..1 hash for seeded face features (same spawn rebuilds identically). */
+const faceHash = (phase: number, k: number): number => {
+  const v = Math.sin(phase * 12.9898 + k * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+};
+
 /** Hunch growth cluster anchor (local to torso, or scaleRoot for crawler), mirrored by flawSide. */
 const GROWTH_ANCHOR: Record<EnemyKind, [number, number, number]> = {
   shambler: [0.11, 0.63, -0.11],
@@ -140,7 +146,6 @@ const GROWTH_ANCHOR: Record<EnemyKind, [number, number, number]> = {
   screamer: [0.11, 0.64, -0.09],
   brute: [0.24, 0.72, -0.31],
 };
-
 export class EnemyManager {
   private readonly scene: THREE.Scene;
   private readonly effects: Effects;
@@ -642,56 +647,80 @@ export class EnemyManager {
     head.position.set(0, 0.395, 0.345);
     model.add(head);
     e.parts.head = head;
-    put(head, 'ball', skin, 0, 0.075, 0.075, 0.1, 0, 0, 0.135, 0.15, 0.155);
-    put(head, 'ball', skin, 0, 0, 0.145, 0.12, 0, 0, 0.118, 0.115, 0.125);
-    put(head, 'ball', skin, 0, -0.045, 0.205, 0.2, 0, 0, 0.088, 0.042, 0.075);
-    // sunken sockets with milky dead eyes
-    put(head, 'ball', dark, -0.066, 0.04, 0.248, 0, 0, 0.14, 0.056, 0.062, 0.042, false);
-    put(head, 'ball', dark, 0.066, 0.04, 0.248, 0, 0, -0.14, 0.056, 0.062, 0.042, false);
-    put(head, 'ball', this.eye, -0.062, 0.038, 0.276, 0, 0, 0.14, 0.02, 0.017, 0.012, false);
-    put(head, 'ball', this.eye, 0.062, 0.038, 0.276, 0, 0, -0.14, 0.018, 0.015, 0.012, false);
+    // permanent seeded head tilt on an inner group (pose code drives head rotation every frame)
+    const skull = new THREE.Group();
+    skull.rotation.set((faceHash(e.phase, 1) - 0.5) * 0.12, (faceHash(e.phase, 2) - 0.5) * 0.3, (faceHash(e.phase, 3) - 0.5) * 0.24);
+    head.add(skull);
+    const hT = (k: number) => faceHash(e.phase, 10 + k);
+    put(skull, 'ball', skin, 0, 0.075, 0.075, 0.1, 0, 0, 0.135, 0.15, 0.155);
+    put(skull, 'ball', skin, 0, 0, 0.145, 0.12, 0, 0, 0.118, 0.115, 0.125);
+    put(skull, 'ball', skin, 0, -0.045, 0.205, 0.2, 0, 0, 0.088, 0.042, 0.075);
+    // deep sunken black sockets with tiny milky dead pinprick eyes
+    put(skull, 'ball', dark, -0.066, 0.04, 0.246, 0, 0, 0.14, 0.064, 0.072, 0.048, false);
+    put(skull, 'ball', dark, 0.066, 0.04, 0.246, 0, 0, -0.14, 0.064, 0.072, 0.048, false);
+    put(skull, 'ball', this.eye, -0.062, 0.038, 0.286, 0, 0, 0.14, 0.016, 0.013, 0.01, false);
+    put(skull, 'ball', this.eye, 0.062, 0.038, 0.286, 0, 0, -0.14, 0.015, 0.012, 0.01, false);
     // fleshy lips framing the maw
-    put(head, 'ball', gore, 0, 0.012, 0.274, 0.08, 0, 0, 0.064, 0.018, 0.028, false);
+    put(skull, 'ball', gore, 0, 0.012, 0.274, 0.08, 0, 0, 0.064, 0.018, 0.028, false);
     // bony brow ridge, cheekbones and nasal hollow (skin-toned so they sculpt the skull)
-    put(head, 'ball', skin, -0.064, 0.1, 0.242, 0.18, 0, -0.34, 0.08, 0.026, 0.044, false);
-    put(head, 'ball', skin, 0.064, 0.1, 0.242, 0.18, 0, 0.34, 0.08, 0.026, 0.044, false);
-    put(head, 'ball', skin, 0, 0.113, 0.246, 0, 0, 0, 0.034, 0.02, 0.032, false);
-    put(head, 'ball', skin, -0.086, -0.002, 0.222, 0.1, 0, 0.34, 0.052, 0.032, 0.042, false);
-    put(head, 'ball', skin, 0.086, -0.002, 0.222, 0.1, 0, -0.34, 0.052, 0.032, 0.042, false);
+    put(skull, 'ball', skin, -0.064, 0.1, 0.242, 0.18, 0, -0.34, 0.08, 0.026, 0.044, false);
+    put(skull, 'ball', skin, 0.064, 0.1, 0.242, 0.18, 0, 0.34, 0.08, 0.026, 0.044, false);
+    put(skull, 'ball', skin, 0, 0.113, 0.246, 0, 0, 0, 0.034, 0.02, 0.032, false);
+    put(skull, 'ball', skin, -0.086, -0.002, 0.222, 0.1, 0, 0.34, 0.052, 0.032, 0.042, false);
+    put(skull, 'ball', skin, 0.086, -0.002, 0.222, 0.1, 0, -0.34, 0.052, 0.032, 0.042, false);
     // fleshy cheeks and jowl so the head reads as a face instead of a bare skull
-    put(head, 'ball', skin, -0.09, -0.03, 0.17, 0.1, 0, 0.22, 0.052, 0.06, 0.07, false);
-    put(head, 'ball', skin, 0.09, -0.03, 0.17, 0.1, 0, -0.22, 0.052, 0.06, 0.07, false);
-    put(head, 'ball', dark, 0, 0.006, 0.27, 0, 0, 0, 0.024, 0.032, 0.02, false);
-    // deep maw cavity behind the jaw
-    put(head, 'ball', dark, 0, -0.115, 0.236, 0, 0, 0, 0.074, 0.08, 0.036, false);
-    // jagged upper teeth hanging into the maw
+    put(skull, 'ball', skin, -0.09, -0.03, 0.17, 0.1, 0, 0.22, 0.052, 0.06, 0.07, false);
+    put(skull, 'ball', skin, 0.09, -0.03, 0.17, 0.1, 0, -0.22, 0.052, 0.06, 0.07, false);
+    put(skull, 'ball', dark, 0, 0.006, 0.27, 0, 0, 0, 0.024, 0.032, 0.02, false);
+    // deep gore-lined maw cavity with a black throat behind the jaw
+    put(skull, 'ball', gore, 0, -0.112, 0.238, 0, 0, 0, 0.086, 0.084, 0.026, false);
+    put(skull, 'ball', dark, 0, -0.115, 0.25, 0, 0, 0, 0.074, 0.08, 0.03, false);
+    // jagged upper teeth hanging into the maw (uneven lengths, one seeded gap, one snaggle fang)
     for (let i = 0; i < 7; i++) {
+      if (i === 1 + Math.floor(hT(0) * 6)) continue;
       const t = i - 3;
       const a = Math.abs(t);
       put(
-        head,
+        skull,
         'tooth',
         bone,
-        t * 0.025,
-        -0.032 + a * 0.0055,
+        t * 0.025 + (hT(i + 1) - 0.5) * 0.008,
+        -0.032 + a * 0.0055 + (hT(i + 8) - 0.5) * 0.01,
         0.288 - a * 0.016,
         Math.PI + 0.12,
         0,
-        0,
+        (hT(i + 15) - 0.5) * 0.28,
         0.86,
-        a === 2 ? 2.15 : a === 3 ? 1.7 : 1.5,
+        (a === 2 ? 2.15 : a === 3 ? 1.7 : 1.5) * (0.8 + hT(i + 22) * 0.55),
         0.86,
         false,
       );
     }
+    const fangSide = hT(29) < 0.5 ? -1 : 1;
+    put(
+      skull,
+      'tooth',
+      bone,
+      fangSide * 0.086,
+      -0.028,
+      0.266,
+      Math.PI + 0.16,
+      0,
+      fangSide * 0.22,
+      0.95,
+      1.9 + hT(30) * 0.7,
+      0.95,
+      false,
+    );
     const jaw = new THREE.Group();
-    jaw.position.set(0, -0.095, 0.13);
-    jaw.rotation.x = 0.3;
-    head.add(jaw);
+    jaw.position.set((hT(54) - 0.5) * 0.05, -0.095 - hT(55) * 0.03, 0.13 + (hT(56) - 0.5) * 0.015);
+    jaw.rotation.set(0.3, (hT(57) - 0.5) * 0.16, (hT(58) - 0.5) * 0.22);
+    skull.add(jaw);
     e.parts.jaw = jaw;
     put(jaw, 'ball', skin, 0, -0.022, 0.072, 0.12, 0, 0, 0.082, 0.038, 0.105);
     put(jaw, 'ball', gore, 0, 0.004, 0.085, 0, 0, 0.1, 0.03, 0.018, 0.06, false);
     put(jaw, 'ball', gore, 0, -0.012, 0.148, 0.05, 0, 0, 0.058, 0.016, 0.028, false);
+    put(jaw, 'ball', dark, 0, -0.006, 0.11, 0, 0, 0, 0.048, 0.022, 0.042, false);
     for (let i = 0; i < 5; i++) {
       const t = i - 2;
       const a = Math.abs(t);
@@ -699,18 +728,20 @@ export class EnemyManager {
         jaw,
         'tooth',
         bone,
-        t * 0.027,
-        0.006 + a * 0.004,
+        t * 0.027 + (hT(i + 31) - 0.5) * 0.007,
+        0.006 + a * 0.004 + (hT(i + 36) - 0.5) * 0.008,
         0.158 - a * 0.014,
         -0.1,
         0,
-        0,
+        (hT(i + 41) - 0.5) * 0.25,
         0.82,
-        a === 1 ? 1.95 : a === 2 ? 1.5 : 1.55,
+        (a === 1 ? 1.95 : a === 2 ? 1.5 : 1.55) * (0.75 + hT(i + 46) * 0.6),
         0.82,
         false,
       );
     }
+    const jFang = hT(51) < 0.5 ? -1 : 1;
+    put(jaw, 'tooth', bone, jFang * 0.078, 0.004, 0.148, -0.06, 0, jFang * 0.18, 0.9, 1.55 + hT(52) * 0.55, 0.9, false);
 
     // long spindly front arms planted forward like a gorilla (1.25x reach, oversize splayed clawed hands); short folded hind legs
     for (const side of [-1, 1]) {
@@ -1296,11 +1327,17 @@ export class EnemyManager {
 
     // neck + skull-like head
     const head = new THREE.Group();
-    head.position.set(0, heavy ? 0.72 : screamer ? 0.78 : bloater ? 0.58 : 0.7, heavy ? 0.11 : shambler ? 0.085 : bloater ? 0.1 : 0.03);
-    if (bloater) head.scale.setScalar(0.82);
+    head.position.set(0, heavy ? 0.72 : screamer ? 0.78 : bloater ? 0.56 : 0.7, heavy ? 0.11 : shambler ? 0.085 : bloater ? 0.1 : 0.03);
+    if (bloater) head.scale.setScalar(0.78);
     if (screamer) head.scale.setScalar(0.9); // smaller skull on the tall lean frame
+    if (spitter) head.scale.set(1.32, 1.05, 1.28); // fungal cap wider than the shoulders swallows the head
     torso.add(head);
     e.parts.head = head;
+    // permanent seeded head tilt on an inner group (pose code drives head rotation every frame)
+    const skull = new THREE.Group();
+    skull.rotation.set((faceHash(e.phase, 4) - 0.5) * 0.14, (faceHash(e.phase, 5) - 0.5) * 0.32, (faceHash(e.phase, 6) - 0.5) * 0.26);
+    head.add(skull);
+    const hT = (k: number) => faceHash(e.phase, 20 + k);
     if (bloater) {
       // short fat neck stub: tiny head sunk between the shoulder humps
       put(torso, 'ball', skin, 0, 0.58, 0.06, 0.15, 0, 0, 0.15, 0.11, 0.14, false);
@@ -1308,77 +1345,168 @@ export class EnemyManager {
       put(torso, 'ball', skin, 0, screamer ? 0.69 : 0.64, 0.05, 0.35, 0, 0, 0.09, screamer ? 0.18 : 0.13, 0.09, false);
     }
     const hs = heavy ? 0.95 : 1;
-    put(head, 'ball', skin, 0, 0.16, 0.07, 0.08, 0, 0.03, 0.19 * hs, 0.21 * hs, 0.2 * hs);
-    put(head, 'ball', skin, 0, 0.235, 0.155, 0.2, 0, 0, 0.155 * hs, 0.035, 0.055);
-    put(head, 'ball', skin, 0, 0.075, 0.16, 0.05, 0, 0, 0.13 * hs, 0.075, 0.13);
-    // hollow eye sockets + eyes (rat king/bloater keep glow; runner gets dim milky eyes;
-    // clicker and shambler faces are covered by fungal plates instead)
+    put(skull, 'ball', skin, 0, 0.16, 0.07, 0.08, 0, 0.03, 0.19 * hs, 0.21 * hs, 0.2 * hs);
+    put(skull, 'ball', skin, 0, 0.235, 0.155, 0.2, 0, 0, 0.155 * hs, 0.035, 0.055);
+    put(skull, 'ball', skin, 0, 0.075, 0.16, 0.05, 0, 0, 0.13 * hs, 0.075, 0.13);
+    // deep hollow black sockets + dead eyes: runner gets tiny milky pinpricks deep in the dark,
+    // bloater keeps shrunken minimal eyes, rat king small readable eyes for crits;
+    // clicker has no face and screamer is blind (its sockets are added below)
     if (!spitter && !screamer) {
-      put(head, 'ball', dark, -0.078, 0.178, 0.212, 0, 0, 0.12, (shambler ? 0.074 : 0.065) * hs, shambler ? 0.064 : 0.05, shambler ? 0.042 : 0.035, false);
-      put(head, 'ball', dark, 0.085, 0.163, 0.202, 0, 0, -0.15, (shambler ? 0.068 : 0.06) * hs, shambler ? 0.066 : 0.055, shambler ? 0.042 : 0.035, false);
-      const eyeMat = gm;
-      const eyeK = shambler ? 0.78 : 1; // runner: tiny milky eyes deep in the sockets
-      put(head, 'ball', eyeMat, -0.075, 0.175, 0.238, 0, 0, 0, 0.03 * hs * eyeK, 0.022 * hs * eyeK, 0.018 * eyeK, false);
-      put(head, 'ball', eyeMat, 0.086, 0.163, 0.228, 0, 0, 0, 0.021 * hs * eyeK, 0.016 * hs * eyeK, 0.014 * eyeK, false);
+      const sockK = shambler ? 1.14 : bloater ? 1.08 : heavy ? 1.02 : 1;
+      const sockZ = (shambler ? 0.042 : 0.035) * 1.3;
+      put(skull, 'ball', dark, -0.078, 0.178, 0.216, 0, 0, 0.12, (shambler ? 0.074 : 0.065) * hs * sockK, (shambler ? 0.064 : 0.05) * sockK, sockZ, false);
+      put(skull, 'ball', dark, 0.085, 0.163, 0.206, 0, 0, -0.15, (shambler ? 0.068 : 0.06) * hs * sockK, (shambler ? 0.066 : 0.055) * sockK, sockZ, false);
+      const eyeK = shambler ? 0.58 : bloater ? 0.55 : heavy ? 0.85 : 1;
+      // eyeball sits at the dark socket face so only a tiny milky pinprick shows
+      const eyeZL = 0.216 + sockZ - 0.008;
+      const eyeZR = 0.206 + sockZ - 0.008;
+      put(skull, 'ball', gm, -0.075, 0.175, eyeZL, 0, 0, 0, 0.03 * hs * eyeK, 0.022 * hs * eyeK, 0.016 * eyeK, false);
+      put(skull, 'ball', gm, 0.086, 0.163, eyeZR, 0, 0, 0, 0.021 * hs * eyeK, 0.016 * hs * eyeK, 0.013 * eyeK, false);
     }
     // nose cavity
-    put(head, 'ball', dark, 0.005, 0.125, 0.255, 0, 0, 0, 0.022, 0.028, 0.022, false);
-    // gaping mouth + upper teeth
-    put(head, 'ball', dark, 0, 0.055, 0.205, -0.15, 0, 0, 0.105 * hs, shambler ? 0.095 : 0.06, 0.085, false);
-    for (let i = 0; i < 4; i++) {
-      if (i === 1 && !heavy) continue;
-      put(head, 'tooth', bone, (i - 1.5) * 0.05 * hs, 0.072, 0.25, Math.PI + 0.1, 0, 0, hs, hs * (i === 0 ? 1.3 : 1), hs, false);
+    put(skull, 'ball', dark, 0.005, 0.125, 0.255, 0, 0, 0, 0.022, 0.028, 0.022, false);
+    // dark gore mouth interior: raw throat/cheek flesh behind a black gullet
+    if (!spitter && !screamer && !heavy) {
+      put(skull, 'ball', gore, 0, 0.05, 0.17, -0.1, 0, 0, 0.112 * hs, 0.07, 0.06, false);
     }
-    // hinged lower jaw with crooked teeth
+    if (!spitter && !screamer && !heavy) {
+      put(skull, 'ball', dark, 0, 0.055, 0.19, -0.15, 0, 0, 0.102 * hs, shambler ? 0.095 : 0.06, 0.068, false);
+    }
+    // uneven upper teeth (runner & bloater; screamer, clicker and rat king supply their own rows)
+    if (!spitter && !screamer && !heavy) {
+      for (let i = 0; i < 5; i++) {
+        const t = i - 2;
+        const a = Math.abs(t);
+        put(
+          skull,
+          'tooth',
+          bone,
+          t * 0.045 * hs + (hT(i + 1) - 0.5) * 0.012,
+          0.072 + (hT(i + 8) - 0.5) * 0.01 - a * 0.004,
+          0.25 - a * 0.008 + (hT(i + 15) - 0.5) * 0.006,
+          Math.PI + 0.1 + (hT(i + 22) - 0.5) * 0.22,
+          0,
+          (hT(i + 29) - 0.5) * 0.3,
+          hs,
+          hs * (i === 0 ? 1.3 : 1) * (0.7 + hT(i + 36) * 0.8),
+          hs,
+          false,
+        );
+      }
+      if (shambler) {
+        // runner: extra crooked snaggle fang breaking the row
+        const snag = hT(43) < 0.5 ? -1 : 1;
+        put(skull, 'tooth', bone, snag * (0.09 + hT(44) * 0.02), 0.062, 0.23, Math.PI + 0.18, 0, snag * 0.22, 1.0, 1.5 + hT(45) * 0.75, 1.0, false);
+      }
+    }
+    // hinged lower jaw, hung crooked and lower on one side
     const jaw = new THREE.Group();
-    jaw.position.set(0, 0.1, 0.02);
-    head.add(jaw);
+    jaw.position.set((hT(46) - 0.5) * 0.06, 0.1 - 0.015 - hT(47) * 0.03, 0.02 + (hT(48) - 0.5) * 0.016);
+    jaw.rotation.set(0.2, (hT(49) - 0.5) * 0.16, (hT(50) - 0.5) * 0.24);
+    skull.add(jaw);
     e.parts.jaw = jaw;
     put(jaw, 'ball', skin, 0, -0.065, 0.14, 0.15, 0, 0.02, 0.125 * hs, 0.065, 0.12 * hs);
     put(jaw, 'ball', skin, 0, -0.115, 0.1, 0, 0, 0, 0.075 * hs, 0.05, 0.075, false);
-    for (let i = 0; i < 3; i++) {
-      if (i === 2 && !heavy) continue;
-      put(jaw, 'tooth', bone, (i - 1) * 0.05 * hs, -0.035, 0.225, 0.12, 0, 0, hs, hs, hs, false);
+    // dark gore throat inside the lower jaw
+    put(jaw, 'ball', gore, 0, -0.02, 0.15, 0.15, 0, 0, 0.088 * hs, 0.032, 0.075, false);
+    if (!spitter && !screamer && !heavy) {
+      for (let i = 0; i < 4; i++) {
+        if (i === 2 && !heavy) continue;
+        put(
+          jaw,
+          'tooth',
+          bone,
+          (i - 1.5) * 0.05 * hs + (hT(i + 51) - 0.5) * 0.012,
+          -0.035 + (hT(i + 58) - 0.5) * 0.008,
+          0.225 - Math.abs(i - 1.5) * 0.008 + (hT(i + 65) - 0.5) * 0.008,
+          0.12,
+          0,
+          (hT(i + 72) - 0.5) * 0.26,
+          hs,
+          hs * (0.75 + hT(i + 79) * 0.7),
+          hs,
+          false,
+        );
+      }
     }
-    if (!heavy) {
-      put(jaw, 'ball', gore, 0.02, -0.015, 0.16, 0.2, 0, 0.1, 0.045, 0.025, 0.09, false);
+    if (!heavy && !spitter && !screamer) {
+      put(jaw, 'ball', gore, 0.02, -0.015, 0.17, 0.2, 0, 0.1, 0.045, 0.025, 0.09, false);
     }
     if (shambler) {
       // runner: gaunt bruised cheeks, heavy brow and lips under the bald scalp (flesh, not bone)
-      put(head, 'ball', gore, -0.098, 0.105, 0.205, 0.12, 0, 0.35, 0.036, 0.058, 0.032, false);
-      put(head, 'ball', gore, 0.1, 0.1, 0.198, 0.12, 0, -0.35, 0.032, 0.054, 0.03, false);
-      put(head, 'ball', skin, 0, 0.238, 0.13, 0.18, 0, 0, 0.165, 0.042, 0.075, false);
-      put(head, 'ball', skin, -0.095, 0.238, 0.14, 0.1, 0, 0.4, 0.075, 0.03, 0.06, false);
-      put(head, 'ball', skin, 0.095, 0.234, 0.14, 0.1, 0, -0.4, 0.075, 0.03, 0.06, false);
-      put(head, 'ball', gore, 0, 0.096, 0.235, 0.1, 0, 0, 0.095, 0.018, 0.042, false);
+      put(skull, 'ball', gore, -0.098, 0.105, 0.205, 0.12, 0, 0.35, 0.036, 0.058, 0.032, false);
+      put(skull, 'ball', gore, 0.1, 0.1, 0.198, 0.12, 0, -0.35, 0.032, 0.054, 0.03, false);
+      put(skull, 'ball', skin, 0, 0.238, 0.13, 0.18, 0, 0, 0.165, 0.042, 0.075, false);
+      put(skull, 'ball', skin, -0.095, 0.238, 0.14, 0.1, 0, 0.4, 0.075, 0.03, 0.06, false);
+      put(skull, 'ball', skin, 0.095, 0.234, 0.14, 0.1, 0, -0.4, 0.075, 0.03, 0.06, false);
+      put(skull, 'ball', gore, 0, 0.096, 0.235, 0.1, 0, 0, 0.095, 0.018, 0.042, false);
       put(jaw, 'ball', gore, 0, -0.04, 0.19, 0.1, 0, 0, 0.09, 0.016, 0.05, false);
     }
 
     if (spitter) {
       // gore throat under the bloom (the clicker no longer spits)
-      put(head, 'ball', gore, 0, -0.2, 0.07, 0, 0, 0, 0.15, 0.22, 0.13, false);
-      put(head, 'ball', skin, 0, -0.25, 0.06, 0, 0, 0, 0.18, 0.19, 0.15, false);
-      // open maw: wide dark gullet, gore lips/jowls and full rows of teeth (no eyes/face)
-      put(head, 'ball', dark, 0, 0.045, 0.2, -0.12, 0, 0, 0.12, 0.08, 0.085, false);
-      put(head, 'ball', gore, 0, 0.104, 0.215, 0, 0, 0, 0.115, 0.022, 0.05, false);
-      put(head, 'ball', gore, -0.145, 0.07, 0.14, 0, 0, 0.15, 0.05, 0.09, 0.065, false);
-      put(head, 'ball', gore, 0.145, 0.07, 0.14, 0, 0, -0.15, 0.05, 0.09, 0.065, false);
-      put(head, 'ribBone', gore, -0.15, 0.125, 0.18, 0.05, 0, 0.1, 1.55, 1.55, 1.55, false);
-      put(head, 'ribBone', gore, 0.15, 0.125, 0.18, 0.05, 0, -0.1, 1.55, 1.55, 1.55, false);
-      // extra upper teeth: canines + the missing front tooth
-      put(head, 'tooth', bone, -0.09, 0.058, 0.245, Math.PI + 0.12, 0, -0.18, 1.2, 1.65, 1.15, false);
-      put(head, 'tooth', bone, 0.09, 0.058, 0.245, Math.PI + 0.12, 0, 0.18, 1.2, 1.65, 1.15, false);
-      put(head, 'tooth', bone, -0.025, 0.068, 0.262, Math.PI + 0.08, 0, 0, 1.05, 1.1, 1, false);
-      // extra lower teeth + gore lower lip
-      put(jaw, 'tooth', bone, 0.05, -0.035, 0.225, 0.12, 0, 0, 1, 1, 1, false);
-      put(jaw, 'tooth', bone, -0.085, -0.04, 0.205, 0.16, 0, 0.15, 1.1, 1.4, 1.05, false);
-      put(jaw, 'tooth', bone, 0.085, -0.04, 0.205, 0.16, 0, -0.15, 1.1, 1.4, 1.05, false);
-      put(jaw, 'ball', gore, 0, -0.018, 0.205, 0, 0, 0, 0.115, 0.026, 0.06, false);
+      put(skull, 'ball', gore, 0, -0.2, 0.07, 0, 0, 0, 0.15, 0.22, 0.13, false);
+      put(skull, 'ball', skin, 0, -0.25, 0.06, 0, 0, 0, 0.18, 0.19, 0.15, false);
+      // open maw under the cap edge: wide dark gullet, gore lips/jowls and uneven rows of teeth (no eyes/face)
+      put(skull, 'ball', gore, 0, 0.062, 0.16, -0.1, 0, 0, 0.135, 0.085, 0.06, false);
+      put(skull, 'ball', dark, 0, 0.048, 0.18, -0.12, 0, 0, 0.12, 0.08, 0.07, false);
+      put(skull, 'ball', gore, 0, 0.112, 0.215, 0, 0, 0, 0.122, 0.026, 0.055, false);
+      put(skull, 'ball', gore, -0.15, 0.07, 0.14, 0, 0, 0.15, 0.052, 0.092, 0.068, false);
+      put(skull, 'ball', gore, 0.15, 0.07, 0.14, 0, 0, -0.15, 0.052, 0.092, 0.068, false);
+      put(skull, 'ribBone', gore, -0.155, 0.125, 0.18, 0.05, 0, 0.1, 1.55, 1.55, 1.55, false);
+      put(skull, 'ribBone', gore, 0.155, 0.125, 0.18, 0.05, 0, -0.1, 1.55, 1.55, 1.55, false);
+      // uneven upper row: long canines, one seeded gap (missing front tooth), one crooked extra fang
+      for (let i = 0; i < 5; i++) {
+        if (i === 1 + Math.floor(hT(150) * 3)) continue;
+        const t = i - 2;
+        const a = Math.abs(t);
+        put(
+          skull,
+          'tooth',
+          bone,
+          t * 0.038 + (hT(151 + i) - 0.5) * 0.01,
+          0.072 + (hT(158 + i) - 0.5) * 0.01,
+          0.252 - a * 0.008,
+          Math.PI + 0.1 + (hT(165 + i) - 0.5) * 0.2,
+          0,
+          t * 0.14 + (hT(172 + i) - 0.5) * 0.2,
+          1.05,
+          (a === 2 ? 1.9 : 1.15) * (0.75 + hT(179 + i) * 0.6),
+          1.05,
+          false,
+        );
+      }
+      put(skull, 'tooth', bone, -0.02, 0.062, 0.262, Math.PI + 0.1, 0, 0.16, 1.15, 1.75, 1.1, false);
+      // uneven lower row + gore lip and jowls
+      for (let i = 0; i < 5; i++) {
+        const t = i - 2;
+        const a = Math.abs(t);
+        put(
+          jaw,
+          'tooth',
+          bone,
+          t * 0.034 + (hT(186 + i) - 0.5) * 0.009,
+          -0.036 + (hT(193 + i) - 0.5) * 0.008,
+          0.222 - a * 0.01,
+          0.12 + (hT(200 + i) - 0.5) * 0.18,
+          0,
+          t * -0.12 + (hT(207 + i) - 0.5) * 0.2,
+          1.02,
+          (a === 2 ? 1.55 : 1.1) * (0.75 + hT(214 + i) * 0.6),
+          1.02,
+          false,
+        );
+      }
+      put(jaw, 'ball', gore, 0, -0.018, 0.205, 0, 0, 0, 0.118, 0.028, 0.062, false);
       put(jaw, 'ball', gore, -0.115, -0.04, 0.13, 0, 0.3, 0.2, 0.045, 0.085, 0.07, false);
       put(jaw, 'ball', gore, 0.115, -0.04, 0.13, 0, -0.3, -0.2, 0.045, 0.085, 0.07, false);
+      // cap overhang: gore hood rim above the maw + gill cones hanging under the wide cap edge
+      put(skull, 'ball', gore, 0, 0.158, 0.215, 0.3, 0, 0, 0.21, 0.032, 0.075, false);
+      put(skull, 'gill', this.fungus, -0.31, 0.13, 0.14, 0.15, 0, Math.PI - 0.22, 1.1, 0.85, 1.1, false);
+      put(skull, 'gill', this.fungus, 0.31, 0.13, 0.14, 0.15, 0, Math.PI + 0.22, 1.1, 0.85, 1.1, false);
       const mouth = new THREE.Object3D();
-      mouth.position.set(0, 0.02, 0.28);
-      head.add(mouth);
+      mouth.position.set(0, 0.02, 0.29);
+      skull.add(mouth);
       e.parts.muzzles.push(mouth);
     }
 
@@ -1484,31 +1612,32 @@ export class EnemyManager {
 
     if (spitter) {
       // brain/coral fungal bloom swallowing the whole head: two lumpy hemispheres (cream cores,
-      // warm ochre rim lobes) over the cap base, split by a gore centre crease
-      put(head, 'capDome', this.fungus, 0, 0.25, 0.045, 0.12, 0, 0, 0.3, 0.2, 0.28);
-      put(head, 'ball', gore, 0, 0.16, 0.11, 0, 0, 0, 0.2, 0.04, 0.15, false);
+      // warm ochre rim lobes) over the cap base, split by a gore centre crease. The head group is
+      // scaled wider than the shoulders so the overhanging cap swallows the face; maw hangs below.
+      put(skull, 'capDome', this.fungus, 0, 0.25, 0.045, 0.12, 0, 0, 0.34, 0.22, 0.3);
+      put(skull, 'ball', gore, 0, 0.16, 0.11, 0, 0, 0, 0.21, 0.045, 0.16, false);
       for (const side of [-1, 1]) {
         const o = side < 0 ? 0.012 : 0; // lopsided growth
-        put(head, 'ball', this.fungus, side * 0.155, 0.3 + o, 0.06, 0, 0, side * 0.12, 0.155, 0.165, 0.15);
-        put(head, 'ball', bone, side * 0.105, 0.28, 0.19, 0, 0, side * 0.1, 0.085, 0.115, 0.06, false);
-        put(head, 'ball', this.fungus, side * 0.18, 0.41 + o, 0.15, 0, 0, 0, 0.09, 0.1, 0.08);
-        put(head, 'ball', bone, side * 0.135, 0.47 + o, 0.055, 0, 0, 0, 0.095, 0.105, 0.085);
-        put(head, 'ball', this.fungus, side * 0.255, 0.425 + o, 0.045, 0, 0, 0, 0.085, 0.09, 0.08);
-        put(head, 'ball', this.fungus, side * 0.345, 0.32 + o, 0.03, 0, 0, 0, 0.08, 0.085, 0.08);
-        put(head, 'ball', bone, side * 0.325, 0.215 + o, 0.07, 0, 0, 0, 0.07, 0.065, 0.072);
-        put(head, 'ball', this.fungus, side * 0.235, 0.17 + o, 0.14, 0, 0, 0, 0.075, 0.065, 0.072);
-        put(head, 'ball', bone, side * 0.135, 0.56 + o, 0.035, 0, 0, 0, 0.06, 0.07, 0.06);
-        put(head, 'ball', this.fungus, side * 0.27, 0.27 + o, -0.07, 0, 0, 0, 0.085, 0.09, 0.075);
-        put(head, 'ball', this.fungus, side * 0.115, 0.3 + o, -0.095, 0, 0, 0, 0.13, 0.15, 0.11);
-        put(head, 'ball', bone, side * 0.17, 0.44 + o, -0.07, 0, 0, 0, 0.09, 0.1, 0.08);
+        put(skull, 'ball', this.fungus, side * 0.155, 0.3 + o, 0.06, 0, 0, side * 0.12, 0.155, 0.165, 0.15);
+        put(skull, 'ball', bone, side * 0.105, 0.28, 0.19, 0, 0, side * 0.1, 0.085, 0.115, 0.06, false);
+        put(skull, 'ball', this.fungus, side * 0.18, 0.41 + o, 0.15, 0, 0, 0, 0.09, 0.1, 0.08);
+        put(skull, 'ball', bone, side * 0.135, 0.47 + o, 0.055, 0, 0, 0, 0.095, 0.105, 0.085);
+        put(skull, 'ball', this.fungus, side * 0.26, 0.425 + o, 0.045, 0, 0, 0, 0.09, 0.095, 0.08);
+        put(skull, 'ball', this.fungus, side * 0.36, 0.32 + o, 0.03, 0, 0, 0, 0.085, 0.09, 0.08);
+        put(skull, 'ball', bone, side * 0.345, 0.215 + o, 0.07, 0, 0, 0, 0.072, 0.07, 0.072);
+        put(skull, 'ball', this.fungus, side * 0.24, 0.17 + o, 0.145, 0, 0, 0, 0.08, 0.068, 0.072);
+        put(skull, 'ball', bone, side * 0.135, 0.56 + o, 0.035, 0, 0, 0, 0.06, 0.07, 0.06);
+        put(skull, 'ball', this.fungus, side * 0.28, 0.27 + o, -0.07, 0, 0, 0, 0.085, 0.09, 0.075);
+        put(skull, 'ball', this.fungus, side * 0.115, 0.3 + o, -0.095, 0, 0, 0, 0.13, 0.15, 0.11);
+        put(skull, 'ball', bone, side * 0.17, 0.44 + o, -0.07, 0, 0, 0, 0.09, 0.1, 0.08);
       }
-      // narrow gore folds splitting the hemispheres front and back + glowing nodules in the folds
-      put(head, 'ball', gore, 0, 0.3, 0.195, 0, 0, 0, 0.014, 0.155, 0.06, false);
-      put(head, 'ball', gore, 0, 0.3, 0.03, 0, 0, 0, 0.014, 0.16, 0.12, false);
-      put(head, 'ball', boil, -0.1, 0.43, 0.185, 0, 0, 0, 0.028, 0.032, 0.024, false);
-      put(head, 'ball', boil, 0.11, 0.42, 0.19, 0, 0, 0, 0.026, 0.03, 0.022, false);
-      put(head, 'ball', boil, 0.02, 0.565, 0.095, 0, 0, 0, 0.026, 0.028, 0.024, false);
-      put(head, 'ball', boil, -0.285, 0.34, 0.08, 0, 0, 0, 0.024, 0.026, 0.022, false);
+      // narrow gore folds splitting the hemispheres front and back + dull nodules in the folds
+      put(skull, 'ball', gore, 0, 0.3, 0.195, 0, 0, 0, 0.014, 0.155, 0.06, false);
+      put(skull, 'ball', gore, 0, 0.3, 0.03, 0, 0, 0, 0.014, 0.16, 0.12, false);
+      put(skull, 'ball', boil, -0.1, 0.43, 0.185, 0, 0, 0, 0.028, 0.032, 0.024, false);
+      put(skull, 'ball', boil, 0.11, 0.42, 0.19, 0, 0, 0, 0.026, 0.03, 0.022, false);
+      put(skull, 'ball', boil, 0.02, 0.565, 0.095, 0, 0, 0, 0.026, 0.028, 0.024, false);
+      put(skull, 'ball', boil, -0.285, 0.34, 0.08, 0, 0, 0, 0.024, 0.026, 0.022, false);
       // bile strands streaming from the maw and drooping off the lower jaw
       put(jaw, 'drip', this.slime, -0.075, -0.15, 0.19, 0.12, 0, 0.1, 1.6, 2.1, 1.6, false);
       put(jaw, 'drip', this.slime, -0.015, -0.165, 0.215, 0.05, 0, -0.05, 1.85, 2.6, 1.85, false);
@@ -1517,8 +1646,11 @@ export class EnemyManager {
       put(jaw, 'drip', this.slime, 0.115, -0.235, 0.155, 0.05, 0, 0.2, 1.05, 1.6, 1.05, false);
       put(jaw, 'ball', this.slime, -0.015, -0.31, 0.2, 0, 0, 0, 0.036, 0.046, 0.036, false);
       put(jaw, 'ball', this.slime, 0.06, -0.225, 0.19, 0, 0, 0.1, 0.03, 0.04, 0.03, false);
-      put(head, 'drip', this.slime, 0.02, -0.035, 0.262, 0.15, 0, 0, 1.4, 1.5, 1.4, false);
-      put(head, 'ball', this.slime, 0.035, -0.115, 0.268, 0, 0, 0, 0.03, 0.04, 0.03, false);
+      put(skull, 'drip', this.slime, 0.02, -0.035, 0.262, 0.15, 0, 0, 1.4, 1.5, 1.4, false);
+      put(skull, 'ball', this.slime, 0.035, -0.115, 0.268, 0, 0, 0, 0.03, 0.04, 0.03, false);
+      // bile strands hanging from the overhanging cap rim
+      put(skull, 'drip', this.slime, -0.27, 0.075, 0.19, 0.08, 0, 0.14, 1.25, 1.5, 1.25, false);
+      put(skull, 'drip', this.slime, 0.26, 0.06, 0.185, 0.06, 0, -0.12, 1.15, 1.35, 1.15, false);
       // prominent fungal pustules clustered on both shoulders and upper back
       for (const side of [-1, 1]) {
         const o = side < 0 ? 0.02 : 0;
@@ -1539,34 +1671,63 @@ export class EnemyManager {
       put(torso, 'drip', this.slime, 0.3, 0.6, 0.09, 0.1, 0, 0.18, 1.1, 1.2, 1.1, false);
       put(torso, 'ball', this.slime, 0.285, 0.52, 0.13, 0, 0, 0, 0.04, 0.05, 0.032, false);
     } else if (screamer) {
-      // raw skull face: sunken sockets with dim kind-glow eyes, gaping toothy maw
-      put(head, 'ball', dark, -0.076, 0.176, 0.225, 0, 0, 0.12, 0.064, 0.05, 0.036, false);
-      put(head, 'ball', dark, 0.083, 0.166, 0.216, 0, 0, -0.15, 0.06, 0.052, 0.036, false);
-      put(head, 'ball', gm, -0.073, 0.173, 0.249, 0, 0, 0, 0.019, 0.015, 0.018, false);
-      put(head, 'ball', gm, 0.081, 0.163, 0.24, 0, 0, 0, 0.017, 0.014, 0.018, false);
-      // deep dark maw behind the teeth so the scream reads as a gaping void
-      put(head, 'ball', dark, 0, 0.04, 0.16, -0.15, 0, 0, 0.082, 0.1, 0.075, false);
-      // full rows of bared teeth in front of the maw (cream skull grin)
+      // blind skull face: hollow black sockets with no eyes, gaping void, full uneven bared teeth
+      put(skull, 'ball', dark, -0.076, 0.176, 0.222, 0, 0, 0.12, 0.074, 0.064, 0.048, false);
+      put(skull, 'ball', dark, 0.083, 0.166, 0.214, 0, 0, -0.15, 0.068, 0.066, 0.048, false);
+      // deep gore-lined maw with a black throat behind the teeth so the scream reads as a void
+      put(skull, 'ball', gore, 0, 0.04, 0.155, -0.15, 0, 0, 0.098, 0.118, 0.06, false);
+      put(skull, 'ball', dark, 0, 0.04, 0.185, -0.15, 0, 0, 0.085, 0.105, 0.07, false);
+      // full rows of bared uneven teeth in front of the maw (cream skull grin)
       for (let i = 0; i < 5; i++) {
         const t = i - 2;
-        put(head, 'tooth', bone, t * 0.031, 0.071, 0.274 - Math.abs(t) * 0.004, Math.PI - 0.12, 0, 0, 1.2, t === 0 ? 1.05 : 0.98, 1.1, false);
-        put(jaw, 'tooth', bone, t * 0.026, -0.03, 0.246 - Math.abs(t) * 0.005, 0.1, 0, 0, 1.1, t === 0 ? 1.0 : 0.9, 1, false);
+        const a = Math.abs(t);
+        put(
+          skull,
+          'tooth',
+          bone,
+          t * 0.031 + (hT(90 + i) - 0.5) * 0.009,
+          0.071 + (hT(96 + i) - 0.5) * 0.008,
+          0.274 - a * 0.004,
+          Math.PI - 0.12 + (hT(102 + i) - 0.5) * 0.18,
+          0,
+          (hT(108 + i) - 0.5) * 0.28,
+          1.2,
+          (t === 0 ? 1.05 : 0.98) * (0.75 + hT(114 + i) * 0.75),
+          1.1,
+          false,
+        );
+        put(
+          jaw,
+          'tooth',
+          bone,
+          t * 0.026 + (hT(120 + i) - 0.5) * 0.008,
+          -0.03 + (hT(126 + i) - 0.5) * 0.007,
+          0.246 - a * 0.005,
+          0.1,
+          0,
+          (hT(132 + i) - 0.5) * 0.26,
+          1.1,
+          (t === 0 ? 1.0 : 0.9) * (0.75 + hT(138 + i) * 0.65),
+          1,
+          false,
+        );
       }
+      // seeded snaggle fang breaking the upper row
+      const snag = hT(144) < 0.5 ? -1 : 1;
+      put(skull, 'tooth', bone, snag * 0.064, 0.06, 0.262, Math.PI - 0.05, 0, snag * 0.2, 1.35, 1.9 + hT(145) * 0.7, 1.25, false);
       // fleshy lips and swollen gums framing the bared teeth
-      put(head, 'ball', gore, 0, 0.088, 0.262, 0.08, 0, 0, 0.105, 0.017, 0.035, false);
-      put(jaw, 'ball', gore, 0, -0.047, 0.222, 0.06, 0, 0, 0.09, 0.015, 0.035, false);
+      put(skull, 'ball', gore, 0, 0.09, 0.262, 0.08, 0, 0, 0.112, 0.02, 0.038, false);
+      put(skull, 'ball', gore, -0.088, 0.055, 0.24, 0, 0, 0.3, 0.035, 0.06, 0.04, false);
+      put(skull, 'ball', gore, 0.09, 0.052, 0.238, 0, 0, -0.3, 0.033, 0.058, 0.04, false);
+      put(jaw, 'ball', gore, 0, -0.047, 0.222, 0.06, 0, 0, 0.095, 0.018, 0.038, false);
       // two small raw shoulder growths (no bone fans)
       put(torso, 'spike', gore, -0.27, 0.665, -0.03, -0.25, 0.1, -0.35, 0.34, 0.62, 0.3, false);
       put(torso, 'spike', gore, 0.275, 0.66, -0.04, -0.3, -0.1, 0.42, 0.3, 0.56, 0.28, false);
     } else if (bloater) {
-      // bald boil-studded head: heavy angry brow, neck rolls, sunken glowing eyes in deep dark sockets
-      put(head, 'ball', skin, -0.082, 0.222, 0.215, 0, 0, -0.28, 0.075, 0.03, 0.042, false);
-      put(head, 'ball', skin, 0.088, 0.212, 0.205, 0, 0, 0.28, 0.07, 0.028, 0.042, false);
-      put(head, 'ball', skin, 0, -0.04, 0.03, 0, 0, 0, 0.15, 0.09, 0.14, false);
-      put(head, 'ball', dark, -0.078, 0.175, 0.235, 0, 0, 0.1, 0.08, 0.054, 0.028, false);
-      put(head, 'ball', dark, 0.086, 0.164, 0.232, 0, 0, -0.12, 0.074, 0.05, 0.026, false);
-      put(head, 'ball', gm, -0.076, 0.177, 0.257, 0, 0, 0, 0.044, 0.028, 0.017, false);
-      put(head, 'ball', gm, 0.086, 0.166, 0.25, 0, 0, 0, 0.036, 0.023, 0.015, false);
+      // tiny head buried in fat: heavy overhanging brow, neck rolls, shrunken eyes in deep dark sockets
+      put(skull, 'ball', skin, -0.085, 0.212, 0.232, 0, 0, -0.34, 0.088, 0.038, 0.052, false);
+      put(skull, 'ball', skin, 0.088, 0.202, 0.226, 0, 0, 0.34, 0.084, 0.036, 0.05, false);
+      put(skull, 'ball', skin, 0, -0.04, 0.03, 0, 0, 0, 0.15, 0.09, 0.14, false);
       // boil clusters over scalp, temples and jaw sides (+ a few bony nodules), face kept readable
       const headGrowths: Array<[number, number, number, number, number, THREE.Material]> = [
         [0.03, 0.34, 0.02, 0.062, 0.8, this.fungus],
@@ -1581,10 +1742,12 @@ export class EnemyManager {
         [-0.08, 0.34, 0.05, 0.036, 0.85, this.fungus],
       ];
       for (const [gx, gy, gz, gs, sq, gmat] of headGrowths) {
-        put(head, 'ball', gmat, gx, gy, gz, 0, 0, 0, gs, gs * sq, gs * 0.8, false);
+        put(skull, 'ball', gmat, gx, gy, gz, 0, 0, 0, gs, gs * sq, gs * 0.8, false);
       }
-      // slime pooled in the gaping maw
-      put(head, 'ball', this.slime, 0, 0.02, 0.235, 0, 0, 0, 0.06, 0.03, 0.035, false);
+      // slime pooled in the gaping maw + drool strung off the hung jaw
+      put(skull, 'ball', this.slime, 0, 0.02, 0.235, 0, 0, 0, 0.065, 0.032, 0.038, false);
+      put(jaw, 'drip', this.slime, -0.04, -0.11, 0.215, 0.05, 0, 0.12, 1.35, 1.7, 1.35, false);
+      put(jaw, 'drip', this.slime, 0.045, -0.135, 0.2, -0.04, 0, -0.1, 1.05, 2.1, 1.05, false);
       // long slime strands running from the mouth down the chest and over the belly front
       const strand = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, th: number) => {
         const dy = y0 - y1;
@@ -1620,39 +1783,75 @@ export class EnemyManager {
         put(fore, 'drip', this.slime, -side * 0.04, -0.31, 0.02, 0, 0, 0, 1, 0.55, 1, false);
       }
     } else if (heavy) {
-      // rat king: roaring skull head framed by a jagged bone crown and spiked shoulders
+      // rat king: small crowded roaring skull head framed by a jagged bone crown and spiked shoulders
       head.scale.setScalar(1.16);
       put(torso, 'ball', skin, 0, 0.66, 0.04, 0.1, 0, 0, 0.16, 0.17, 0.15, false);
       // heavy flesh brow, cheekbones and forehead plates framing the eyes
-      put(head, 'ball', skin, 0, 0.315, 0.105, 0.3, 0, 0, 0.09, 0.04, 0.075, false);
-      put(head, 'ball', skin, -0.08, 0.24, 0.2, 0.15, 0.1, -0.24, 0.1, 0.032, 0.06, false);
-      put(head, 'ball', skin, 0.085, 0.233, 0.19, 0.15, -0.1, 0.22, 0.092, 0.03, 0.058, false);
-      put(head, 'ball', gore, 0, 0.215, 0.225, 0.1, 0, 0.05, 0.035, 0.045, 0.045, false);
-      put(head, 'ball', skin, -0.115, 0.112, 0.19, 0, 0.15, 0.22, 0.06, 0.036, 0.065, false);
-      put(head, 'ball', skin, 0.118, 0.108, 0.185, 0, -0.15, -0.22, 0.058, 0.034, 0.062, false);
-      put(head, 'ball', dark, 0.005, 0.125, 0.25, 0, 0, 0, 0.03, 0.036, 0.03, false);
-      // gaping roaring maw with long fangs
-      put(head, 'ball', dark, 0, 0.01, 0.13, 0.1, 0, 0, 0.132, 0.155, 0.1, false);
+      put(skull, 'ball', skin, 0, 0.315, 0.105, 0.3, 0, 0, 0.09, 0.04, 0.075, false);
+      put(skull, 'ball', skin, -0.08, 0.24, 0.2, 0.15, 0.1, -0.24, 0.1, 0.032, 0.06, false);
+      put(skull, 'ball', skin, 0.085, 0.233, 0.19, 0.15, -0.1, 0.22, 0.092, 0.03, 0.058, false);
+      put(skull, 'ball', gore, 0, 0.215, 0.225, 0.1, 0, 0.05, 0.035, 0.045, 0.045, false);
+      put(skull, 'ball', skin, -0.115, 0.112, 0.19, 0, 0.15, 0.22, 0.06, 0.036, 0.065, false);
+      put(skull, 'ball', skin, 0.118, 0.108, 0.185, 0, -0.15, -0.22, 0.058, 0.034, 0.062, false);
+      put(skull, 'ball', dark, 0.005, 0.125, 0.25, 0, 0, 0, 0.03, 0.036, 0.03, false);
+      // gaping roaring maw: raw gore lining around a deep black gullet with long uneven fangs
+      put(skull, 'ball', gore, 0, 0.015, 0.145, 0.1, 0, 0, 0.15, 0.17, 0.06, false);
+      put(skull, 'ball', dark, 0, 0.01, 0.13, 0.1, 0, 0, 0.132, 0.155, 0.1, false);
       for (let i = 0; i < 4; i++) {
-        put(head, 'tooth', bone, (i - 1.5) * 0.045, 0.075, 0.268, Math.PI + 0.1, 0, 0, 1.3, 1.35, 1.3, false);
+        const t = i - 1.5;
+        put(
+          skull,
+          'tooth',
+          bone,
+          t * 0.045 + (hT(230 + i) - 0.5) * 0.01,
+          0.075 + (hT(236 + i) - 0.5) * 0.01,
+          0.268,
+          Math.PI + 0.1 + (hT(242 + i) - 0.5) * 0.18,
+          0,
+          (hT(248 + i) - 0.5) * 0.26,
+          1.3,
+          1.35 * (0.75 + hT(254 + i) * 0.6),
+          1.3,
+          false,
+        );
       }
-      put(head, 'tooth', bone, -0.12, 0.045, 0.245, Math.PI + 0.16, 0, 0.14, 1.6, 2.3, 1.5, false);
-      put(head, 'tooth', bone, 0.12, 0.045, 0.245, Math.PI + 0.16, 0, -0.14, 1.6, 2.3, 1.5, false);
-      put(head, 'tooth', bone, -0.1, 0.06, 0.252, Math.PI + 0.12, 0, 0.06, 1.15, 1.25, 1.15, false);
-      put(head, 'tooth', bone, 0.1, 0.06, 0.252, Math.PI + 0.12, 0, -0.06, 1.15, 1.25, 1.15, false);
+      put(skull, 'tooth', bone, -0.12 + (hT(260) - 0.5) * 0.01, 0.045, 0.245, Math.PI + 0.16, 0, 0.14, 1.6, 2.3 + hT(261) * 0.5, 1.5, false);
+      put(skull, 'tooth', bone, 0.12 + (hT(262) - 0.5) * 0.01, 0.045, 0.245, Math.PI + 0.16, 0, -0.14, 1.6, 2.3 + hT(263) * 0.5, 1.5, false);
+      put(skull, 'tooth', bone, -0.1, 0.06, 0.252, Math.PI + 0.12, 0, 0.06, 1.15, 1.25 * (0.8 + hT(264) * 0.5), 1.15, false);
+      put(skull, 'tooth', bone, 0.1, 0.06, 0.252, Math.PI + 0.12, 0, -0.06, 1.15, 1.25 * (0.8 + hT(265) * 0.5), 1.15, false);
+      // asymmetric extra tusk jutting from one corner of the maw
+      const tusk = hT(266) < 0.5 ? -1 : 1;
+      put(skull, 'tooth', bone, tusk * 0.146, 0.082, 0.232, Math.PI + 0.2, 0, tusk * 0.26, 1.45, 1.9 + hT(267) * 0.8, 1.4, false);
       // broad lower jaw with fangs and tongue
       put(jaw, 'ball', skin, -0.08, -0.06, 0.115, 0, 0, 0.12, 0.075, 0.062, 0.105, false);
       put(jaw, 'ball', skin, 0.08, -0.06, 0.115, 0, 0, -0.12, 0.075, 0.062, 0.105, false);
       put(jaw, 'ball', skin, 0, -0.078, 0.2, 0.1, 0, 0, 0.105, 0.045, 0.075, false);
       put(jaw, 'ball', gore, 0, -0.025, 0.15, 0.25, 0, 0, 0.06, 0.028, 0.085, false);
       for (let i = 0; i < 4; i++) {
-        put(jaw, 'tooth', bone, (i - 1.5) * 0.035, -0.045, 0.26, 0.12, 0, 0, 1.22, 1.25, 1.22, false);
+        const t = i - 1.5;
+        put(
+          jaw,
+          'tooth',
+          bone,
+          t * 0.035 + (hT(270 + i) - 0.5) * 0.008,
+          -0.045 + (hT(276 + i) - 0.5) * 0.008,
+          0.26,
+          0.12,
+          0,
+          (hT(282 + i) - 0.5) * 0.24,
+          1.22,
+          1.25 * (0.75 + hT(288 + i) * 0.6),
+          1.22,
+          false,
+        );
       }
-      put(jaw, 'tooth', bone, -0.098, -0.035, 0.238, 0.16, 0, 0.12, 1.45, 1.9, 1.35, false);
-      put(jaw, 'tooth', bone, 0.098, -0.035, 0.238, 0.16, 0, -0.12, 1.45, 1.9, 1.35, false);
-      // horns sprouting from the skull temples
-      put(head, 'spike', bone, -0.14, 0.28, 0.03, -0.45, 0.1, 0.72, 0.68, 1.35, 0.42, false);
-      put(head, 'spike', bone, 0.15, 0.27, 0.02, -0.48, -0.1, -0.78, 0.62, 1.2, 0.4, false);
+      put(jaw, 'tooth', bone, -0.098, -0.035, 0.238, 0.16, 0, 0.12, 1.45, 1.9 + hT(292) * 0.5, 1.35, false);
+      put(jaw, 'tooth', bone, 0.098, -0.035, 0.238, 0.16, 0, -0.12, 1.45, 1.9 + hT(293) * 0.5, 1.35, false);
+      // horns sprouting from the skull temples + a seeded third stub crowding the crown
+      put(skull, 'spike', bone, -0.14, 0.28, 0.03, -0.45, 0.1, 0.72, 0.68, 1.35, 0.42, false);
+      put(skull, 'spike', bone, 0.15, 0.27, 0.02, -0.48, -0.1, -0.78, 0.62, 1.2, 0.4, false);
+      const hornSide = hT(294) < 0.5 ? -1 : 1;
+      put(skull, 'spike', bone, hornSide * 0.085, 0.35, -0.03, -0.3, 0, hornSide * 0.34, 0.44, 0.85, 0.32, false);
       // jagged bone crown fanning tall and wide behind the skull
       put(torso, 'spike', bone, 0.03, 0.94, -0.2, -0.35, 0, 0.04, 1.05, 2.9, 0.62, false);
       put(torso, 'spike', bone, -0.22, 0.92, -0.12, -0.3, 0, 0.42, 0.9, 2.35, 0.54, false);
@@ -1710,9 +1909,10 @@ export class EnemyManager {
     // hit spheres (base units * scale)
     e.bodyY = (bloater ? 1.06 : 1.08) * s;
     e.bodyR = (heavy ? 0.9 : screamer ? 0.68 : bloater ? 0.92 : 0.74) * s;
-    e.critY = (heavy ? 1.86 : screamer ? 2.02 : bloater ? 1.68 : spitter ? 2.02 : shambler ? 1.92 : 1.95) * s;
-    e.critR = (heavy ? 0.3 : spitter ? 0.34 : bloater ? 0.21 : shambler ? 0.29 : 0.27) * s;
-    e.critFwd = (heavy ? 0.34 : bloater ? 0.2 : shambler ? 0.24 : 0.14) * s; // runner's skull leads the hunched torso
+    // crit sphere synced to the rebuilt head positions/scales (face centre per kind)
+    e.critY = (heavy ? 1.86 : screamer ? 1.94 : bloater ? 1.66 : spitter ? 1.86 : shambler ? 1.8 : 1.95) * s;
+    e.critR = (heavy ? 0.34 : spitter ? 0.44 : bloater ? 0.24 : shambler ? 0.31 : 0.28) * s;
+    e.critFwd = (heavy ? 0.44 : bloater ? 0.32 : shambler ? 0.42 : spitter ? 0.34 : screamer ? 0.3 : 0.14) * s;
     e.radius = (heavy ? 1.05 : screamer ? 0.58 : bloater ? 0.78 : 0.62) * s;
 
     // charge glow anchor: brute fist, spitter throat/mouth, others head
