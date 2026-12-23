@@ -167,6 +167,7 @@ export class EnemyManager {
   private readonly pants: THREE.ShaderMaterial;
   private readonly bone: THREE.ShaderMaterial;
   private readonly eye: THREE.ShaderMaterial;
+  private readonly face: THREE.ShaderMaterial;
   private readonly gore: THREE.ShaderMaterial;
   private readonly fungus: THREE.ShaderMaterial;
   private readonly slime: THREE.ShaderMaterial;
@@ -241,6 +242,7 @@ export class EnemyManager {
     this.pants = cel(0x4a413b, 0.22);
     this.bone = cel(0xa89a80, 0.18);
     this.eye = cel(0xa9a394, 0.2, 0.95);
+    this.face = cel(0x938a79, 0.22, 0.93); // pale dead face catching the light against near-black bodies
     this.gore = cel(0x6e2f27, 0.5, 0.95);
     this.fungus = cel(0xcaa95c, 0.24);
     this.slime = cel(0x8e9f38, 0.3);
@@ -356,6 +358,7 @@ export class EnemyManager {
     this.pants.dispose();
     this.bone.dispose();
     this.eye.dispose();
+    this.face.dispose();
     this.gore.dispose();
     this.fungus.dispose();
     this.slime.dispose();
@@ -557,6 +560,19 @@ export class EnemyManager {
     m.castShadow = cast;
     parent.add(m);
     return m;
+  }
+
+  /** Ink-outline only the bulky spherical masses (torso/head/growths), not every tooth, boil and limb. */
+  private addMassOutlines(root: THREE.Object3D): void {
+    const targets: THREE.Mesh[] = [];
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m.userData.inkOutline || m.geometry.type !== 'SphereGeometry') return;
+      const sphere = m.geometry.boundingSphere ?? (m.geometry.computeBoundingSphere(), m.geometry.boundingSphere);
+      const r = (sphere?.radius ?? 0) * Math.max(m.scale.x, m.scale.y, m.scale.z);
+      if (r >= 0.15) targets.push(m);
+    });
+    for (const m of targets) addInkOutline(m, undefined, this.inkMat);
   }
 
   private buildCrawler(e: Enemy): void {
@@ -810,14 +826,19 @@ export class EnemyManager {
 
     e.chargeSprite.position.set(0, 0.48, 0.68);
     e.chargeSprite.scale.setScalar(1.05);
+    // Pale dead face catching the light against the near-black body.
+    head.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.material === skin) m.material = this.face;
+    });
 
-    // Ink outlines on the main masses only (limb outlines would swallow detail).
+    // Ink outlines on the main body masses only (limbs/details stay clean to save draw calls).
     addInkOutline(cBody, undefined, this.inkMat);
     addInkOutline(cBack, undefined, this.inkMat);
     addInkOutline(cWaist, undefined, this.inkMat);
     addInkOutline(cHaunch, undefined, this.inkMat);
     addInkOutline(cShorts, undefined, this.inkMat);
-    addInkOutline(head, undefined, this.inkMat);
+    this.addMassOutlines(head);
 
     g.updateMatrixWorld(true);
   }
@@ -1906,6 +1927,12 @@ export class EnemyManager {
       }
     }
 
+    // Pale dead faces catching the light against the near-black bodies.
+    head.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.material === skin) m.material = this.face;
+    });
+
     // hit spheres (base units * scale)
     e.bodyY = (bloater ? 1.06 : 1.08) * s;
     e.bodyR = (heavy ? 0.9 : screamer ? 0.68 : bloater ? 0.92 : 0.74) * s;
@@ -1921,8 +1948,8 @@ export class EnemyManager {
     anchor.add(e.chargeSprite);
     e.chargeSprite.scale.setScalar(heavy ? 2.7 : 1.4);
 
-    // Ink outlines on torso + head masses (limbs excluded to save draw calls).
-    addInkOutline(torso, undefined, this.inkMat);
+    // Ink outlines on the main masses only (limbs excluded to save draw calls).
+    this.addMassOutlines(torso);
 
     // Update matrix so muzzle world positions are valid right away.
     g.updateMatrixWorld(true);
