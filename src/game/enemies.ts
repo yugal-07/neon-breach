@@ -303,6 +303,8 @@ export class EnemyManager {
     this.pants.dispose();
     this.bone.dispose();
     this.gore.dispose();
+    this.fungus.dispose();
+    this.slime.dispose();
     this.inkMat.dispose();
     this.glowProto.dispose();
     for (const g of Object.values(this.geo)) g.dispose();
