@@ -69,6 +69,12 @@ export interface Enemy {
   gait: number;
   lastStep: number;
   phase: number;
+  /** Seeded signature flaw: 0 dead hanging arm, 1 oversize hand, 2 permanent head tilt, 3 hunch growth cluster, 4 limp leg. */
+  flawKind: number;
+  /** Flawed side: -1 = left, 1 = right. */
+  flawSide: number;
+  /** Permanent seeded head tilt in radians (small base; amplified for flawKind 2). */
+  flawTilt: number;
   speedMul: number;
   dmgMul: number;
   enraged: boolean;
@@ -115,6 +121,22 @@ interface Projectile {
 
 const MAX_PROJECTILES = 64;
 const MAX_ENEMIES = 34;
+
+/** Deterministic 0..1 hash for per-spawn variation (seeded from Enemy.phase). */
+const hash01 = (x: number): number => {
+  const v = Math.sin(x) * 43758.5453;
+  return v - Math.floor(v);
+};
+
+/** Hunch growth cluster anchor (local to torso, or scaleRoot for crawler), mirrored by flawSide. */
+const GROWTH_ANCHOR: Record<EnemyKind, [number, number, number]> = {
+  shambler: [0.11, 0.63, -0.11],
+  crawler: [0.08, 0.64, -0.2],
+  spitter: [0.13, 0.63, -0.16],
+  bloater: [0.16, 0.66, -0.28],
+  screamer: [0.11, 0.64, -0.09],
+  brute: [0.24, 0.72, -0.31],
+};
 
 export class EnemyManager {
   private readonly scene: THREE.Scene;
@@ -378,6 +400,17 @@ export class EnemyManager {
     chargeSprite.visible = false;
     group.add(chargeSprite);
 
+    // Seeded per-spawn variation: one signature flaw, tilt and side (no Math.random in builders).
+    const phase = rand(0, TAU);
+    const flawSeed = phase * 7.13;
+    let flawKind = Math.floor(hash01(flawSeed) * 5);
+    if (kind === 'crawler' && flawKind === 0) flawKind = 4; // dead arm would break the scuttle rig
+    const flawSide = hash01(flawSeed + 1.37) < 0.5 ? -1 : 1;
+    const tiltSign = hash01(flawSeed + 2.71) < 0.5 ? -1 : 1;
+    const flawTilt =
+      tiltSign *
+      (flawKind === 2 ? 0.16 + hash01(flawSeed + 4.19) * 0.08 : 0.05 + hash01(flawSeed + 4.19) * 0.03);
+
     const e: Enemy = {
       id: this.nextId++,
       kind,
@@ -416,7 +449,10 @@ export class EnemyManager {
       strafeT: rand(1.4, 3.0),
       gait: rand(0, TAU),
       lastStep: 0,
-      phase: rand(0, TAU),
+      phase,
+      flawKind,
+      flawSide,
+      flawTilt,
       speedMul,
       dmgMul,
       enraged: false,
@@ -449,6 +485,7 @@ export class EnemyManager {
         kind === 'brute' ? 1.9 : kind === 'bloater' ? 1.5 : kind === 'screamer' ? 1.12 : kind === 'spitter' ? 1.05 : 1.0,
         kind,
       );
+    this.applyVariation(e);
 
     this.enemies.push(e);
 
@@ -457,6 +494,47 @@ export class EnemyManager {
     this.effects.portal(portalPos, fxColor, kind === 'brute');
     this.audio.spawnPortal();
     return e;
+  }
+
+  /** Phase 3: per-spawn seeded scale jitter + flaw visuals (pose flaws read flawKind/flawSide/flawTilt). */
+  private applyVariation(e: Enemy): void {
+    const seed = e.phase * 7.13;
+    const jitter = 0.92 + hash01(seed + 5.23) * 0.16;
+    // Scale via scaleRoot only: e.group stays unit scale for yaw/position.
+    e.scaleRoot.scale.multiplyScalar(jitter);
+    e.modelScale *= jitter;
+    e.bodyY *= jitter;
+    e.bodyR *= jitter;
+    e.critY *= jitter;
+    e.critR *= jitter;
+    e.critFwd *= jitter;
+    e.radius *= jitter;
+    if (e.kind === 'crawler') {
+      // Crawler ember sprite is parented to the unscaled group: scale it with the body.
+      e.chargeSprite.position.multiplyScalar(jitter);
+      e.chargeSprite.scale.multiplyScalar(jitter);
+    }
+
+    const side = e.flawSide;
+    if (e.flawKind === 1) {
+      // Walkers scale handScale inside buildArm; crawler scales its hand group here.
+      if (e.kind === 'crawler') {
+        const arm = side < 0 ? e.parts.armL : e.parts.armR;
+        const hand = arm?.userData.hand as THREE.Object3D | undefined;
+        if (hand) hand.scale.multiplyScalar(1.4);
+      }
+    } else if (e.flawKind === 3) {
+      // Hunch growth cluster (3 meshes) on the flawed shoulder / upper back.
+      const parent = e.parts.torso ?? e.scaleRoot;
+      const [ax, ay, az] = GROWTH_ANCHOR[e.kind];
+      const x = ax * side;
+      const sc = 0.9 + hash01(seed + 8.1) * 0.25;
+      const K = this.kinds[e.kind];
+      this.mesh(parent, this.geo.spike!, this.bone, x, ay, az, -0.55, 0, side * 0.65, false).scale.set(0.7 * sc, 1.35 * sc, 0.5 * sc);
+      this.mesh(parent, this.geo.ball!, this.fungus, x - side * 0.04, ay + 0.03, az - 0.03, 0, 0, 0, false).scale.set(0.085 * sc, 0.09 * sc, 0.075 * sc);
+      this.mesh(parent, this.geo.knob!, K.accent, x + side * 0.06, ay - 0.02, az - 0.02, 0, 0, 0, false).scale.set(1.35 * sc, 1.2 * sc, 1.2 * sc);
+    }
+    e.group.updateMatrixWorld(true);
   }
 
   // ------------------------------------------------------------------ model builders
@@ -1062,6 +1140,7 @@ export class EnemyManager {
     const buildArm = (arm: THREE.Group, side: number, sleeve: boolean, thick: number, handScale: number): THREE.Group => {
       const longArm = heavy ? heavyArmLen : shambler || screamer ? 1.1 : bloater ? 0.84 : 1;
       if (screamer) handScale *= 1.18; // oversize clawed hands
+      if (e.flawKind === 1 && e.flawSide === side) handScale *= 1.45; // signature flaw: swollen hand
       put(arm, 'upperArm', sleeve ? cloth : skin, 0, -0.2 * longArm, 0, 0.02, 0, side * (heavy ? 0.1 : bloater ? 0.16 : 0.04), thick, longArm, thick);
       if (sleeve) {
         put(arm, 'rag', cloth, side * 0.02, -0.34 * longArm, 0.01, 0.1, 0.2, side * 0.15, 0.85, 0.45, 0.9, false);
