@@ -95,6 +95,9 @@ export interface Enemy {
   wanderT: number;
   gaitRate: number;
   moveBlend: number;
+  stareT: number;
+  sawPlayer: boolean;
+  grabT: number;
   fallDir: number;
   nextBleedT: number;
   bloodMesh?: THREE.Mesh;
@@ -473,6 +476,9 @@ export class EnemyManager {
       wanderT: 0,
       gaitRate: 0,
       moveBlend: 0,
+      stareT: 0,
+      sawPlayer: false,
+      grabT: 0,
       fallDir: 1,
       nextBleedT: 0,
     };
@@ -1781,6 +1787,8 @@ export class EnemyManager {
       if (e.state === 'active' && e.kind !== 'brute') {
         e.chargeT = 0;
         e.telegraph = 0;
+        e.grabT = 0;
+        e.stareT = 0;
       }
     }
     return hits;
@@ -1809,6 +1817,8 @@ export class EnemyManager {
     e.slamT = 0;
     e.dashWindT = 0;
     e.dashT = 0;
+    e.grabT = 0;
+    e.stareT = 0;
     e.telegraph = 0;
     e.chargeSprite.visible = false;
     // topple: most fall face-forward, headshots kick them onto their back
@@ -2063,6 +2073,24 @@ export class EnemyManager {
       const sightRange = blindWalker ? 0 : e.kind === 'brute' ? 32 : e.kind === 'bloater' ? 20 : e.kind === 'crawler' ? 22 : 28;
       const seesPlayer = !blindWalker && dist < sightRange && !segmentBlocked(e.pos.x, e.pos.z, px, pz);
 
+      // freeze-stare: non-blind kinds lock up and aim at the player the moment they spot them
+      const wasSeeing = e.sawPlayer;
+      e.sawPlayer = seesPlayer;
+      if (e.stareT > 0) e.stareT = Math.max(0, e.stareT - dt);
+      if (
+        !blindWalker &&
+        seesPlayer &&
+        !wasSeeing &&
+        e.stunnedTimer <= 0 &&
+        e.chargeT <= 0 &&
+        e.slamT <= 0 &&
+        e.dashWindT <= 0 &&
+        e.dashT <= 0 &&
+        e.grabT <= 0
+      ) {
+        e.stareT = 0.5 + Math.abs(Math.sin(e.phase * 5.1 + e.id * 0.7)) * 0.45;
+      }
+
       // blind clickers/shamblers hunt fresh noise, then wander quietly until another sound
       let moveTx = px;
       let moveTz = pz;
@@ -2122,6 +2150,8 @@ export class EnemyManager {
           e.chargeT = 0;
           e.slamT = 0;
           e.lungeT = 0;
+          e.grabT = 0;
+          e.stareT = 0;
           e.dashWindT = 0;
           e.dashT = 0;
           if (e.chargeSprite.visible) e.chargeSprite.visible = false;
@@ -2142,6 +2172,8 @@ export class EnemyManager {
         // stalker: out of sight and not close enough to pounce — lurk low and slow
         const hasLOS = !segmentBlocked(e.pos.x, e.pos.z, px, pz);
         const stalking = !hasLOS && dist > 3.5;
+        // freeze-stare: spotted the player — lock up and aim before resuming the hunt
+        const staring = seesPlayer && e.stareT > 0 && e.slamT <= 0 && e.chargeT <= 0;
         let vx = 0;
         let vz = 0;
         if (stalking) {
@@ -2151,6 +2183,8 @@ export class EnemyManager {
           const sp = 5.4 * speedMul * 0.25;
           vx = (blocked ? stX : nx) * sp;
           vz = (blocked ? stZ : nz) * sp;
+        } else if (staring) {
+          e.telegraph = 0;
         } else if (e.slamT > 0) {
           // committed lunge
           e.slamT -= dt;
@@ -2203,12 +2237,13 @@ export class EnemyManager {
         const cyc = elapsed * 11 + e.phase;
         const sw = Math.sin(cyc);
         e.group.position.set(e.pos.x, Math.sin(cyc * 2 + 0.5) * 0.022 * crawl + Math.sin(elapsed * 2.6 + e.phase) * 0.008 - (stalking ? 0.13 : 0) - e.telegraph * 0.04, e.pos.z);
-        const roll = Math.sin(elapsed * 3.1 + e.phase) * 0.05 + sw * 0.15 * (0.35 + 0.65 * crawl) + (e.slamT > 0 || stalking ? 0 : e.strafeDir * 0.2);
+        const roll = Math.sin(elapsed * 3.1 + e.phase) * 0.05 + sw * 0.15 * (0.35 + 0.65 * crawl) + (e.slamT > 0 || stalking || staring ? 0 : e.strafeDir * 0.2);
         setR(e.group, 'x', e.slamT > 0 ? -0.18 : stalking ? 0.08 : 0.02 + Math.sin(cyc * 2) * 0.025 * crawl, 10);
         setR(e.group, 'y', e.yaw + sw * 0.05 * crawl, 14);
         setR(e.group, 'z', roll, 10);
         const pulse = 1 + e.lungeT * 0.2 + e.telegraph * 0.08;
-        e.scaleRoot.scale.set(pulse, pulse * (stalking ? 0.9 : 1), pulse * (1 + e.lungeT * 0.16));
+        const baseScale = e.modelScale;
+        e.scaleRoot.scale.set(baseScale * pulse, baseScale * pulse * (stalking ? 0.9 : 1), baseScale * pulse * (1 + e.lungeT * 0.16));
         // scuttle limbs: long arms alternate pulls with opposite hind leg; wind-up coils, lunge thrusts
         const windup = e.chargeT > 0 ? e.telegraph : 0;
         const lunge = e.slamT > 0 ? 1 : 0;
@@ -2230,10 +2265,16 @@ export class EnemyManager {
           const hand = e.parts.armR.userData.hand as THREE.Object3D | undefined;
           if (hand) setR(hand, 'x', 1.19 - ax, 16);
         }
-        setR(e.parts.legR, 'x', legSwing + legPounce, 16);
-        setR(e.parts.legL, 'x', -legSwing + legPounce, 16);
-        setR(e.parts.kneeR, 'x', -(legSwing + legPounce) * 0.92 - Math.max(0, -sw) * 0.34 * crawl * (1 - lunge), 16);
-        setR(e.parts.kneeL, 'x', -(-legSwing + legPounce) * 0.92 - Math.max(0, sw) * 0.34 * crawl * (1 - lunge), 16);
+        const limping = e.flawKind === 4;
+        const badL = limping && e.flawSide < 0;
+        const badR = limping && e.flawSide > 0;
+        const legSwingR = legSwing * (badR ? 0.4 : 1);
+        const legSwingL = -legSwing * (badL ? 0.4 : 1);
+        const swLag = Math.sin(cyc - 0.55);
+        setR(e.parts.legR, 'x', legSwingR + legPounce, 16);
+        setR(e.parts.legL, 'x', legSwingL + legPounce, 16);
+        setR(e.parts.kneeR, 'x', -(legSwingR + legPounce) * 0.92 - Math.max(0, badR ? -swLag : -sw) * 0.34 * crawl * (1 - lunge) * (badR ? 0.5 : 1), 16);
+        setR(e.parts.kneeL, 'x', -(legSwingL + legPounce) * 0.92 - Math.max(0, badL ? swLag : sw) * 0.34 * crawl * (1 - lunge) * (badL ? 0.5 : 1), 16);
         // head hangs low and bobs with the scuttle, rears and gapes on wind-up and lunge
         if (e.parts.head) {
           e.parts.head.position.y = damp(
@@ -2244,8 +2285,8 @@ export class EnemyManager {
           );
           e.parts.head.position.z = damp(e.parts.head.position.z, 0.345 + lunge * 0.03, 12, dt);
           setR(e.parts.head, 'x', 0.1 + Math.sin(cyc * 2 + 0.6) * 0.08 * crawl + Math.sin(elapsed * 1.1 + e.phase) * 0.05 - windup * 0.28 - lunge * 0.2, 12);
-          setR(e.parts.head, 'y', Math.sin(elapsed * 1.3 + e.phase) * 0.11, 10);
-          setR(e.parts.head, 'z', Math.sin(elapsed * 1.9 + e.phase) * 0.08 - roll * 0.5, 12);
+          setR(e.parts.head, 'y', (staring ? clamp(tyaw, -0.5, 0.5) * 0.9 : Math.sin(elapsed * 1.3 + e.phase) * 0.11) + e.flawTilt * 0.35, 10);
+          setR(e.parts.head, 'z', Math.sin(elapsed * 1.9 + e.phase) * 0.08 - roll * 0.5 + e.flawTilt, 12);
         }
         if (e.parts.jaw) {
           const open = e.chargeT > 0 ? 0.3 + e.telegraph * 0.65 : e.slamT > 0 ? 0.8 : 0.3;
@@ -2254,7 +2295,7 @@ export class EnemyManager {
         if (e.chargeT > 0 || e.slamT > 0) {
           e.chargeSprite.visible = true;
           e.chargeMat.opacity = (0.45 + e.telegraph * 0.6) * 0.98;
-          e.chargeSprite.scale.setScalar(1.0 + e.telegraph * 0.95);
+          e.chargeSprite.scale.setScalar((1.0 + e.telegraph * 0.95) * e.modelScale);
         } else if (e.chargeSprite.visible) {
           e.chargeSprite.visible = false;
         }
@@ -2305,6 +2346,9 @@ export class EnemyManager {
       dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
       e.yaw += dyaw * Math.min(1, dt * (heavy ? 2.6 : spitter ? 5.5 : 4.5));
       e.group.rotation.y = e.yaw;
+      const staring = !blindWalker && e.stareT > 0;
+      // torso lags and counter-twists slightly against fast turns
+      const counterYaw = clamp(-dyaw * (heavy ? 2.6 : spitter ? 5.5 : 4.5) * 0.05, -0.16, 0.16);
 
       // movement
       const charging = e.chargeT > 0 || e.slamT > 0 || e.dashWindT > 0 || e.dashT > 0;
@@ -2327,6 +2371,11 @@ export class EnemyManager {
         const wStrafe = blocked ? 0.12 : strafeWeight;
         vx = ((blocked ? stX : nx) * wfwd + -nz * e.strafeDir * wStrafe) * baseSpeed * speedMul;
         vz = ((blocked ? stZ : nz) * wfwd + nx * e.strafeDir * wStrafe) * baseSpeed * speedMul;
+        if (staring) {
+          // freeze-stare: stand still while the head locks on
+          vx = 0;
+          vz = 0;
+        }
       }
       const dashing = heavy && e.dashT > 0;
       if (dashing) {
@@ -2362,12 +2411,22 @@ export class EnemyManager {
       e.gaitRate = damp(e.gaitRate, targetRate, 4, dt);
       e.gait += dt * e.gaitRate;
       const swing = Math.sin(e.gait) * (heavy ? 0.5 : 0.55) * gaitAmt;
+      const limpSide = e.flawKind === 4 ? (e.flawSide < 0 ? -1 : 1) : 0;
+      const badL = limpSide < 0;
+      const badR = limpSide > 0;
+      const limpRoll = -limpSide * 0.048 * gaitAmt;
       const legL = e.parts.legL!;
       const legR = e.parts.legR!;
-      setR(legL, 'x', swing * (shambler ? 0.9 : bloater ? 0.7 : heavy ? 1.1 : 1), 16);
-      setR(legR, 'x', -swing * (shambler ? 1.15 : bloater ? 0.8 : heavy ? 1.1 : 1), 16);
-      setR(e.parts.kneeL, 'x', (heavy ? 0.14 : 0) + Math.max(0, -Math.sin(e.gait)) * (heavy ? 0.82 : shambler ? 0.95 : 0.7) * gaitAmt, 16);
-      setR(e.parts.kneeR, 'x', (heavy ? 0.14 : 0) + Math.max(0, Math.sin(e.gait)) * (heavy ? 0.82 : shambler ? 0.98 : 0.7) * gaitAmt, 16);
+      const swingL = swing * (shambler ? 0.9 : bloater ? 0.7 : heavy ? 1.1 : 1);
+      const swingR = -swing * (shambler ? 1.15 : bloater ? 0.8 : heavy ? 1.1 : 1);
+      setR(legL, 'x', badL ? swingL * 0.4 : swingL, 16);
+      setR(legR, 'x', badR ? swingR * 0.4 : swingR, 16);
+      const kneeAmpL = heavy ? 0.82 : shambler ? 0.95 : 0.7;
+      const kneeAmpR = heavy ? 0.82 : shambler ? 0.98 : 0.7;
+      const liftL = Math.max(0, -Math.sin(e.gait - (badL ? 0.55 : 0))) * kneeAmpL * gaitAmt * (badL ? 0.5 : 1);
+      const liftR = Math.max(0, Math.sin(e.gait - (badR ? 0.55 : 0))) * kneeAmpR * gaitAmt * (badR ? 0.5 : 1);
+      setR(e.parts.kneeL, 'x', (heavy ? 0.14 : 0) + liftL, 16);
+      setR(e.parts.kneeR, 'x', (heavy ? 0.14 : 0) + liftR, 16);
 
       const breath = Math.sin(elapsed * 1.7 + e.phase) * 0.02;
       const bodyBob = Math.abs(Math.sin(e.gait)) * (heavy ? 0.095 : bloater ? 0.06 : shambler ? 0.075 : spitter ? 0.052 : 0.045) * gaitAmt;
@@ -2390,7 +2449,7 @@ export class EnemyManager {
               : 0,
         12,
       );
-      setR(model, 'z', Math.sin(e.gait) * (shambler ? 0.085 : bloater ? 0.115 : spitter ? 0.06 : heavy ? 0.055 : 0.032) * gaitAmt, 12);
+      setR(model, 'z', Math.sin(e.gait) * (shambler ? 0.085 : bloater ? 0.115 : spitter ? 0.06 : heavy ? 0.055 : 0.032) * gaitAmt + limpRoll, 12);
       if (bloater) model.position.x = damp(model.position.x, Math.sin(e.gait) * 0.06 * gaitAmt, 12, dt);
       if (e.parts.torso) {
         const torso = e.parts.torso;
@@ -2398,34 +2457,37 @@ export class EnemyManager {
           // top-heavy bloom sways with the slow deliberate shamble
           setR(torso, 'z', Math.sin(e.gait) * 0.085 * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.03, 12);
           setR(torso, 'x', 0.16 + Math.sin(e.gait) * 0.035 * gaitAmt + breath * 0.8, 12);
+          setR(torso, 'y', counterYaw, 8);
         } else if (bloater) {
           // waddle: belly mass lags the hip roll and jiggles with each step
           const jiggle = Math.sin(e.gait * 2 - 1.1) * gaitAmt;
           setR(torso, 'z', Math.sin(e.gait - 0.45) * 0.17 * gaitAmt + Math.sin(elapsed * 1.1 + e.phase) * 0.045, 10);
           setR(torso, 'x', 0.16 + Math.sin(e.gait - 0.9) * 0.05 * gaitAmt - jiggle * 0.02, 10);
+          setR(torso, 'y', counterYaw, 8);
           const pulse = 1 + Math.sin(e.gait * 2 - 0.6) * 0.035 * gaitAmt + breath * 1.2;
           torso.scale.set(pulse, 1 + (pulse - 1) * 0.35, pulse * (1 + Math.sin(e.gait * 2 - 0.9) * 0.02 * gaitAmt));
         } else {
           setR(torso, 'z', Math.sin(e.gait) * (heavy ? 0.065 : shambler ? 0.07 : 0.05) * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.015, 12);
-          if (shambler) setR(torso, 'y', -Math.sin(e.gait) * 0.14 * gaitAmt, 12);
+          if (shambler) setR(torso, 'y', -Math.sin(e.gait) * 0.14 * gaitAmt + counterYaw, 12);
+          else if (!screamer && !heavy) setR(torso, 'y', counterYaw, 8);
         }
         if (heavy) {
           // lurching stomp: shoulders roll and the chest heaves with each heavy step
           setR(torso, 'x', 0.22 + Math.sin(e.gait * 2 + 0.3) * 0.065 * gaitAmt + breath * 1.5, 10);
-          setR(torso, 'y', Math.sin(e.gait) * 0.09 * gaitAmt, 10);
+          setR(torso, 'y', Math.sin(e.gait) * 0.09 * gaitAmt + counterYaw, 10);
         }
       }
       if (screamer && e.parts.torso) {
         // tall shambling lurch: shoulders rock with the step, chest arches back through the scream wind-up
         const sway = Math.sin(e.gait) * gaitAmt;
-        setR(model, 'z', Math.sin(e.gait) * 0.06 * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.02, 12);
+        setR(model, 'z', Math.sin(e.gait) * 0.06 * gaitAmt + Math.sin(elapsed * 0.9 + e.phase) * 0.02 + limpRoll, 12);
         setR(
           e.parts.torso,
           'x',
           0.07 + Math.sin(elapsed * 1.4 + e.phase) * 0.03 + Math.sin(e.gait * 2 + 0.6) * 0.025 * gaitAmt - e.telegraph * 0.22,
           12,
         );
-        setR(e.parts.torso, 'y', sway * 0.09, 12);
+        setR(e.parts.torso, 'y', sway * 0.09 + counterYaw, 12);
         setR(e.parts.torso, 'z', Math.sin(e.gait) * 0.085 * gaitAmt + Math.sin(elapsed * 1.1 + e.phase) * 0.045, 12);
       }
 
@@ -2484,10 +2546,39 @@ export class EnemyManager {
         setR(armR, 'x', -0.38 - swing * 0.18 - e.armKick * 0.4 + breath * 0.6, 14);
         setR(armR, 'z', 0.3, 14);
       }
+      if (e.flawKind === 0) {
+        // dead arm flaw: one arm hangs limp while the other keeps animating
+        const deadArm = e.flawSide < 0 ? armL : armR;
+        const deadSide = e.flawSide < 0 ? -1 : 1;
+        setR(deadArm, 'x', 0.16 + breath * 0.5, 12);
+        setR(deadArm, 'z', deadSide * 0.12, 12);
+        const fore = deadArm.userData.fore as THREE.Object3D | undefined;
+        if (fore) {
+          setR(fore, 'x', -0.12, 10);
+          setR(fore, 'z', deadSide * 0.08, 10);
+        }
+      }
       if (e.slamT > 0) {
         // raise the left arm high before the slam
         const k = clamp(1 - e.slamT / 0.55, 0, 1);
         setR(armL, 'x', -0.1 - k * 2.4, 20);
+      }
+      if (e.grabT > 0) {
+        // two-arm grab wind-up: both arms rise overhead/forward as the ember builds
+        const raise = easeOutCubic(clamp(1 - e.grabT / 0.35, 0, 1));
+        setR(armL, 'x', -0.25 - raise * 2.15, 20);
+        setR(armL, 'z', -0.32 - raise * 0.2, 16);
+        setR(armR, 'x', -0.25 - raise * 2.15, 20);
+        setR(armR, 'z', 0.32 + raise * 0.2, 16);
+        for (const [arm, side] of [
+          [armL, -1],
+          [armR, 1],
+        ] as Array<[THREE.Object3D, number]>) {
+          const fore = arm.userData.fore as THREE.Object3D | undefined;
+          if (!fore) continue;
+          setR(fore, 'x', -0.35 - raise * 0.3, 16);
+          setR(fore, 'z', side * (0.35 - raise * 0.2), 16);
+        }
       }
       // head aims at the player; the blind clicker sweeps its head to listen instead
       const head = e.parts.head!;
@@ -2496,7 +2587,7 @@ export class EnemyManager {
         (screamer ? e.telegraph * 0.7 : 0) +
         (shambler || bloater ? 0.08 : spitter ? 0.06 : 0) +
         (heavy ? Math.sin(e.gait * 2 + 0.2) * 0.05 * gaitAmt : 0);
-      let headY = spitter && !seesPlayer ? Math.sin(elapsed * 1.25 + e.phase) * 0.82 : clamp(dyaw, -0.5, 0.5) * 0.5;
+      let headY = spitter && !seesPlayer ? Math.sin(elapsed * 1.25 + e.phase) * 0.82 : clamp(dyaw, -0.6, 0.6) * (staring ? 0.9 : 0.5);
       let headZ =
         Math.sin(elapsed * 1.4 + e.phase) * (heavy ? 0.05 : 0.09) +
         Math.sin(elapsed * 27 + e.phase * 3) * (Math.sin(elapsed * 0.8 + e.phase) > 0.86 ? 0.09 : 0.006);
@@ -2513,8 +2604,8 @@ export class EnemyManager {
         headZ += Math.sin(elapsed * 1.5 + e.phase * 1.3) * 0.07 + Math.sin(e.gait) * 0.05 * gaitAmt;
       }
       setR(head, 'x', headX, 10);
-      setR(head, 'y', headY, 10);
-      setR(head, 'z', headZ, 10);
+      setR(head, 'y', headY + e.flawTilt * 0.35, 10);
+      setR(head, 'z', headZ + e.flawTilt, 10);
       if (e.parts.jaw) {
         const baseJaw = heavy ? 0.4 : spitter ? 0.4 : screamer ? 0.52 : shambler ? 0.72 : 0.42;
         let jawX =
@@ -2546,14 +2637,47 @@ export class EnemyManager {
 
       // melee swipe / grab
       const meleeRange = heavy ? 3.6 : shambler ? 1.9 : 2.2;
-      if (dist < meleeRange && e.attackCd <= 0 && e.slamT <= 0) {
+      const dmgBase = heavy ? 18 : spitter ? 24 : screamer ? 18 : shambler ? 12 : bloater ? 15 : 12;
+      const grabber = shambler || screamer;
+      const inMelee = dist < meleeRange && e.attackCd <= 0 && e.slamT <= 0;
+      if (grabber) {
+        if (e.grabT > 0) {
+          // 0.35s two-arm raise wind-up: damage only lands if the player is still in reach and in front
+          e.grabT = Math.max(0, e.grabT - dt);
+          e.telegraph = clamp(1 - e.grabT / 0.35, 0, 1);
+          if (e.grabT <= 0) {
+            const facing = nx * Math.sin(e.yaw) + nz * Math.cos(e.yaw);
+            if (dist < meleeRange * 1.15 && facing > 0.3) {
+              e.attackCd = 1.15;
+              e.armKick = 1;
+              this.host.hurtPlayer(dmgBase * e.dmgMul, e.pos);
+              if (shambler && Math.random() < 0.5) this.audio.screech();
+              else this.audio.zap();
+              this.effects.flash(
+                this.tmpA.set(e.pos.x + nx * 1.0, 1.3 * e.modelScale, e.pos.z + nz * 1.0),
+                this.flashWarm,
+                1.1,
+                0.12,
+              );
+            } else {
+              // whiffed: player slipped out of reach or behind the grab, brief recovery
+              e.attackCd = 0.45;
+              e.armKick = 0.35;
+            }
+            e.telegraph = 0;
+          }
+        } else if (inMelee && !(screamer && (e.chargeT > 0 || e.telegraph > 0.02))) {
+          // begin the wind-up instead of hurting immediately
+          e.grabT = 0.35;
+          e.telegraph = 0;
+          e.armKick = 0.7;
+        }
+      } else if (inMelee) {
         e.attackCd = heavy ? 1.6 : spitter ? 1.3 : 1.15;
         e.armKick = 1;
-        // clickers have a deadly grab; shamblers also hit hard up close
-        const dmg = (heavy ? 18 : spitter ? 24 : screamer ? 18 : shambler ? 12 : bloater ? 15 : 12) * e.dmgMul;
-        this.host.hurtPlayer(dmg, e.pos);
-        if (shambler && Math.random() < 0.5) this.audio.screech();
-        else this.audio.zap();
+        // clickers have a deadly grab; the rest hit hard up close
+        this.host.hurtPlayer(dmgBase * e.dmgMul, e.pos);
+        this.audio.zap();
         this.effects.flash(
           this.tmpA.set(e.pos.x + nx * 1.0, 1.3 * e.modelScale, e.pos.z + nz * 1.0),
           heavy ? this.flashBlaze : spitter ? this.flashBlood : this.flashWarm,
@@ -2693,7 +2817,7 @@ export class EnemyManager {
               face: this.tmpB.set(px, 1.0, pz),
             });
           }
-        } else if (e.shootCd <= 0 && e.slamT <= 0) {
+        } else if (e.grabT <= 0 && e.shootCd <= 0 && e.slamT <= 0) {
           e.chargeT = 0.9;
           e.telegraph = 0;
           this.audio.waveStart();
