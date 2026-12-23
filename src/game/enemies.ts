@@ -1978,10 +1978,17 @@ export class EnemyManager {
           e.group.position.y = restY * ease;
           if (pool) pool.scale.setScalar(this.bloodPoolScale(e.kind) * (0.22 + 0.18 * ease));
         } else if (e.dyingT < LINGER) {
-          e.group.position.y = restY;
-          // hold the final lying pose even if a long frame skipped the fall
-          if (crawling) e.group.rotation.set(0, e.yaw, e.fallDir * (Math.PI / 2));
-          else e.group.rotation.set(e.fallDir * (Math.PI / 2), e.yaw, 0);
+          // hold the final lying pose even if a long frame skipped the fall,
+          // plus one brief deterministic post-fall twitch seeded by e.phase
+          const tw = e.dyingT - FALL;
+          const TWITCH = 0.5;
+          const twEnv = tw < TWITCH ? Math.min(1, tw / 0.05) * (1 - tw / TWITCH) ** 2 : 0;
+          const jx = Math.sin(tw * 38 + e.phase * 3.1) * 0.07 * twEnv;
+          const jz = Math.cos(tw * 53 + e.phase * 5.3) * 0.09 * twEnv;
+          const lift = Math.max(0, Math.sin(tw * 47 + e.phase * 7.7)) * 0.04 * twEnv;
+          e.group.position.y = restY + lift;
+          if (crawling) e.group.rotation.set(jx, e.yaw, e.fallDir * (Math.PI / 2) + jz);
+          else e.group.rotation.set(e.fallDir * (Math.PI / 2) + jx, e.yaw, jz);
           // lie on the deck while the crimson pool spreads and drips
           const grow = easeOutCubic(clamp((e.dyingT - FALL) / 3.4, 0, 1));
           if (pool) pool.scale.setScalar(this.bloodPoolScale(e.kind) * (0.4 + 0.6 * grow));
