@@ -43,7 +43,11 @@ in code. There are no servers, accounts, or external assets to download at runti
 | `M` | Mute |
 | `Esc` | Pause |
 
-A keyboard and mouse are required; pointer lock engages when a run starts.
+A keyboard and mouse work on desktop (pointer lock engages when a run starts).
+Phones/tablets automatically switch to touch controls: left stick to move
+(push forward to sprint), swipe anywhere to look, hold FIRE/AIM, and tap
+SWAP / SHOVE / RLD / DASH / JUMP / BREACH / PAUSE. Touch devices default to
+the Turbo render profile when no quality preference is saved.
 
 ## Quick start
 

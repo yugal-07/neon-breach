@@ -151,6 +151,13 @@ export class Game {
     stepT: 0,
   };
   private readonly keys = new Set<string>();
+  private touchMode = false;
+  private touchStickId: number | null = null;
+  private touchLookId: number | null = null;
+  private touchLookX = 0;
+  private touchLookY = 0;
+  private touchMoveX = 0;
+  private touchMoveY = 0;
   private firing = false;
   private aiming = false;
   private sprinting = false;
@@ -251,6 +258,7 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
+    this.touchMode = this.detectTouch();
     this.width = window.innerWidth;
     this.height = window.innerHeight;
 
@@ -412,6 +420,18 @@ export class Game {
       btnEndlessEnd: $('btn-endless-end'),
       menuQuality: $('menu-quality'),
       pauseQuality: $('pause-quality'),
+      touchUi: $('touch-ui'),
+      touchStick: $('touch-stick'),
+      touchKnob: $('touch-knob'),
+      touchFire: $('touch-fire'),
+      touchAim: $('touch-aim'),
+      touchDash: $('touch-dash'),
+      touchJump: $('touch-jump'),
+      touchReload: $('touch-reload'),
+      touchShove: $('touch-shove'),
+      touchSwap: $('touch-swap'),
+      touchUse: $('touch-use'),
+      touchPause: $('touch-pause'),
       pips,
     };
     this.mapCtx = this.el.minimap.getContext('2d')!;
@@ -456,6 +476,7 @@ export class Game {
 
       const q = localStorage.getItem(QUALITY_KEY) as QualityName | null;
       if (q && QUALITY[q]) this.quality = QUALITY[q];
+      else if (this.touchMode) this.quality = QUALITY.turbo;
       const s = Number(localStorage.getItem(SENS_KEY));
       if (Number.isFinite(s) && s >= 0.3 && s <= 2.5) this.sens = s;
       const rawMusic = localStorage.getItem(MUSIC_KEY);
@@ -483,6 +504,7 @@ export class Game {
     }
 
     this.el.menuBest.textContent = formatScore(Math.max(this.bestCampaign, this.bestEndless));
+    if (this.touchMode) this.enableTouchMode();
     this.setupSettingsUi();
     this.bindInput();
     this.updateContinueButton();
@@ -676,12 +698,227 @@ export class Game {
 
   // ================================================================== input
 
+  private detectTouch(): boolean {
+    try {
+      const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      const noHover = typeof window.matchMedia === 'function' && window.matchMedia('(hover: none)').matches;
+      return coarse || (navigator.maxTouchPoints > 0 && noHover);
+    } catch {
+      return false;
+    }
+  }
+
+  private enableTouchMode(): void {
+    this.touchMode = true;
+    document.body.classList.add('touch');
+    const note = document.querySelector('.lock-note div');
+    if (note) note.textContent = 'TOUCH CONTROLS // LEFT STICK MOVE · RIGHT SWIPE LOOK';
+  }
+
+  private resetTouchInput(): void {
+    this.touchStickId = null;
+    this.touchLookId = null;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    if (this.el?.touchKnob) this.el.touchKnob.style.transform = '';
+    if (this.el?.touchUi) {
+      this.el.touchUi.querySelectorAll('.touch-btn.active').forEach((b) => b.classList.remove('active'));
+    }
+  }
+
+  private applyLookDelta(mx: number, my: number, scale = 1): void {
+    const zoom = lerp(1, 0.6, this.weapon.adsAmount);
+    const k = WEAPON.BASE_SENS * this.sens * zoom * scale;
+    this.player.yaw -= mx * k;
+    const pitchSign = this.invertY ? -1 : 1;
+    this.player.pitch = clamp(this.player.pitch - my * k * pitchSign, -1.45, 1.45);
+    this.weapon.addSway(mx, my);
+  }
+
+  /** Combined keyboard + left-stick input; forward/strafe in [-1, 1], vector clamped to unit length. */
+  private moveInput(): { forward: number; strafe: number; magnitude: number } {
+    const k = this.keys;
+    let forward = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    let strafe = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    if (this.touchMode) {
+      forward += -this.touchMoveY;
+      strafe += this.touchMoveX;
+    }
+    const mag = Math.hypot(forward, strafe);
+    if (mag > 1) {
+      forward /= mag;
+      strafe /= mag;
+    }
+    return { forward, strafe, magnitude: Math.min(1, mag) };
+  }
+
+  private bindTouchInput(): void {
+    const el = this.el;
+    const canvas = this.canvas;
+
+    // Right-side / background swipe look. Buttons sit above the canvas so touches on them don't aim.
+    canvas.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+        if (!this.touchMode) this.enableTouchMode();
+        if (this.state !== 'playing' || this.touchLookId !== null) return;
+        e.preventDefault();
+        this.audio.unlock();
+        this.touchLookId = e.pointerId;
+        this.touchLookX = e.clientX;
+        this.touchLookY = e.clientY;
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+      },
+      { passive: false },
+    );
+    // Left virtual stick: push full deflection forward to sprint.
+    const updateStick = (e: PointerEvent) => {
+      const rect = el.touchStick.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const radius = Math.max(1, rect.width * 0.34);
+      let dx = e.clientX - cx;
+      let dy = e.clientY - cy;
+      const len = Math.hypot(dx, dy);
+      if (len > radius) {
+        dx = (dx / len) * radius;
+        dy = (dy / len) * radius;
+      }
+      this.touchMoveX = dx / radius;
+      this.touchMoveY = dy / radius;
+      el.touchKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    };
+    el.touchStick.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType === 'touch' && !this.touchMode) this.enableTouchMode();
+        if (this.state !== 'playing' || this.touchStickId !== null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.audio.unlock();
+        this.touchStickId = e.pointerId;
+        try {
+          el.touchStick.setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+        updateStick(e);
+      },
+      { passive: false },
+    );
+
+    // Window-level move/up so look, stick and held buttons keep working if capture is unsupported
+    // or the thumb slides off the control.
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerId === this.touchStickId) {
+          e.preventDefault();
+          updateStick(e);
+        } else if (e.pointerId === this.touchLookId && this.state === 'playing') {
+          e.preventDefault();
+          const dx = e.clientX - this.touchLookX;
+          const dy = e.clientY - this.touchLookY;
+          this.touchLookX = e.clientX;
+          this.touchLookY = e.clientY;
+          this.applyLookDelta(dx, dy, 2.2);
+        }
+      },
+      { passive: false },
+    );
+    const releasePointer = (e: PointerEvent) => {
+      if (e.pointerId === this.touchLookId) this.touchLookId = null;
+      if (e.pointerId === this.touchStickId) {
+        this.touchStickId = null;
+        this.touchMoveX = 0;
+        this.touchMoveY = 0;
+        el.touchKnob.style.transform = '';
+      }
+    };
+    window.addEventListener('pointerup', releasePointer);
+    window.addEventListener('pointercancel', releasePointer);
+
+    const holdBtn = (btn: HTMLElement, onDown: () => void, onUp?: () => void): void => {
+      let downId: number | null = null;
+      const release = (e?: PointerEvent) => {
+        if (downId === null || !btn.classList.contains('active')) return;
+        if (e && e.pointerId !== downId) return;
+        downId = null;
+        btn.classList.remove('active');
+        onUp?.();
+      };
+      btn.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (e.pointerType === 'touch' && !this.touchMode) this.enableTouchMode();
+          if (this.state !== 'playing') return;
+          e.preventDefault();
+          e.stopPropagation();
+          try {
+            btn.setPointerCapture(e.pointerId);
+          } catch {
+            /* ignore */
+          }
+          downId = e.pointerId;
+          btn.classList.add('active');
+          this.audio.unlock();
+          onDown();
+        },
+        { passive: false },
+      );
+      window.addEventListener('pointerup', release);
+      window.addEventListener('pointercancel', release);
+      btn.addEventListener('lostpointercapture', () => release());
+    };
+    const tapBtn = (btn: HTMLElement, fn: () => void): void => holdBtn(btn, fn);
+
+    holdBtn(
+      el.touchFire,
+      () => {
+        this.firing = true;
+        this.fireBuffer = 0.16;
+      },
+      () => {
+        this.firing = false;
+        this.fireBuffer = 0;
+      },
+    );
+    holdBtn(el.touchAim, () => (this.aiming = true), () => (this.aiming = false));
+    tapBtn(el.touchJump, () => {
+      if (this.state === 'playing') this.jumpBuffer = 0.13;
+    });
+    tapBtn(el.touchReload, () => {
+      if (this.state === 'playing') this.weapon.startReload();
+    });
+    tapBtn(el.touchDash, () => this.tryDash());
+    tapBtn(el.touchShove, () => this.tryMelee());
+    tapBtn(el.touchSwap, () => {
+      if (this.state !== 'playing') return;
+      const idx = WEAPON_ORDER.indexOf(this.activeWeapon);
+      this.switchWeapon(WEAPON_ORDER[(idx + 1) % WEAPON_ORDER.length]!);
+    });
+    tapBtn(el.touchUse, () => this.tryActivateBeacon());
+    tapBtn(el.touchPause, () => this.pauseGame());
+
+    el.upgradeChip.addEventListener('pointerdown', (e) => {
+      if (this.state !== 'playing' || this.upgradeCharges <= 0) return;
+      e.preventDefault();
+      this.audio.unlock();
+      this.showUpgradeDraft();
+    });
+  }
+
   private pointerActive(): boolean {
-    return this.freeMouse || document.pointerLockElement === this.canvas;
+    return this.freeMouse || this.touchMode || document.pointerLockElement === this.canvas;
   }
 
   private requestLock(): void {
-    if (this.freeMouse) return;
+    if (this.freeMouse || this.touchMode) return;
     try {
       const res = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
       if (res && typeof res.catch === 'function') {
@@ -696,17 +933,21 @@ export class Game {
 
   private bindInput(): void {
     window.addEventListener('resize', () => this.onResize());
+    this.bindTouchInput();
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state === 'playing' && !this.freeMouse) this.pauseGame();
+    });
 
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === this.canvas;
       if (locked) {
         if (this.state === 'paused') this.resumeInternal();
-      } else if (this.state === 'playing' && !this.freeMouse) {
+      } else if (this.state === 'playing' && !this.freeMouse && !this.touchMode) {
         this.pauseGame();
       }
     });
     document.addEventListener('pointerlockerror', () => {
-      if (this.state === 'playing' && !this.freeMouse) this.pauseGame();
+      if (this.state === 'playing' && !this.freeMouse && !this.touchMode) this.pauseGame();
     });
 
     window.addEventListener('keydown', (e) => {
@@ -753,10 +994,18 @@ export class Game {
     });
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.resetTouchInput();
       this.firing = false;
       this.fireBuffer = 0;
       this.aiming = false;
     });
+    document.addEventListener(
+      'gesturestart',
+      (e) => {
+        if (this.touchMode) e.preventDefault();
+      },
+      { passive: false },
+    );
     window.addEventListener(
       'wheel',
       (e) => {
@@ -769,19 +1018,14 @@ export class Game {
     );
 
     document.addEventListener('mousemove', (e) => {
-      if (this.state !== 'playing' || !this.pointerActive()) return;
+      if (this.state !== 'playing' || !this.pointerActive() || this.touchMode) return;
       const mx = e.movementX || 0;
       const my = e.movementY || 0;
-      const zoom = lerp(1, 0.6, this.weapon.adsAmount);
-      const k = WEAPON.BASE_SENS * this.sens * zoom;
-      this.player.yaw -= mx * k;
-      const pitchSign = this.invertY ? -1 : 1;
-      this.player.pitch = clamp(this.player.pitch - my * k * pitchSign, -1.45, 1.45);
-      this.weapon.addSway(mx, my);
+      this.applyLookDelta(mx, my, 1);
     });
 
     document.addEventListener('mousedown', (e) => {
-      if (this.state !== 'playing') return;
+      if (this.state !== 'playing' || this.touchMode) return;
       if (!this.pointerActive() && !this.freeMouse) return;
       if (e.button === 0) {
         this.firing = true;
@@ -855,6 +1099,7 @@ export class Game {
     el.waveNum.textContent = '00';
     el.waypoint.classList.add('hidden');
     el.interact.classList.add('hidden');
+    el.touchUse.classList.remove('show');
     this.resetDistricts(endless);
     if (!endless) {
       if (continueCampaign && this.savedProgress.length > 0) {
@@ -891,6 +1136,7 @@ export class Game {
     p.stepT = 0;
 
     this.keys.clear();
+    this.resetTouchInput();
     this.firing = false;
     this.aiming = false;
     this.sprinting = false;
@@ -986,13 +1232,14 @@ export class Game {
 
     this.state = 'playing';
     this.lastTime = performance.now();
-    if (!this.freeMouse) this.requestLock();
+    if (!this.freeMouse && !this.touchMode) this.requestLock();
   }
 
   private pauseGame(): void {
     if (this.state !== 'playing') return;
     this.state = 'paused';
     this.keys.clear();
+    this.resetTouchInput();
     this.firing = false;
     this.aiming = false;
     const el = this.el;
@@ -1018,7 +1265,7 @@ export class Game {
 
   private resumeFromUi(): void {
     if (this.state !== 'paused') return;
-    if (this.freeMouse) {
+    if (this.freeMouse || this.touchMode) {
       this.resumeInternal();
       return;
     }
@@ -1040,6 +1287,7 @@ export class Game {
     this.heartT = 0;
     this.state = 'menu';
     this.keys.clear();
+    this.resetTouchInput();
     this.firing = false;
     this.aiming = false;
     this.sprinting = false;
@@ -1065,6 +1313,7 @@ export class Game {
     el.btnUpgrade.classList.add('hidden');
     el.waypoint.classList.add('hidden');
     el.interact.classList.add('hidden');
+    el.touchUse.classList.remove('show');
     el.draft.classList.add('hidden');
     this.upgradeCharges = 0;
     el.hitDir.classList.remove('show');
@@ -1097,6 +1346,7 @@ export class Game {
     this.state = 'over';
     this.stats.time = this.runTime;
     this.keys.clear();
+    this.resetTouchInput();
     this.firing = false;
     this.aiming = false;
     this.supplyLife = 0;
@@ -1233,6 +1483,7 @@ export class Game {
     const el = this.el;
     this.state = 'draft';
     this.keys.clear();
+    this.resetTouchInput();
     this.firing = false;
     this.aiming = false;
     el.pause.classList.add('hidden');
@@ -1470,9 +1721,7 @@ export class Game {
   private tryDash(): void {
     if (this.state !== 'playing' || this.dashCd > 0) return;
     const p = this.player;
-    const k = this.keys;
-    const forward = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-    const strafe = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const { forward, strafe } = this.moveInput();
     const sin = Math.sin(p.yaw);
     const cos = Math.cos(p.yaw);
     let dx = -sin * forward + cos * strafe;
@@ -1655,8 +1904,7 @@ export class Game {
   private updatePlayer(dt: number): void {
     const p = this.player;
     const k = this.keys;
-    const forward = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-    const strafe = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const { forward, strafe, magnitude } = this.moveInput();
     const sin = Math.sin(p.yaw);
     const cos = Math.cos(p.yaw);
     let wx = -sin * forward + cos * strafe;
@@ -1671,7 +1919,7 @@ export class Game {
     this.meleeCd = Math.max(0, this.meleeCd - dt);
     this.invulnT = Math.max(0, this.invulnT - dt);
 
-    const shift = k.has('ShiftLeft') || k.has('ShiftRight');
+    const shift = k.has('ShiftLeft') || k.has('ShiftRight') || (this.touchMode && magnitude > 0.88 && forward > 0.45);
     const adsAmt = this.weapon.adsAmount;
     this.sprinting = shift && forward > 0 && wl > 0 && p.onGround && !this.aiming && !this.firing && this.dashT <= 0;
     let maxSpeed: number = this.sprinting ? PLAYER.SPRINT_SPEED : PLAYER.WALK_SPEED;
@@ -1775,8 +2023,8 @@ export class Game {
     cam.rotation.x = clamp(p.pitch + this.recoilPitch + shakeX, -1.52, 1.52);
     cam.rotation.y = p.yaw + this.recoilYaw + shakeY;
     cam.rotation.z = Math.sin(p.bobT) * 0.005 * moveFactor + shakeR;
-    // subtle camera roll from strafing
-    const right = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+    // subtle camera roll from strafing (keyboard or touch stick)
+    const right = this.moveInput().strafe;
     cam.rotation.z += -right * 0.008 * (1 - adsAmt);
     cam.updateMatrixWorld();
     void strafeBob;
@@ -2155,9 +2403,12 @@ export class Game {
       this.interactKey = ik;
       if (this.interactTarget >= 0) {
         el.interactName.textContent = `BREACH ${DISTRICTS[this.interactTarget]!.name}`;
+        el.touchUse.textContent = `BREACH ${DISTRICTS[this.interactTarget]!.name}`;
         el.interact.classList.remove('hidden');
+        el.touchUse.classList.add('show');
       } else {
         el.interact.classList.add('hidden');
+        el.touchUse.classList.remove('show');
       }
     }
 
@@ -2349,6 +2600,7 @@ export class Game {
       c.dash = dashK;
       el.dashFill.style.transform = `scaleX(${dashK})`;
       el.vitals.classList.toggle('dash-ready', dashK >= 0.99);
+      el.touchDash.classList.toggle('cooling', dashK < 0.99);
     }
 
     // overdrive buff chip

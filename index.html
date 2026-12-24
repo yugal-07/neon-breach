@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#070910" />
     <meta name="description" content="NEON BREACH — a minimal sketch-style open-world FPS. Breach five district beacons in Sector 09 and survive the outbreak." />
     <title>NEON BREACH — Sketch Open-World FPS</title>
@@ -102,6 +102,29 @@
         </div>
       </div>
 
+      <!-- ============================== TOUCH CONTROLS ============================== -->
+      <div id="touch-ui" class="touch-ui">
+        <div id="touch-stick" class="touch-stick" aria-label="Move">
+          <span id="touch-knob" class="touch-knob"></span>
+          <span class="touch-stick-hint">MOVE · PUSH FOR SPRINT</span>
+        </div>
+        <button id="touch-pause" class="touch-btn touch-pause" type="button" aria-label="Pause">PAUSE</button>
+        <button id="touch-use" class="touch-btn touch-use" type="button">BREACH</button>
+        <div class="touch-right">
+          <div class="touch-utilities">
+            <button id="touch-swap" class="touch-btn" type="button">SWAP</button>
+            <button id="touch-shove" class="touch-btn" type="button">SHOVE</button>
+            <button id="touch-reload" class="touch-btn" type="button">RLD</button>
+            <button id="touch-dash" class="touch-btn" type="button">DASH</button>
+            <button id="touch-jump" class="touch-btn" type="button">JUMP</button>
+          </div>
+          <div class="touch-main">
+            <button id="touch-aim" class="touch-btn touch-aim" type="button">AIM</button>
+            <button id="touch-fire" class="touch-btn touch-fire" type="button">FIRE</button>
+          </div>
+        </div>
+      </div>
+
       <!-- ============================== START MENU ============================== -->
       <section id="menu" class="overlay overlay-menu">
         <header class="menu-top">
@@ -172,7 +195,7 @@
         </div>
 
         <footer class="menu-bottom">
-          <div class="control-strip">
+          <div class="control-strip desktop-strip">
             <span><kbd>W A S D</kbd> MOVE</span>
             <span><kbd>SHIFT</kbd> SPRINT</span>
             <span><kbd>SPACE</kbd> JUMP</span>
@@ -184,6 +207,13 @@
             <span><kbd>F</kbd> SHOVE</span>
             <span><kbd>1 2 3</kbd> WEAPONS</span>
             <span><kbd>ESC</kbd> PAUSE</span>
+          </div>
+          <div class="control-strip touch-strip">
+            <span>LEFT STICK MOVE</span>
+            <span>RIGHT SWIPE LOOK</span>
+            <span>HOLD FIRE / AIM</span>
+            <span>DASH · JUMP · SHOVE · SWAP</span>
+            <span>TAP BREACH ON PROMPT</span>
           </div>
         </footer>
       </section>
