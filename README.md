@@ -1,6 +1,6 @@
 # NEON BREACH
 
-A sketch-style, open-world FPS set in Sector 09. Breach five district beacons,
+A sketch-style, open-world FPS game. Breach five district beacons,
 purge the infected, and survive the outbreak — ending with the Brute at Ground Zero.
 
 **Play online:** [yugal-07.github.io/neon-breach](https://yugal-07.github.io/neon-breach/)
