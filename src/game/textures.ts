@@ -185,21 +185,21 @@ export function createFloorTextures(): { map: THREE.CanvasTexture; roughnessMap:
 
 // ------------------------------------------------------------------ per-style wall material swatches
 
-/** Coloured-pencil palette for the distant skyline tile (RGB triples on dark warm ink). */
+/** Ink Night pigment palette (RGB triples): sumi, washi, indigo, vermilion, gold, moss, teal. */
 const P = {
-  ink: '38, 35, 31',
-  cream: '242, 234, 216',
-  teal: '63, 125, 131',
-  prussian: '62, 95, 133',
-  ochre: '187, 138, 69',
-  terracotta: '178, 92, 61',
-  rose: '169, 88, 104',
+  ink: '26, 23, 20',
+  cream: '241, 230, 204',
+  teal: '47, 133, 133',
+  prussian: '31, 78, 121',
+  ochre: '200, 150, 62',
+  terracotta: '200, 64, 42',
+  rose: '215, 142, 147',
 };
 
 const pc = (color: string, alpha = 1): string => `rgba(${color}, ${alpha})`;
 const TILE = 256;
-/** Deep shadow tone for recessed grooves and cracks. */
-const DARK = '8, 8, 10';
+/** Sumi shadow tone for recessed grooves and cracks. */
+const DARK = '26, 23, 20';
 
 /**
  * Wall swatch tones: near-neutral graphite / chalk greys.
@@ -211,12 +211,12 @@ const DARK = '8, 8, 10';
  * never as coloured patches that tile into window-like grids.
  */
 const W = {
-  chalk: '211, 209, 205',
-  light: '197, 196, 193',
-  line: '181, 181, 179',
-  cool: '172, 181, 188',
-  mid: '124, 124, 123',
-  dim: '88, 88, 87',
+  chalk: '246, 238, 218',
+  light: '241, 230, 204',
+  line: '26, 23, 20',
+  cool: '118, 138, 154',
+  mid: '150, 128, 100',
+  dim: '74, 62, 48',
 };
 
 /** Diagonal pencil hatching clipped to a rectangle. */
@@ -283,15 +283,20 @@ function speckle(
 
 /** Seamless dark neutral base for the wall swatches: periodic drift, faint graphite hatch, wrapped grain. */
 function swatchBase(ctx: CanvasRenderingContext2D, rng: () => number, base: [number, number, number]): void {
+  // Facade generators pass cool/dark bases; remap them onto a luminous washi sheet
+  // (the slight input differences become paper-stock variations).
+  const wr = Math.round(186 + base[0] * 0.45);
+  const wg = Math.round(164 + base[1] * 0.42);
+  const wb = Math.round(126 + base[2] * 0.4);
   for (let y = 0; y < TILE; y++) {
     const t = (y / TILE) * TAU;
     const k = Math.sin(t) * 3 + Math.sin(t * 2 + 0.4) * 1.2 + Math.sin(t * 3 + 1.1) * 1.3;
-    ctx.fillStyle = `rgb(${Math.round(base[0] + k)}, ${Math.round(base[1] + k)}, ${Math.round(base[2] + k)})`;
+    ctx.fillStyle = `rgb(${Math.round(wr + k)}, ${Math.round(wg + k)}, ${Math.round(wb + k)})`;
     ctx.fillRect(0, y, TILE, 1);
   }
-  hatchRect(ctx, rng, 0, 0, TILE, TILE, W.light, 0.15, 7.4, -1.12, 1.5);
-  hatchRect(ctx, rng, 0, 0, TILE, TILE, DARK, 0.34, 9, 0.9, 1.6);
-  speckle(ctx, rng, TILE, TILE, [W.light, W.mid, W.dim], 520, 0.1);
+  hatchRect(ctx, rng, 0, 0, TILE, TILE, W.light, 0.28, 7.4, -1.12, 1.5);
+  hatchRect(ctx, rng, 0, 0, TILE, TILE, DARK, 0.13, 9, 0.9, 1.6);
+  speckle(ctx, rng, TILE, TILE, [W.light, W.mid, W.dim], 420, 0.12);
 }
 
 /** Repeat a rect fill across tile edges whenever it overflows the 256 px swatch. */
@@ -886,9 +891,9 @@ function drawIndustrial(ctx: CanvasRenderingContext2D, rng: () => number): void 
   ctx.fillStyle = pc(DARK, 0.55);
   ctx.fillRect(sx - 4, sy + 3, sw + 8, sh + 5);
   const sg = ctx.createLinearGradient(sx, sy, sx + sw, sy + sh);
-  sg.addColorStop(0, 'rgb(92, 99, 106)');
-  sg.addColorStop(0.55, 'rgb(74, 80, 86)');
-  sg.addColorStop(1, 'rgb(56, 61, 66)');
+  sg.addColorStop(0, 'rgb(132, 146, 160)');
+  sg.addColorStop(0.55, 'rgb(106, 122, 140)');
+  sg.addColorStop(1, 'rgb(78, 96, 118)');
   ctx.fillStyle = sg;
   ctx.fillRect(sx, sy, sw, sh);
   hatchRect(ctx, rng, sx + 1, sy + 1, sw - 2, sh - 2, W.light, 0.46, 4.4, -1.05, 1.3);
@@ -1285,7 +1290,7 @@ function drawLoft(ctx: CanvasRenderingContext2D, rng: () => number): void {
 
   // Stone repair patches: low-contrast grey tone only, hatched and jointed (no bright rims or frames).
   const patch = (px: number, py: number, pw: number, ph: number): void => {
-    ctx.fillStyle = 'rgb(82, 80, 76)';
+    ctx.fillStyle = 'rgb(196, 178, 148)';
     ctx.fillRect(px, py, pw, ph);
     const g = ctx.createLinearGradient(px, py, px + pw, py + ph);
     g.addColorStop(0, pc(W.chalk, 0.16));
@@ -1359,10 +1364,10 @@ function addAbandonedDecay(ctx: CanvasRenderingContext2D, rng: () => number, sty
   const mossHeavy = style === 'apartment' || style === 'industrial' || style === 'loft' || style === 'shop' || style === 'deco';
   const sooty = style === 'industrial' || style === 'tower' || style === 'office' || style === 'loft';
   const rusty = style === 'industrial' || style === 'loft' || style === 'office' || style === 'tower' || style === 'shop';
-  const moss = '96, 136, 62';
-  const mossDark = '46, 70, 32';
-  const mossLight = '152, 178, 82';
-  const rust = '162, 82, 46';
+  const moss = '94, 123, 61';
+  const mossDark = '60, 82, 42';
+  const mossLight = '140, 160, 90';
+  const rust = '200, 64, 42';
 
   // Soot / damp washes.
   const sootCount = sooty ? 12 : 7;
@@ -1546,8 +1551,8 @@ export function createWindowTexture(): THREE.CanvasTexture {
   ctx.fillStyle = pc(W.dim, 0.9);
   ctx.fillRect(wx - 5, wy - 5, ww + 10, wh + 10);
   const g = ctx.createLinearGradient(0, wy, 0, wy + wh);
-  g.addColorStop(0, 'rgb(90, 120, 136)');
-  g.addColorStop(1, 'rgb(60, 84, 102)');
+  g.addColorStop(0, 'rgb(44, 70, 102)');
+  g.addColorStop(1, 'rgb(31, 78, 121)');
   ctx.fillStyle = g;
   ctx.fillRect(wx, wy, ww, wh);
   ctx.fillStyle = pc(W.light, 0.32);
@@ -1588,127 +1593,87 @@ export function createGlowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Center floor emblem decal. */
+/** Center floor emblem decal: brushed enso, seal and painted "09" on transparent canvas. */
 export function createEmblemTexture(): THREE.CanvasTexture {
   const s = 1024;
   const { canvas, ctx } = canvas2d(s, s);
   const c = s / 2;
   ctx.clearRect(0, 0, s, s);
   ctx.translate(c, c);
+  const ink = '#1A1714';
+  const indigo = '#2C4666';
+  const vermilion = '#C8402A';
+  const gold = '#C8963E';
+  const rng = makeRng(0x09e11b1e);
 
-  // Lifted palette hues so additive blending on the dark floor keeps them readable.
-  const teal = '#4a8b91';
-  const ochre = '#cc9850';
-  const terracotta = '#b8603f';
-  const cream = '#f2ead8';
+  // Brushed ensō: uneven width, slightly open ring, dry gaps.
+  const enso = (radius: number, width: number, color: string, startA: number, sweep: number, seedGap: number) => {
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 48; i++) {
+      const t0 = i / 48;
+      const t1 = (i + 1.6) / 48;
+      if (t0 > 1) break;
+      const a0 = startA + sweep * Math.min(t0, 1);
+      const a1 = startA + sweep * Math.min(t1, 1);
+      const w = width * (0.45 + 0.75 * Math.sin(Math.PI * Math.min(1, t0 * 1.05)) + 0.15 * rng());
+      if (Math.sin(t0 * 19 + seedGap) > 0.93) continue; // dry bristle gap
+      ctx.lineWidth = w;
+      ctx.globalAlpha = 0.72 + 0.28 * Math.sin(Math.PI * t0);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + (rng() - 0.5) * 4, a0, a1);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  };
+  enso(440, 16, ink, -Math.PI / 2 + 0.22, TAU - 0.42, 0.4);
+  enso(395, 7, indigo, -Math.PI / 2 - 0.4, TAU - 0.9, 2.1);
+  enso(330, 10, gold, 0.3, TAU - 0.8, 4.3);
 
-  // Outer ring: soft glow stroke + crisp core
-  ctx.strokeStyle = teal;
-  ctx.globalAlpha = 0.22;
-  ctx.lineWidth = 18;
-  ctx.beginPath();
-  ctx.arc(0, 0, 440, 0, TAU);
-  ctx.stroke();
-  ctx.globalAlpha = 0.9;
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.arc(0, 0, 440, 0, TAU);
-  ctx.stroke();
-
-  ctx.globalAlpha = 0.4;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(0, 0, 410, 0, TAU);
-  ctx.stroke();
-
-  // Bold segmented outer arcs
-  ctx.strokeStyle = ochre;
-  ctx.lineWidth = 26;
-  ctx.globalAlpha = 0.22;
-  for (let i = 0; i < 3; i++) {
-    const a0 = -Math.PI / 2 + i * (TAU / 3) + 0.1;
+  // Ink ticks around the outer ring.
+  ctx.strokeStyle = indigo;
+  ctx.lineCap = 'butt';
+  for (let i = 0; i < 48; i++) {
+    if (i % 4 === 0) continue;
+    const a = (i / 48) * TAU;
+    const r0 = 458;
+    const r1 = i % 4 === 2 ? 478 : 470;
+    ctx.lineWidth = 2.5 + rng() * 1.5;
     ctx.beginPath();
-    ctx.arc(0, 0, 375, a0, a0 + TAU / 3 - 0.2);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 0.95;
-  ctx.lineWidth = 14;
-  for (let i = 0; i < 3; i++) {
-    const a0 = -Math.PI / 2 + i * (TAU / 3) + 0.1;
-    ctx.beginPath();
-    ctx.arc(0, 0, 375, a0, a0 + TAU / 3 - 0.2);
-    ctx.stroke();
-  }
-
-  // Tick marks
-  ctx.strokeStyle = teal;
-  ctx.globalAlpha = 0.75;
-  ctx.lineWidth = 3;
-  for (let i = 0; i < 72; i++) {
-    const a = (i / 72) * TAU;
-    const long = i % 6 === 0;
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * (long ? 270 : 288), Math.sin(a) * (long ? 270 : 288));
-    ctx.lineTo(Math.cos(a) * 318, Math.sin(a) * 318);
+    ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+    ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
     ctx.stroke();
   }
 
-  // Inner tech ring
-  ctx.strokeStyle = ochre;
-  ctx.globalAlpha = 0.62;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(0, 0, 258, 0, TAU);
-  ctx.stroke();
-  ctx.strokeStyle = terracotta;
-  ctx.beginPath();
-  ctx.arc(0, 0, 205, 0, TAU);
-  ctx.stroke();
-
-  // Wedge cutouts
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.lineWidth = 26;
-  for (let i = 0; i < 4; i++) {
-    const a = Math.PI / 4 + (i * Math.PI) / 2;
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * 380, Math.sin(a) * 380);
-    ctx.lineTo(Math.cos(a) * 460, Math.sin(a) * 460);
-    ctx.stroke();
-  }
-  ctx.globalCompositeOperation = 'source-over';
-
-  // Big center text
+  // Painted "09" with a washi halo so it reads over the street.
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = teal;
-  ctx.font = '700 198px Rajdhani, sans-serif';
-  ctx.fillText('09', 4, -8);
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = 'rgba(242, 234, 216, 0.97)';
-  ctx.font = '700 190px Rajdhani, sans-serif';
-  ctx.fillText('09', 0, -12);
+  ctx.font = '700 230px Caveat, "Patrick Hand", sans-serif';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(241, 230, 204, 0.85)';
+  ctx.lineWidth = 22;
+  ctx.strokeText('09', 0, -10);
+  ctx.fillStyle = ink;
+  ctx.fillText('09', 0, -10);
 
-  ctx.fillStyle = ochre;
-  ctx.font = '400 32px "Share Tech Mono", monospace';
-  ctx.fillText('S E C T O R', 0, -128);
-  ctx.fillStyle = ochre;
-  ctx.fillText('B R E A C H   P O I N T', 0, 118);
+  ctx.fillStyle = indigo;
+  ctx.font = '400 34px "Share Tech Mono", monospace';
+  ctx.fillText('S E C T O R', 0, -160);
+  ctx.fillText('B R E A C H   P O I N T', 0, 150);
 
-  // Corner brackets
-  ctx.strokeStyle = teal;
-  ctx.globalAlpha = 0.85;
-  ctx.lineWidth = 8;
-  for (let i = 0; i < 4; i++) {
-    ctx.save();
-    ctx.rotate((i * Math.PI) / 2 + Math.PI / 4);
-    ctx.beginPath();
-    ctx.moveTo(455, 330);
-    ctx.lineTo(455, 395);
-    ctx.lineTo(390, 395);
-    ctx.stroke();
-    ctx.restore();
-  }
+  // Vermilion seal block.
+  ctx.save();
+  ctx.translate(250, 250);
+  ctx.rotate(0.06);
+  ctx.fillStyle = vermilion;
+  ctx.fillRect(-58, -58, 116, 116);
+  ctx.strokeStyle = '#F1E6CC';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(-42, -42, 84, 84);
+  ctx.fillStyle = '#F1E6CC';
+  ctx.font = '700 62px Caveat, "Patrick Hand", sans-serif';
+  ctx.fillText('九', 0, 4);
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1716,103 +1681,119 @@ export function createEmblemTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Billboard sign textures. Additive blending turns the dark ink background transparent. */
+/** Painted woodblock billboard signs: opaque washi board, sumi rules, pigment lettering. */
 export function createSignTexture(
   variant: 'sector' | 'city' | 'warning',
 ): THREE.CanvasTexture {
   const w = 1024;
   const h = 512;
   const { canvas, ctx } = canvas2d(w, h);
-  // Very dark warm ink: stays near-transparent under additive blending.
-  ctx.fillStyle = '#141210';
-  ctx.fillRect(0, 0, w, h);
-
-  // Lifted pencil hues so additive signs read against the night scene.
-  const teal = '#4f979d';
-  const ochre = '#d49d52';
-  const terracotta = '#c6603f';
-  const cream = '#f2ead8';
-  const acc = variant === 'warning' ? terracotta : variant === 'city' ? ochre : teal;
   const rng = makeRng(variant === 'sector' ? 7 : variant === 'city' ? 19 : 31);
 
-  // Scanlines & glitch bands
-  ctx.fillStyle = acc;
-  ctx.globalAlpha = 0.08;
-  for (let y = 0; y < h; y += 6) ctx.fillRect(0, y, w, 2);
-  ctx.globalAlpha = 0.16;
-  for (let i = 0; i < 7; i++) ctx.fillRect(rng() * w, rng() * h, 60 + rng() * 240, 4 + rng() * 8);
-  ctx.globalAlpha = 1;
+  // Washi board with soft fibre mottling.
+  ctx.fillStyle = '#E9DBB9';
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 18; i++) {
+    const x = rng() * w;
+    const y = rng() * h;
+    const r = 60 + rng() * 180;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const warm = rng() > 0.5;
+    g.addColorStop(0, warm ? 'rgba(248, 240, 221, 0.35)' : 'rgba(150, 132, 100, 0.18)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // Fibre flecks.
+  for (let i = 0; i < 260; i++) {
+    ctx.strokeStyle = rng() > 0.5 ? 'rgba(255, 248, 230, 0.22)' : 'rgba(92, 78, 58, 0.12)';
+    ctx.lineWidth = 0.7 + rng() * 1.2;
+    const x = rng() * w;
+    const y = rng() * h;
+    const a = rng() * Math.PI;
+    const l = 8 + rng() * 34;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+    ctx.stroke();
+  }
 
-  // Border
+  const ink = '#1A1714';
+  const indigo = '#2C4666';
+  const vermilion = '#C8402A';
+  const gold = '#C8963E';
+  const acc = variant === 'warning' ? vermilion : variant === 'city' ? gold : indigo;
+
+  // Sumi keyline border with brush-thick corners.
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 8;
+  ctx.strokeRect(20, 20, w - 40, h - 40);
   ctx.strokeStyle = acc;
-  ctx.lineWidth = 5;
-  ctx.strokeRect(22, 22, w - 44, h - 44);
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 4;
   ctx.strokeRect(38, 38, w - 76, h - 76);
-  // Corner notches
-  ctx.fillStyle = acc;
-  ctx.fillRect(22, 22, 70, 12);
-  ctx.fillRect(22, 22, 12, 70);
-  ctx.fillRect(w - 92, h - 34, 70, 12);
-  ctx.fillRect(w - 34, h - 92, 12, 70);
+  // Corner seals.
+  ctx.fillStyle = vermilion;
+  ctx.fillRect(58, 58, 34, 34);
+  ctx.fillRect(w - 92, h - 92, 34, 34);
 
   ctx.textBaseline = 'middle';
 
   if (variant === 'sector') {
-    ctx.fillStyle = teal;
+    ctx.fillStyle = indigo;
     ctx.font = '400 30px "Share Tech Mono", monospace';
     ctx.textAlign = 'left';
     ctx.fillText('// DISTRICT 09', 70, 108);
     ctx.textAlign = 'right';
     ctx.fillText('ORBITAL LINK: STABLE', w - 70, 108);
     ctx.textAlign = 'left';
-    ctx.fillStyle = cream;
-    ctx.font = '700 190px Rajdhani, sans-serif';
-    ctx.fillText('SECTOR 09', 62, 262);
-    ctx.fillStyle = ochre;
+    ctx.fillStyle = ink;
+    ctx.font = '700 208px Caveat, Rajdhani, sans-serif';
+    ctx.fillText('SECTOR 09', 56, 268);
+    ctx.fillStyle = vermilion;
     ctx.font = '700 62px Rajdhani, sans-serif';
-    ctx.fillText('BREACH PROTOCOL ACTIVE', 68, 392);
-    ctx.fillStyle = teal;
-    ctx.fillRect(68, 430, 580, 6);
-    ctx.fillRect(668, 430, 80, 6);
-    ctx.fillRect(768, 430, 24, 6);
+    ctx.fillText('BREACH PROTOCOL ACTIVE', 68, 400);
+    ctx.fillStyle = indigo;
+    ctx.fillRect(68, 440, 580, 7);
+    ctx.fillRect(668, 440, 80, 7);
+    ctx.fillRect(768, 440, 24, 7);
   } else if (variant === 'city') {
-    ctx.fillStyle = ochre;
+    ctx.fillStyle = indigo;
     ctx.font = '400 30px "Share Tech Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('NIGHT DISTRICT // 2089', 70, 108);
-    ctx.fillStyle = cream;
-    ctx.font = '700 236px Rajdhani, sans-serif';
-    ctx.fillText('NEON', 58, 262);
-    ctx.fillStyle = teal;
-    ctx.font = '700 132px Rajdhani, sans-serif';
+    ctx.fillText('NIGHT DISTRICT // 2089', 70, 104);
+    ctx.fillStyle = ink;
+    ctx.font = '700 250px Caveat, Rajdhani, sans-serif';
+    ctx.fillText('NEON', 58, 260);
+    ctx.fillStyle = vermilion;
+    ctx.font = '700 118px Rajdhani, sans-serif';
     ctx.fillText('NEVER SLEEPS', 66, 408);
-    ctx.fillStyle = ochre;
+    ctx.fillStyle = gold;
     for (let i = 0; i < 5; i++) ctx.fillRect(760 + i * 34, 360, 22, 62);
   } else {
-    ctx.fillStyle = acc;
+    ctx.fillStyle = vermilion;
     ctx.font = '400 32px "Share Tech Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('!! CONTAINMENT ALERT !!', 70, 108);
-    ctx.fillStyle = cream;
-    ctx.font = '700 172px Rajdhani, sans-serif';
-    ctx.fillText('DANGER', 62, 236);
-    ctx.fillStyle = acc;
-    ctx.font = '700 112px Rajdhani, sans-serif';
-    ctx.fillText('LIVE FIRE ZONE', 66, 350);
-    ctx.strokeStyle = acc;
-    ctx.lineWidth = 8;
+    ctx.fillText('!! CONTAINMENT ALERT !!', 70, 104);
+    ctx.fillStyle = ink;
+    ctx.font = '700 190px Caveat, Rajdhani, sans-serif';
+    ctx.fillText('DANGER', 58, 238);
+    ctx.fillStyle = vermilion;
+    ctx.font = '700 104px Rajdhani, sans-serif';
+    ctx.fillText('LIVE FIRE ZONE', 66, 360);
+    ctx.strokeStyle = vermilion;
+    ctx.lineWidth = 10;
     ctx.beginPath();
-    ctx.moveTo(840, 150);
-    ctx.lineTo(920, 290);
-    ctx.lineTo(760, 290);
+    ctx.moveTo(850, 140);
+    ctx.lineTo(932, 292);
+    ctx.lineTo(768, 292);
     ctx.closePath();
     ctx.stroke();
-    ctx.font = '700 104px Rajdhani, sans-serif';
+    ctx.font = '700 108px Rajdhani, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('!', 840, 255);
+    ctx.fillText('!', 850, 250);
     ctx.textAlign = 'left';
-    ctx.fillRect(66, 410, 840, 8);
+    ctx.fillStyle = ink;
+    ctx.fillRect(66, 420, 840, 9);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -1827,10 +1808,10 @@ export function createWarningTexture(): THREE.CanvasTexture {
   const h = 128;
   const { canvas, ctx } = canvas2d(w, h);
   ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = 'rgba(187, 138, 69, 0.88)';
+  ctx.fillStyle = 'rgba(200, 150, 62, 0.9)';
   ctx.fillRect(0, 0, w, h);
   for (let i = -2; i < 18; i++) {
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(38, 35, 31, 0.95)' : 'rgba(178, 92, 61, 0.92)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(26, 23, 20, 0.95)' : 'rgba(200, 64, 42, 0.92)';
     ctx.beginPath();
     ctx.moveTo(i * 40, h);
     ctx.lineTo(i * 40 + 20, h);
@@ -1858,11 +1839,11 @@ export function createCreepTexture(): THREE.CanvasTexture {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const INK = '18, 21, 11';
-  const DARK = '43, 52, 24';
-  const OLIVE = '82, 96, 44';
-  const OLIVE_MID = '106, 118, 56';
-  const PALE = '150, 156, 86';
+  const INK = '26, 23, 20';
+  const DARK = '52, 42, 44';
+  const OLIVE = '94, 123, 61';
+  const OLIVE_MID = '122, 142, 76';
+  const PALE = '200, 64, 42';
 
   const inBounds = (x: number, y: number): boolean => x > PAD && x < S - PAD && y > PAD && y < S - PAD;
 
@@ -2074,9 +2055,8 @@ export function createCreepTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Dark crimson blood pool decal: irregular overlapping lobes, thin run-off
- * streaks, wet glints and a dried rim, fading to zero alpha at the edges so it
- * sits on the deck without a hard cutout.
+ * Vermilion ink blot decal: irregular overlapping lobes, thin run-off streaks,
+ * dry-paper highlights and sumi flecks, fading to zero alpha at the edges.
  */
 export function createBloodTexture(): THREE.CanvasTexture {
   const S = 256;
@@ -2086,10 +2066,11 @@ export function createBloodTexture(): THREE.CanvasTexture {
   const cx = S / 2;
   const cy = S / 2;
 
-  const DEEP = '92, 9, 10';
-  const DARK = '146, 14, 14';
-  const MID = '196, 22, 18';
-  const WET = '246, 78, 58';
+  // Vermilion / sumi ink splat instead of photoreal blood.
+  const DEEP = '58, 22, 18';
+  const DARK = '120, 34, 24';
+  const MID = '200, 64, 42';
+  const WET = '236, 170, 120';
 
   const blob = (x: number, y: number, rx: number, ry: number, rot: number, color: string, alpha: number): void => {
     ctx.save();
@@ -2190,7 +2171,7 @@ export function createBloodTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Tileable wet asphalt for the open-city streets. */
+/** Tileable washi-stone street: pale paper-stone slabs with sumi joints and indigo wash. */
 export function createStreetTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
   const size = 512;
   const rng = makeRng(7331);
@@ -2198,103 +2179,88 @@ export function createStreetTextures(): { map: THREE.CanvasTexture; roughnessMap
   const rough = canvas2d(size, size);
   const a = albedo.ctx;
   const r = rough.ctx;
-  a.fillStyle = '#0f1218';
+  a.fillStyle = '#d6c6a3';
   a.fillRect(0, 0, size, size);
-  r.fillStyle = 'rgb(150,150,150)';
+  r.fillStyle = 'rgb(180,180,180)';
   r.fillRect(0, 0, size, size);
 
-  const flecks = ['242, 234, 216', '79, 151, 157', '204, 154, 86', '178, 92, 61'];
-
-  // Large worn patches
+  // Large soft washes: indigo in the hollows, warm washi highlights on worn stone.
   for (let i = 0; i < 26; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const rad = 24 + rng() * 90;
+    const rad = 30 + rng() * 100;
     const g = a.createRadialGradient(x, y, 0, x, y, rad);
-    const bright = rng() > 0.5;
-    g.addColorStop(0, bright ? 'rgba(63, 125, 131, 0.22)' : 'rgba(8, 9, 11, 0.38)');
+    g.addColorStop(0, rng() > 0.42 ? 'rgba(44, 70, 102, 0.11)' : 'rgba(248, 240, 221, 0.2)');
     g.addColorStop(1, 'rgba(0, 0, 0, 0)');
     a.fillStyle = g;
     a.beginPath();
     a.arc(x, y, rad, 0, TAU);
     a.fill();
+    // wrap the wash across tile edges
+    a.beginPath();
+    a.arc(x - size, y, rad, 0, TAU);
+    a.fill();
+    a.beginPath();
+    a.arc(x, y - size, rad, 0, TAU);
+    a.fill();
   }
 
-  // Fine aggregate grain
-  for (let i = 0; i < 9000; i++) {
+  // Stone slab joints (sumi ink rules, wrapped).
+  const cells = 4;
+  const cs = size / cells;
+  a.strokeStyle = 'rgba(26, 23, 20, 0.34)';
+  a.lineCap = 'round';
+  for (let i = 0; i < cells; i++) {
+    for (let pass = 0; pass < 2; pass++) {
+      a.lineWidth = 1.6 + rng() * 1.4;
+      const p = i * cs + (rng() - 0.5) * 3 + 2;
+      a.beginPath();
+      if (pass === 0) {
+        a.moveTo(0, p);
+        a.bezierCurveTo(cs, p + (rng() - 0.5) * 4, cs * 2, p + (rng() - 0.5) * 4, size, p);
+      } else {
+        a.moveTo(p, 0);
+        a.bezierCurveTo(p + (rng() - 0.5) * 4, cs, p + (rng() - 0.5) * 4, cs * 2, p, size);
+      }
+      a.stroke();
+    }
+  }
+
+  // Paper/stone grain.
+  for (let i = 0; i < 6000; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const s = 0.6 + rng() * 1.6;
-    a.fillStyle = rng() > 0.45
-      ? `rgba(${flecks[Math.floor(rng() * flecks.length)], 0.07})`
-      : 'rgba(8, 9, 11, 0.16)';
+    const s = 0.6 + rng() * 1.8;
+    const q = rng();
+    a.fillStyle =
+      q > 0.62
+        ? `rgba(250, 244, 228, ${0.06 + rng() * 0.1})`
+        : q > 0.28
+          ? `rgba(96, 82, 62, ${0.05 + rng() * 0.09})`
+          : `rgba(44, 70, 102, ${0.05 + rng() * 0.07})`;
     a.fillRect(x, y, s, s);
   }
 
-  // Tar seams / cracks
-  for (let i = 0; i < 14; i++) {
+  // Sumi cracks.
+  for (let i = 0; i < 12; i++) {
     let x = rng() * size;
     let y = rng() * size;
     let ang = rng() * TAU;
-    a.strokeStyle = 'rgba(10, 8, 7, 0.58)';
-    a.lineWidth = 1 + rng() * 1.6;
+    a.strokeStyle = 'rgba(26, 23, 20, 0.4)';
+    a.lineWidth = 0.8 + rng() * 1.4;
     a.beginPath();
     a.moveTo(x, y);
-    for (let k = 0; k < 6; k++) {
+    for (let k = 0; k < 5; k++) {
       ang += (rng() - 0.5) * 0.9;
-      x += Math.cos(ang) * (12 + rng() * 20);
-      y += Math.sin(ang) * (12 + rng() * 20);
+      x += Math.cos(ang) * (10 + rng() * 18);
+      y += Math.sin(ang) * (10 + rng() * 18);
       a.lineTo(x, y);
     }
     a.stroke();
   }
 
-  // Tyre sheen streaks (ochre + dusty teal + terracotta bounce)
-  for (let i = 0; i < 30; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const len = 50 + rng() * 130;
-    const ang = rng() > 0.5 ? 0 : Math.PI / 2;
-    const g = a.createLinearGradient(x, y, x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    const q = rng();
-    const sheen = q > 0.68 ? '204, 154, 86' : q > 0.34 ? '79, 151, 157' : '178, 92, 61';
-    g.addColorStop(0, `rgba(${sheen}, 0)`);
-    g.addColorStop(0.5, `rgba(${sheen}, 0.13)`);
-    g.addColorStop(1, `rgba(${sheen}, 0)`);
-    a.strokeStyle = g;
-    a.lineWidth = 1.5 + rng() * 2.5;
-    a.beginPath();
-    a.moveTo(x, y);
-    a.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    a.stroke();
-  }
-
-  // Puddles: smooth low-roughness blobs
-  for (let i = 0; i < 18; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const rad = 22 + rng() * 62;
-    const rx = rad;
-    const ry = rad * (0.5 + rng() * 0.4);
-    const rot = rng() * Math.PI;
-    const rg = r.createRadialGradient(x, y, rad * 0.12, x, y, rad);
-    rg.addColorStop(0, 'rgba(22, 22, 22, 0.94)');
-    rg.addColorStop(0.6, 'rgba(40, 40, 40, 0.6)');
-    rg.addColorStop(1, 'rgba(70, 70, 70, 0)');
-    r.fillStyle = rg;
-    r.beginPath();
-    r.ellipse(x, y, rx, ry, rot, 0, TAU);
-    r.fill();
-    const ag = a.createRadialGradient(x, y, rad * 0.08, x, y, rad);
-    ag.addColorStop(0, 'rgba(6, 8, 12, 0.56)');
-    ag.addColorStop(1, 'rgba(6, 8, 12, 0)');
-    a.fillStyle = ag;
-    a.beginPath();
-    a.ellipse(x, y, rx, ry, rot, 0, TAU);
-    a.fill();
-  }
-
   const map = toTexture(albedo.canvas, true);
+  map.repeat.set(1, 1);
   const roughnessMap = toTexture(rough.canvas, false);
   return { map, roughnessMap };
 }

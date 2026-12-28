@@ -8,11 +8,19 @@ const ANIME_VERT = /* glsl */ `
   }
 `;
 
+/**
+ * Washi + sumi ink printing pass.
+ *
+ * The scene is rendered linear HDR into an offscreen target, then converted to
+ * display sRGB, tinted onto warm washi, and overprinted with sumi contours
+ * extracted from depth and luminance. Flat scene colours are preserved; there
+ * is no palette flood, scanline, flicker, film grain or dark vignette.
+ */
 const ANIME_FRAG = /* glsl */ `
   uniform sampler2D tColor;
   uniform sampler2D tDepth;
   uniform sampler2D tNoise;
-  uniform sampler2D tPalette;
+  uniform sampler2D tPaper;
   uniform vec2 uRes;
   uniform float uNear;
   uniform float uFar;
@@ -21,11 +29,11 @@ const ANIME_FRAG = /* glsl */ `
   uniform float uDread;
   varying vec2 vUv;
 
-  // Cold night paper, bone chalk lines and dried-blood ink.
-  const vec3 PAPER = vec3(0.030, 0.036, 0.050);
-  const vec3 DEEP_SHADE = vec3(0.006, 0.008, 0.013);
-  const vec3 INK = vec3(0.72, 0.74, 0.68);
-  const vec3 BLOOD = vec3(0.40, 0.025, 0.018);
+  // Display-space pigments (washi, sumi, indigo, vermilion).
+  const vec3 PAPER = vec3(0.945, 0.902, 0.800);
+  const vec3 INK = vec3(0.102, 0.090, 0.078);
+  const vec3 INDIGO = vec3(0.173, 0.275, 0.400);
+  const vec3 VERMILION = vec3(0.784, 0.251, 0.165);
   const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
   float linearDepth(float d) {
@@ -33,23 +41,11 @@ const ANIME_FRAG = /* glsl */ `
     return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
   }
 
-  // 1D hue ramp of the curated coloured-pencil palette (baked in TS).
-  vec3 palette(float h) {
-    return texture2D(tPalette, vec2(fract(h), 0.5)).rgb;
-  }
-
-  vec3 hueSatVal(vec3 c) {
-    float mx = max(c.r, max(c.g, c.b));
-    float mn = min(c.r, min(c.g, c.b));
-    float d = mx - mn;
-    float h = 0.0;
-    if (d > 1e-4) {
-      if (mx == c.r) h = (c.g - c.b) / d;
-      else if (mx == c.g) h = (c.b - c.r) / d + 2.0;
-      else h = (c.r - c.g) / d + 4.0;
-      h = fract(h / 6.0);
-    }
-    return vec3(h, d / max(mx, 1e-4), mx);
+  vec3 lin2srgb(vec3 c) {
+    c = max(c, 0.0);
+    vec3 lo = c * 12.92;
+    vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+    return mix(lo, hi, step(vec3(0.0031308), c));
   }
 
   float maxComp(vec3 v) {
@@ -61,22 +57,23 @@ const ANIME_FRAG = /* glsl */ `
     float aspect = uRes.x / max(uRes.y, 1.0);
     vec2 p = vUv * vec2(aspect, 1.0);
 
-    // ---- cached noise taps (cheap, no procedural hashing)
+    // Cached noise: R low blobs, G medium pressure, B fine tooth, A second blob.
     vec4 nLow = texture2D(tNoise, p * 0.72 + vec2(0.13, 0.57));
     vec4 nMid = texture2D(tNoise, p * 2.30 + vec2(0.61, 0.29));
     vec4 nFine = texture2D(tNoise, p * 7.50 + vec2(0.83, 0.11));
 
-    // Static hand-drawn wobble: edges are sampled on a gently displaced grid.
-    vec2 wob = ((nLow.a - 0.5) * 2.0 + (nMid.g - 0.5) * 1.3) / uRes * (1.0 + uDread * 0.85);
+    // Gentle hand-drawn wobble; dread makes the line shakier.
+    float wobble = 1.0 + uDread * 1.2;
+    vec2 wob = ((nLow.a - 0.5) * 2.0 + (nMid.g - 0.5) * 1.2) / uRes * wobble;
     vec2 euv = vUv + wob;
-    vec2 o = 1.5 / uRes;
+    vec2 o = (1.6 + uDread * 0.7) / uRes;
 
-    // ---- 5 colour + 5 depth taps (scene is linear HDR)
-    vec3 cC = max(texture2D(tColor, euv).rgb, 0.0) * uExposure;
-    vec3 cL = max(texture2D(tColor, euv - vec2(o.x, 0.0)).rgb, 0.0) * uExposure;
-    vec3 cR = max(texture2D(tColor, euv + vec2(o.x, 0.0)).rgb, 0.0) * uExposure;
-    vec3 cU = max(texture2D(tColor, euv + vec2(0.0, o.y)).rgb, 0.0) * uExposure;
-    vec3 cD = max(texture2D(tColor, euv - vec2(0.0, o.y)).rgb, 0.0) * uExposure;
+    // 5 colour + 5 depth taps.
+    vec3 cC = lin2srgb(texture2D(tColor, euv).rgb * uExposure);
+    vec3 cL = lin2srgb(texture2D(tColor, euv - vec2(o.x, 0.0)).rgb * uExposure);
+    vec3 cR = lin2srgb(texture2D(tColor, euv + vec2(o.x, 0.0)).rgb * uExposure);
+    vec3 cU = lin2srgb(texture2D(tColor, euv + vec2(0.0, o.y)).rgb * uExposure);
+    vec3 cD = lin2srgb(texture2D(tColor, euv - vec2(0.0, o.y)).rgb * uExposure);
 
     float dC = linearDepth(texture2D(tDepth, euv).r);
     float dL = linearDepth(texture2D(tDepth, euv - vec2(o.x, 0.0)).r);
@@ -84,83 +81,62 @@ const ANIME_FRAG = /* glsl */ `
     float dU = linearDepth(texture2D(tDepth, euv + vec2(0.0, o.y)).r);
     float dD = linearDepth(texture2D(tDepth, euv - vec2(0.0, o.y)).r);
 
-    // ---- edges: depth silhouettes + tone-compressed luminance & chroma steps
-    float rel = (abs(dL - dC) + abs(dR - dC) + abs(dU - dC) + abs(dD - dC)) / (4.0 * max(dC, 0.3));
-    float depthEdge = smoothstep(0.035, 0.14, rel) * (1.0 - smoothstep(320.0, 620.0, dC));
+    // ---- scene colour: keep flat pigments, tint onto washi, lift blacks to indigo
+    vec3 col = cC;
+    vec3 warm = mix(vec3(1.0), PAPER * 1.09, 0.72);
+    col *= warm;
 
-    vec3 sC = cC / (1.0 + cC);
-    vec3 sL = cL / (1.0 + cL);
-    vec3 sR = cR / (1.0 + cR);
-    vec3 sU = cU / (1.0 + cU);
-    vec3 sD = cD / (1.0 + cD);
-    // Centre-to-neighbour steps: luminance catches tonal marks, the luminance-free
-    // residual catches hue-only changes (coloured frames, trim, doors) at equal brightness,
-    // and comparing against the centre keeps thin texture lines continuous.
-    vec3 eL = sC - sL;
-    vec3 eR = sC - sR;
-    vec3 eU = sC - sU;
-    vec3 eD = sC - sD;
+    float l0 = dot(col, LUMA);
+    float shade = 1.0 - smoothstep(0.02, 0.26, l0);
+    col = mix(col, col * 0.72 + INDIGO * 0.28, shade * 0.35);
+
+    // ---- washi substrate: mottled fibre field fixed to the screen
+    vec3 paper = texture2D(tPaper, p * 1.32 + vec2(0.07, 0.03)).rgb;
+    float fibre = dot(paper, vec3(0.333));
+    col *= 0.83 + 0.25 * fibre;
+    float bright = smoothstep(0.48, 0.95, dot(col, LUMA));
+    col += (fibre - 0.72) * PAPER * 0.22 * bright;
+
+    // ---- contour extraction: depth silhouettes + luminance/chroma steps
+    float rel = (abs(dL - dC) + abs(dR - dC) + abs(dU - dC) + abs(dD - dC)) / (4.0 * max(dC, 0.3));
+    float depthEdge = smoothstep(0.026, 0.09, rel) * (1.0 - smoothstep(260.0, 520.0, dC));
+
+    vec3 eL = cC - cL;
+    vec3 eR = cC - cR;
+    vec3 eU = cC - cU;
+    vec3 eD = cC - cD;
     float lumaEdge = max(max(abs(dot(eL, LUMA)), abs(dot(eR, LUMA))), max(abs(dot(eU, LUMA)), abs(dot(eD, LUMA))));
     float chromaEdge = max(
       max(maxComp(eL - dot(eL, LUMA)), maxComp(eR - dot(eR, LUMA))),
       max(maxComp(eU - dot(eU, LUMA)), maxComp(eD - dot(eD, LUMA)))
     );
-    float edgeGain = 0.82 + 0.36 * nMid.r;
-    float lumaLine = smoothstep(0.065, 0.19, lumaEdge * edgeGain);
-    float chromaLine = smoothstep(0.050, 0.15, chromaEdge * edgeGain);
-    float lineEdge = max(lumaLine, chromaLine * 0.90);
+    float edgeGain = 0.86 + 0.34 * nMid.r;
+    float lumaLine = smoothstep(0.105, 0.27, lumaEdge * edgeGain);
+    float chromaLine = smoothstep(0.12, 0.34, chromaEdge * edgeGain) * 0.72;
 
-    // The sky sphere is pinned to the far plane (~uFar); distant skyline sits < 260.
-    float skyMask = smoothstep(480.0, 820.0, dC);
+    // Sky sphere is pinned to the far plane; keep its paper/motifs free of ink edges.
+    float skyMask = smoothstep(420.0, 700.0, dC);
     float ground = 1.0 - skyMask;
+    float edge = max(depthEdge, max(lumaLine, chromaLine) * ground);
 
-    float mx = max(cC.r, max(cC.g, cC.b));
-    float l = mx / (1.0 + mx);
-    vec3 hsv = hueSatVal(cC);
-    vec3 hueCol = palette(hsv.x);
+    // Brush pressure: varied width and dry-bristle gaps, never a uniform vector line.
+    float pressure = 0.55 + 0.45 * smoothstep(0.20, 0.80, nMid.g);
+    edge *= 0.70 + 0.42 * pressure;
+    float dry = smoothstep(0.18, 0.44, nFine.g * 0.62 + nMid.b * 0.38);
+    edge *= mix(0.48, 1.0, dry);
+    edge = clamp(edge, 0.0, 0.96);
 
-    float pressure = 0.55 + 0.45 * smoothstep(0.20, 0.78, nMid.g);
-    float edge = clamp(max(depthEdge, lineEdge * 0.82 * (1.0 - skyMask * 0.75)), 0.0, 1.0);
-    edge *= 0.78 + 0.22 * pressure;
+    col = mix(col, INK, edge);
 
-    // ---- night paper with grain only (no low-frequency colour blobs)
-    float tooth = clamp(nFine.b * 0.62 + nMid.b * 0.38, 0.0, 1.0);
-    float grain = (nFine.b - 0.5) * (0.045 + 0.085 * uDread) + (nMid.b - 0.5) * 0.018;
-    vec3 col = PAPER * (1.0 + grain * 1.6);
+    // ---- corruption: vermilion ink bleeding in from blotches/edges, never darkening
+    float blot = smoothstep(0.50, 0.82, nLow.r * 0.55 + nMid.r * 0.35 + 0.14);
+    float rim = smoothstep(0.34, 0.74, length((vUv - 0.5) * vec2(1.05, 1.12)));
+    float corrupt = blot * (0.28 + 0.72 * rim) * smoothstep(0.0, 0.35, uDread);
+    col = mix(col, VERMILION, clamp(corrupt * (0.45 + 0.4 * uDread), 0.0, 0.55));
 
-    // ---- deep ink shadow + moonlit graphite wash on lit surfaces
-    float shade = (1.0 - smoothstep(0.02, 0.22, l)) * ground;
-    col = mix(col, DEEP_SHADE, clamp(shade * 0.5 * (0.75 + 0.25 * tooth), 0.0, 0.5));
-    float lit = smoothstep(0.03, 0.2, l) * ground;
-    col = mix(col, vec3(0.34, 0.36, 0.38), lit * (0.58 + 0.14 * tooth + 0.05 * uDread));
-
-    // ---- spectral coloured-pencil marks (windows, signs, flesh, weapons)
-    float hueW = smoothstep(0.24, 0.52, hsv.y) * smoothstep(0.06, 0.22, l);
-    float neon = hueW * smoothstep(0.07, 0.26, l) * ground;
-    col = mix(col, hueCol * (0.92 + 0.08 * tooth), neon * (0.84 + 0.14 * tooth));
-    col += hueCol * neon * 0.06;
-    col = mix(col, vec3(0.88, 0.88, 0.82), smoothstep(0.68, 0.94, l) * neon * 0.24);
-
-    // ---- night sky: moon, stars, drifting clouds and blood horizon from the sky shader
-    vec3 skyTone = 1.0 - exp(-cC * 2.05);
-    col = mix(col, skyTone, skyMask);
-
-    // ---- bone-chalk ink outlines (pressure variation keeps them hand-drawn)
-    col = mix(col, INK, clamp(edge * (0.74 + 0.3 * pressure + 0.08 * uDread), 0.0, 0.95));
-
-    // ---- heavy film grain, scanlines and dread flicker
-    float lightMask = 1.0 - smoothstep(0.12, 0.48, l);
-    col += vec3(grain) * (0.5 + 1.9 * lightMask);
-    float scan = 0.5 + 0.5 * sin(vUv.y * uRes.y * 1.55 + uTime * 1.4);
-    col *= 0.965 + 0.045 * scan;
-    float flick = step(0.991, fract(sin(floor(uTime * 11.0) * 78.233) * 43758.5453));
-    col *= 1.0 - flick * (0.10 + 0.22 * uDread);
-
-    // ---- blood-dark vignette closing in with dread
-    vec2 q = vUv - 0.5;
-    float vig = smoothstep(0.30, 0.98, length(q * vec2(1.05, 1.24)) * (1.25 + 0.28 * uDread));
-    col = mix(col, BLOOD * 0.5, vig * (0.28 + 0.3 * uDread));
-    col *= mix(vec3(1.0), vec3(0.06, 0.065, 0.085), vig * (0.86 + 0.1 * uDread));
+    // ---- aged-paper edge, warm rather than dark
+    float vig = smoothstep(0.50, 1.06, length((vUv - 0.5) * vec2(1.06, 1.18)));
+    col *= mix(vec3(1.0), vec3(0.90, 0.85, 0.77), vig * 0.55);
 
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   }
@@ -217,7 +193,6 @@ function periodicNoise(size: number, cells: number, octaves: number, seed: numbe
 }
 
 const NOISE_SIZE = 256;
-const PALETTE_SIZE = 128;
 
 /** R: slow region blobs, G: medium pressure/breaks, B: fine tooth, A: second region noise. */
 function createNoiseTexture(): THREE.DataTexture {
@@ -245,56 +220,92 @@ function createNoiseTexture(): THREE.DataTexture {
 }
 
 /**
- * Cyclic hue ramp of the spectral coloured pencils (blood red, ember, bilious
- * green, spectral teal, cold cyan, phthalo, violet, bruised magenta) in display sRGB.
+ * Tileable washi fibre tile. Stored as raw display values (NoColorSpace): a
+ * warm mid-tone ground with long light/dark fibres and soft mottling, so the
+ * post shader can multiply it over the scene without hue shifts.
  */
-function createPaletteTexture(): THREE.DataTexture {
-  const stops: Array<[number, [number, number, number]]> = [
-    [-10, [255, 74, 66]], // blood red
-    [16, [255, 122, 64]], // ember
-    [38, [247, 190, 84]], // sickly ochre
-    [78, [148, 210, 86]], // bilious green
-    [140, [78, 208, 170]], // spectral teal-green
-    [190, [64, 172, 214]], // cold cyan
-    [232, [96, 112, 222]], // phthalo blue
-    [280, [152, 94, 214]], // violet
-    [320, [232, 84, 168]], // bruised magenta
-    [350, [255, 74, 66]], // blood red
-    [376, [255, 122, 64]],
-  ];
-  const data = new Uint8Array(PALETTE_SIZE * 4);
-  for (let i = 0; i < PALETTE_SIZE; i++) {
-    const deg = (i / PALETTE_SIZE) * 360;
-    let k = 0;
-    while (k < stops.length - 2 && deg > stops[k + 1]![0]) k++;
-    const [d0, c0] = stops[k]!;
-    const [d1, c1] = stops[k + 1]!;
-    const t = Math.max(0, Math.min(1, (deg - d0) / (d1 - d0)));
-    for (let c = 0; c < 3; c++) data[i * 4 + c] = Math.round(c0[c]! + (c1[c]! - c0[c]!) * t);
-    data[i * 4 + 3] = 255;
+function createPaperTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = mulberry32(0x9e3779b9);
+
+  ctx.fillStyle = '#c9bda6';
+  ctx.fillRect(0, 0, size, size);
+
+  // Soft mottling: wrap by drawing each blob at its 3x3 periodic neighbours.
+  const blob = (x: number, y: number, r: number, color: string) => {
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        g.addColorStop(0, color);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+      }
+    }
+  };
+  for (let i = 0; i < 22; i++) {
+    const light = rng() > 0.45;
+    blob(rng() * size, rng() * size, 50 + rng() * 110, light ? 'rgba(250,242,222,0.10)' : 'rgba(92,78,58,0.08)');
   }
-  const tex = new THREE.DataTexture(data, PALETTE_SIZE, 1, THREE.RGBAFormat);
+
+  // Long mulberry fibres.
+  for (let i = 0; i < 1300; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const len = 14 + rng() * 72;
+    const ang = rng() * Math.PI * 2;
+    const bend = (rng() - 0.5) * 0.9;
+    const light = rng() > 0.36;
+    ctx.strokeStyle = light ? `rgba(255,248,230,${0.10 + rng() * 0.16})` : `rgba(78,66,48,${0.06 + rng() * 0.10})`;
+    ctx.lineWidth = 0.5 + rng() * 1.1;
+    ctx.lineCap = 'round';
+    const ex = x + Math.cos(ang) * len;
+    const ey = y + Math.sin(ang) * len;
+    const mx = (x + ex) / 2 + Math.cos(ang + Math.PI / 2) * bend * len * 0.35;
+    const my = (y + ey) / 2 + Math.sin(ang + Math.PI / 2) * bend * len * 0.35;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (ex + ox < -4 || ex + ox > size + 4 || ey + oy < -4 || ey + oy > size + 4) continue;
+        ctx.beginPath();
+        ctx.moveTo(x + ox, y + oy);
+        ctx.quadraticCurveTo(mx + ox, my + oy, ex + ox, ey + oy);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Fine flecks/bark inclusions.
+  for (let i = 0; i < 900; i++) {
+    const dark = rng() > 0.5;
+    ctx.fillStyle = dark ? `rgba(72,60,44,${0.10 + rng() * 0.14})` : `rgba(255,248,232,${0.10 + rng() * 0.16})`;
+    const r = 0.4 + rng() * 1.2;
+    ctx.fillRect(rng() * size, rng() * size, r, r * (0.6 + rng()));
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.minFilter = THREE.LinearFilter;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = false;
+  tex.colorSpace = THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
 
 /**
- * Full-screen sketch post pass: renders the scene to an offscreen HDR target
- * (colour + depth), then maps it to warm paper with flat hue-mapped coloured-pencil
- * marks on saturated facade details, faint neutral graphite shading and wobbly
- * graphite ink outlines from luminance, chroma and depth edges.
+ * Full-screen washi + sumi post pass: renders the scene to an offscreen HDR
+ * target (colour + depth), then prints it onto luminous washi with flat
+ * pigments, dry-brush sumi contours, and vermilion corruption bleed.
  */
 export class AnimePass {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly rt: THREE.WebGLRenderTarget;
   private readonly depthTex: THREE.DepthTexture;
   private readonly noiseTex: THREE.DataTexture;
-  private readonly paletteTex: THREE.DataTexture;
+  private readonly paperTex: THREE.CanvasTexture;
   private readonly material: THREE.ShaderMaterial;
   private readonly quad: THREE.Mesh;
   private readonly quadScene = new THREE.Scene();
@@ -302,7 +313,7 @@ export class AnimePass {
   private readonly uRes = new THREE.Vector2(1, 1);
   private readonly uNear = { value: 0.06 };
   private readonly uFar = { value: 900 };
-  private readonly uExposure = { value: 1.06 };
+  private readonly uExposure = { value: 1.0 };
   private readonly uTime = { value: 0 };
   private readonly uDread = { value: 0 };
   private width = 1;
@@ -323,14 +334,14 @@ export class AnimePass {
     });
     this.rt.texture.generateMipmaps = false;
     this.noiseTex = createNoiseTexture();
-    this.paletteTex = createPaletteTexture();
+    this.paperTex = createPaperTexture();
     this.material = new THREE.ShaderMaterial({
-      name: 'AnimePost',
+      name: 'WashiInkPost',
       uniforms: {
         tColor: { value: this.rt.texture },
         tDepth: { value: this.depthTex },
         tNoise: { value: this.noiseTex },
-        tPalette: { value: this.paletteTex },
+        tPaper: { value: this.paperTex },
         uRes: { value: this.uRes },
         uNear: this.uNear,
         uFar: this.uFar,
@@ -392,7 +403,7 @@ export class AnimePass {
     this.rt.dispose();
     this.depthTex.dispose();
     this.noiseTex.dispose();
-    this.paletteTex.dispose();
+    this.paperTex.dispose();
     this.material.dispose();
     this.quad.geometry.dispose();
     this.quadScene.remove(this.quad);

@@ -245,10 +245,11 @@ export class Game {
   private readonly tmpEnd = new THREE.Vector3();
   private readonly tmpMuzzle = new THREE.Vector3();
   private readonly menuAnchor = new THREE.Vector3(WORLD.SPAWN_X, 0, WORLD.SPAWN_Z);
-  private readonly colCyan = new THREE.Color(0.45, 1.7, 2.3);
-  private readonly colAmber = new THREE.Color(2.6, 1.3, 0.4);
-  private readonly colTracer = new THREE.Color(1.9, 1.35, 0.65);
-  private readonly colRail = new THREE.Color(1.3, 2.2, 2.9);
+  // Flat woodblock pigments: teal (utility), gold (crits / breacher), vermilion (pulse tracer).
+  private readonly colCyan = new THREE.Color(0x2f8585);
+  private readonly colAmber = new THREE.Color(0xc8963e);
+  private readonly colTracer = new THREE.Color(0xc8402a);
+  private readonly colRail = new THREE.Color(0x2f8585);
   private readonly pierceSet = new Set<Enemy>();
   private hudCache: HudCache;
 
@@ -273,8 +274,8 @@ export class Game {
     this.renderer.setSize(this.width, this.height, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.camera = new THREE.PerspectiveCamera(48, this.width / this.height, 0.06, 900);
@@ -296,10 +297,9 @@ export class Game {
     this.pickups = new Pickups(this.scene, this.glowTex);
     this.supplyPillarMat = new THREE.SpriteMaterial({
       map: this.glowTex,
-      color: new THREE.Color(0.55, 1.9, 2.2),
+      color: new THREE.Color(0xc8963e), // gold paper ribbon
       transparent: true,
       opacity: 0,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.supplyPillar = new THREE.Sprite(this.supplyPillarMat);
@@ -2140,7 +2140,7 @@ export class Game {
     const district = this.activeDistrict;
     const def = district >= 0 ? DISTRICTS[district] : undefined;
     const fx = new THREE.Vector3(def?.x ?? this.player.pos.x, 0.4, def?.z ?? this.player.pos.z);
-    this.effects.shockwave(fx, new THREE.Color(0.35, 2.1, 1.0), 12);
+    this.effects.shockwave(fx, new THREE.Color(0x2f8585), 12);
 
     if (this.endless) {
       this.endlessWave++;
@@ -2483,22 +2483,23 @@ export class Game {
     const tx = (x: number) => (x + WORLD.HALF) * S;
     const tz = (z: number) => (z + WORLD.HALF) * S;
     ctx.clearRect(0, 0, W, W);
-    ctx.fillStyle = '#070b12';
+    // Parchment sheet with ink grid, indigo blocks and seal-coloured markers.
+    ctx.fillStyle = '#EADCB9';
     ctx.fillRect(0, 0, W, W);
-    ctx.strokeStyle = 'rgba(231, 225, 208, 0.1)';
+    ctx.strokeStyle = 'rgba(26, 23, 20, 0.2)';
     ctx.lineWidth = 1;
-    for (const s of [-34, 0, 34]) {
+    for (const s2 of [-34, 0, 34]) {
       ctx.beginPath();
-      ctx.moveTo(tx(s), 0);
-      ctx.lineTo(tx(s), W);
+      ctx.moveTo(tx(s2), 0);
+      ctx.lineTo(tx(s2), W);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(0, tz(s));
-      ctx.lineTo(W, tz(s));
+      ctx.moveTo(0, tz(s2));
+      ctx.lineTo(W, tz(s2));
       ctx.stroke();
     }
-    ctx.fillStyle = 'rgba(231, 225, 208, 0.16)';
-    ctx.strokeStyle = 'rgba(231, 225, 208, 0.58)';
+    ctx.fillStyle = 'rgba(44, 70, 102, 0.55)';
+    ctx.strokeStyle = 'rgba(26, 23, 20, 0.75)';
     ctx.lineWidth = 1;
     for (const b of BUILDINGS) {
       const bx = tx(b.x - b.w / 2);
@@ -2512,26 +2513,29 @@ export class Game {
       const d = DISTRICTS[i]!;
       const st = this.districtStates[i]!;
       const r = st === 'active' ? 4.2 : 3;
-      ctx.fillStyle = st === 'cleared' ? '#7dff70' : st === 'active' ? '#ffd21f' : '#ff4a3d';
+      ctx.fillStyle = st === 'cleared' ? '#5E7B3D' : st === 'active' ? '#C8963E' : '#C8402A';
       ctx.beginPath();
       ctx.arc(tx(d.x), tz(d.z), r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(7, 9, 16, 0.85)';
+      ctx.strokeStyle = 'rgba(26, 23, 20, 0.9)';
       ctx.lineWidth = 1;
       ctx.stroke();
     }
     this.pickups.forEachActive((x, z, kind) => {
-      ctx.fillStyle = kind === 'overdrive' ? '#ff8a3d' : '#7dff70';
+      ctx.fillStyle = kind === 'overdrive' ? '#C8963E' : '#2F8585';
       ctx.fillRect(tx(x) - 1.5, tz(z) - 1.5, 3, 3);
+      ctx.strokeStyle = 'rgba(26, 23, 20, 0.8)';
+      ctx.lineWidth = 0.75;
+      ctx.strokeRect(tx(x) - 1.5, tz(z) - 1.5, 3, 3);
     });
     for (const e of this.enemies.enemies) {
       if (e.state === 'dying') continue;
       ctx.fillStyle =
         e.kind === 'brute' || e.kind === 'spitter' || e.kind === 'screamer'
-          ? '#ff4a3d'
+          ? '#C8402A'
           : e.kind === 'bloater'
-            ? '#ffb347'
-            : '#7dff70';
+            ? '#C8963E'
+            : '#5E7B3D';
       ctx.beginPath();
       ctx.arc(
         tx(e.pos.x),
@@ -2553,16 +2557,16 @@ export class Game {
     ctx.lineTo(0, 2.4);
     ctx.lineTo(-4.2, 4.6);
     ctx.closePath();
-    ctx.strokeStyle = '#f2ecd9';
+    ctx.strokeStyle = '#1A1714';
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     ctx.stroke();
-    ctx.fillStyle = '#0b0e15';
+    ctx.fillStyle = '#C8402A';
     ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = 'rgba(231, 225, 208, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 0.5, W - 1, W - 1);
+    ctx.strokeStyle = 'rgba(26, 23, 20, 0.65)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(0.75, 0.75, W - 1.5, W - 1.5);
   }
 
   private updateHud(dt: number): void {

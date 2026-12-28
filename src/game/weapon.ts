@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { AudioEngine } from './audio';
 import { type WeaponDef } from './constants';
-import { clamp, damp, lerp, rand, setColorHDR } from './utils';
+import { createOutlineMaterial } from './cel';
+import { clamp, damp, lerp, rand } from './utils';
 
 export interface WeaponPose {
   ads: boolean;
@@ -69,61 +70,31 @@ export class Weapon {
 
     const pulse = def.id === 'pulse';
     const breacher = def.id === 'breacher';
-    // Realistic firearm finishes: charcoal polymer, blued/black steel, walnut wood and
-    // olive chassis, with small practical accents (tritium/amber indicators, brass, copper).
-    // A same-colour emissive lift keeps the finishes readable through the sketch pass.
-    const bodyColor = pulse ? 0x4b5055 : breacher ? 0x45494d : 0x4a4e41;
-    const darkColor = pulse ? 0x202326 : breacher ? 0x1b1d1f : 0x1a1d1f;
-    const accentColor = pulse ? 0x6d5b41 : breacher ? 0x565047 : 0x5b5241;
-    const woodColor = 0x6b4a30;
-    const body = new THREE.MeshStandardMaterial({
-      color: bodyColor,
-      emissive: bodyColor,
-      emissiveIntensity: 0.9,
-      metalness: pulse ? 0.24 : breacher ? 0.34 : 0.2,
-      roughness: pulse ? 0.64 : breacher ? 0.5 : 0.72,
-      envMapIntensity: 0.38,
-    });
-    const dark = new THREE.MeshStandardMaterial({
-      color: darkColor,
-      emissive: darkColor,
-      emissiveIntensity: 0.85,
-      metalness: 0.36,
-      roughness: 0.5,
-      envMapIntensity: 0.32,
-    });
-    const accent = new THREE.MeshStandardMaterial({
-      color: accentColor,
-      emissive: accentColor,
-      emissiveIntensity: 0.75,
-      metalness: 0.3,
-      roughness: 0.62,
-      envMapIntensity: 0.35,
-    });
-    const wood = new THREE.MeshStandardMaterial({
-      color: woodColor,
-      emissive: woodColor,
-      emissiveIntensity: 0.8,
-      metalness: 0.04,
-      roughness: 0.84,
-      envMapIntensity: 0.25,
-    });
-    // Flat accents use moderate linear values (no HDR clipping) mapped onto practical details.
-    const accentA = new THREE.MeshBasicMaterial({ toneMapped: false });
-    const accentB = new THREE.MeshBasicMaterial({ toneMapped: false });
-    const accentDim = new THREE.MeshBasicMaterial({ toneMapped: false });
+    // Woodblock weapon finishes: flat ink, indigo, wood and washi pigments with
+    // gold / vermilion / teal accents (no PBR, no HDR).
+    const bodyColor = pulse ? 0x2c4666 : breacher ? 0x3a4047 : 0x31545a;
+    const darkColor = 0x1a1714;
+    const accentColor = pulse ? 0x9a7a4f : breacher ? 0x8a6a42 : 0x9a7a4f;
+    const woodColor = 0x7a4d2c;
+    const body = new THREE.MeshBasicMaterial({ color: bodyColor });
+    const dark = new THREE.MeshBasicMaterial({ color: darkColor });
+    const accent = new THREE.MeshBasicMaterial({ color: accentColor });
+    const wood = new THREE.MeshBasicMaterial({ color: woodColor });
+    const accentA = new THREE.MeshBasicMaterial();
+    const accentB = new THREE.MeshBasicMaterial();
+    const accentDim = new THREE.MeshBasicMaterial();
     if (pulse) {
-      setColorHDR(accentA.color, 0.95, 0.9, 0.55); // tritium/amber sight glow
-      setColorHDR(accentB.color, 1.15, 0.72, 0.28); // brass / copper hardware
-      setColorHDR(accentDim.color, 0.36, 0.5, 0.58); // muted indicator strip
+      accentA.color.set(0xc8963e); // gold sight strips
+      accentB.color.set(0xc8402a); // vermilion brake rings
+      accentDim.color.set(0x2f8585); // teal indicator strip
     } else if (breacher) {
-      setColorHDR(accentA.color, 1.1, 0.82, 0.36); // brass bead / amber sight
-      setColorHDR(accentB.color, 1.2, 0.74, 0.28); // shell collars / brass
-      setColorHDR(accentDim.color, 0.42, 0.42, 0.4); // worn steel strip
+      accentA.color.set(0xc8963e); // gold ghost ring / bead
+      accentB.color.set(0xc8402a); // vermilion shell collars
+      accentDim.color.set(0xcbb58c); // aged washi marking strip
     } else {
-      setColorHDR(accentA.color, 0.55, 0.78, 0.92); // cold lens glint / indicator
-      setColorHDR(accentB.color, 1.18, 0.68, 0.3); // copper coils
-      setColorHDR(accentDim.color, 0.34, 0.42, 0.5); // slate markings
+      accentA.color.set(0x2f8585); // teal lens / light strips
+      accentB.color.set(0xc8963e); // gold coil rings
+      accentDim.color.set(0xcbb58c); // aged washi markings
     }
 
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => {
@@ -135,8 +106,8 @@ export class Weapon {
     };
 
     const muzzlePos = new THREE.Vector3();
-    let flashColor = new THREE.Color(1.15, 0.9, 0.5);
-    let lightColor = 0xffcf7a;
+    let flashColor = new THREE.Color(0xc8963e);
+    let lightColor = 0xc8963e;
     let chargingHandle!: THREE.Mesh;
     let magBodySize: [number, number, number, number] = [0.054, 0.19, 0.088, 0.014];
     let magStripColor: THREE.Material = accentA;
@@ -222,8 +193,8 @@ export class Weapon {
       magBodySize = [0.066, 0.17, 0.1, 0.015];
       magStripColor = accentB;
       muzzlePos.set(0, 0.042, -0.86);
-      flashColor.setRGB(1.1, 0.55, 0.2);
-      lightColor = 0xff7a2a;
+      flashColor.set(0xc8402a);
+      lightColor = 0xc8402a;
       this.flashScale = 1.45;
     } else {
       // Long rail driver with scope and coil rings
@@ -262,8 +233,8 @@ export class Weapon {
       magBodySize = [0.05, 0.15, 0.085, 0.012];
       magStripColor = accentA;
       muzzlePos.set(0, 0.034, -1.08);
-      flashColor.setRGB(0.55, 0.9, 1.3);
-      lightColor = 0x7fefff;
+      flashColor.set(0x2f8585);
+      lightColor = 0x2f8585;
       this.flashScale = 0.9;
     }
 
@@ -283,6 +254,22 @@ export class Weapon {
     this.mag.add(magBase);
     g.add(this.mag);
 
+    // Selective sumi contours on the big masses (receiver, stock, wood, barrels, mag).
+    const ink = createOutlineMaterial(0.0042);
+    const outline = (root: THREE.Object3D) => {
+      for (const child of [...root.children]) {
+        const m = child as THREE.Mesh;
+        if (!m.isMesh || (m.material !== body && m.material !== wood && m.material !== dark)) continue;
+        m.geometry.computeBoundingSphere();
+        if ((m.geometry.boundingSphere?.radius ?? 0) < 0.085) continue;
+        const o = new THREE.Mesh(m.geometry, ink);
+        o.userData.inkOutline = true;
+        m.add(o);
+      }
+    };
+    outline(g);
+    outline(this.mag);
+
     // Muzzle anchor + flash
     this.muzzle.position.copy(muzzlePos);
     g.add(this.muzzle);
@@ -291,10 +278,8 @@ export class Weapon {
       color: flashColor,
       transparent: true,
       opacity: 0,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
       depthTest: true,
-      toneMapped: false,
     });
     this.flash = new THREE.Sprite(this.flashMat);
     this.flash.position.copy(this.muzzle.position);
@@ -482,7 +467,7 @@ export class Weapon {
       this.flashT = Math.max(0, this.flashT - dt * 22);
       this.flashMat.opacity = this.flashT;
       this.flash.scale.setScalar((0.18 + this.flashT * 0.28) * this.flashScale);
-      this.flashLight.intensity = this.flashT * 1.4 * this.flashScale;
+      this.flashLight.intensity = this.flashT * 0.9 * this.flashScale;
       if (this.flashT <= 0) {
         this.flash.visible = false;
         this.flashLight.intensity = 0;

@@ -13,40 +13,40 @@ type Side = 'pz' | 'nz' | 'px' | 'nx';
 
 const STYLES: BuildingStyle[] = ['tower', 'office', 'apartment', 'industrial', 'shop', 'deco', 'civic', 'loft'];
 
-// Muted coloured-pencil palette in linear RGB (lifted so trims read in the sketch pass).
-const INK: RGB = [0.055, 0.06, 0.075];
-const GLASS: RGB = [0.14, 0.24, 0.34];
-const ROOF: RGB = [0.12, 0.13, 0.155];
-const ROOF_WARM: RGB = [0.28, 0.21, 0.16];
-const METAL: RGB = [0.32, 0.36, 0.42];
-const METAL_DARK: RGB = [0.19, 0.21, 0.25];
-const STONE: RGB = [0.52, 0.5, 0.46];
-const CREAM: RGB = [0.9, 0.8, 0.62];
-const RUST: RGB = [0.78, 0.34, 0.18];
-const TEAL: RGB = [0.24, 0.62, 0.66];
-const OCHRE: RGB = [0.86, 0.58, 0.22];
-const BLUE: RGB = [0.26, 0.42, 0.72];
-const OLIVE: RGB = [0.42, 0.48, 0.24];
-const ROSE: RGB = [0.78, 0.34, 0.42];
-const BRICK_DARK: RGB = [0.46, 0.22, 0.17];
-// Abandoned-city decay palette: moss, dark voids, weathered wood, glass shards.
-const MOSS: RGB = [0.42, 0.7, 0.26];
-const MOSS_DARK: RGB = [0.22, 0.38, 0.16];
-const MOSS_LIGHT: RGB = [0.64, 0.82, 0.38];
-const VOID: RGB = [0.018, 0.024, 0.036];
-const WOOD: RGB = [0.64, 0.44, 0.25];
-const WOOD_DARK: RGB = [0.36, 0.24, 0.15];
-const SHARD: RGB = [0.65, 0.9, 1.15];
+// Woodblock / sumi-e pigment palette in linear RGB (ink, indigo, washi, vermilion, gold, moss, teal).
+const INK: RGB = [0.009, 0.008, 0.006];
+const GLASS: RGB = [0.03, 0.09, 0.2];
+const ROOF: RGB = [0.02, 0.04, 0.08];
+const ROOF_WARM: RGB = [0.25, 0.13, 0.07];
+const METAL: RGB = [0.3, 0.33, 0.37];
+const METAL_DARK: RGB = [0.08, 0.1, 0.13];
+const STONE: RGB = [0.55, 0.48, 0.36];
+const CREAM: RGB = [0.86, 0.76, 0.55];
+const RUST: RGB = [0.58, 0.05, 0.022];
+const TEAL: RGB = [0.028, 0.24, 0.24];
+const OCHRE: RGB = [0.58, 0.31, 0.05];
+const BLUE: RGB = [0.055, 0.15, 0.33];
+const OLIVE: RGB = [0.11, 0.2, 0.05];
+const ROSE: RGB = [0.58, 0.22, 0.25];
+const BRICK_DARK: RGB = [0.3, 0.06, 0.035];
+// Abandoned-city decay palette: moss, sumi voids, weathered wood, paper-shard glints.
+const MOSS: RGB = [0.16, 0.28, 0.07];
+const MOSS_DARK: RGB = [0.06, 0.12, 0.03];
+const MOSS_LIGHT: RGB = [0.36, 0.44, 0.16];
+const VOID: RGB = [0.012, 0.012, 0.012];
+const WOOD: RGB = [0.38, 0.22, 0.1];
+const WOOD_DARK: RGB = [0.16, 0.08, 0.04];
+const SHARD: RGB = [0.62, 0.76, 0.72];
 
-// HDR muted pencil accents for small glowing details (signs, beacons, under-canopy strips).
-const GLOW_CREAM: RGB = [1.35, 1.12, 0.66];
-const GLOW_OCHRE: RGB = [1.35, 0.88, 0.36];
-const GLOW_TEAL: RGB = [0.3, 0.95, 0.9];
-const GLOW_ROSE: RGB = [1.2, 0.52, 0.56];
-const GLOW_BLUE: RGB = [0.4, 0.68, 1.22];
+// Flat pigment accents for small lit details (signs, beacons, under-canopy strips); no HDR.
+const GLOW_CREAM: RGB = [0.88, 0.79, 0.6];
+const GLOW_OCHRE: RGB = [0.58, 0.31, 0.05];
+const GLOW_TEAL: RGB = [0.1, 0.42, 0.4];
+const GLOW_ROSE: RGB = [0.58, 0.22, 0.25];
+const GLOW_BLUE: RGB = [0.055, 0.15, 0.33];
 const GLOWS: RGB[] = [GLOW_CREAM, GLOW_OCHRE, GLOW_TEAL, GLOW_ROSE, GLOW_BLUE];
-// Bright sky-blue glazing (HDR, accent mesh) so big panes sketch as blue pencil marks.
-const GLOW_GLASS: RGB = [0.36, 0.86, 1.12];
+// Glazed indigo panes (accent mesh) so big windows sketch as painted woodblock glass.
+const GLOW_GLASS: RGB = [0.12, 0.26, 0.42];
 // Physically-scaled wall swatch tiles (textures have no windows; ~2.5 m per tile).
 const WALL_TILE = 2.5;
 
@@ -2445,18 +2445,14 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     if (!merged) continue;
     const tex = facades[s];
     const spec = STYLE_MATERIAL[s];
-    const mat = new THREE.MeshStandardMaterial({
+    // Flat printed wall: facade texture is the woodblock sheet, no PBR lighting.
+    const mat = new THREE.MeshBasicMaterial({
       map: tex,
-      emissiveMap: tex,
-      emissive: new THREE.Color(1.0, 0.97, 0.93),
-      emissiveIntensity: spec.emissive,
-      color: spec.color,
-      roughness: spec.roughness,
-      metalness: spec.metalness,
-      envMapIntensity: 0.55,
+      color: 0xffffff,
       vertexColors: true,
       fog: true,
     });
+    void spec;
     materials.push(mat);
     geometries.push(merged);
     const mesh = new THREE.Mesh(merged, mat);
@@ -2471,14 +2467,9 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     const merged = mergeGeometries(detailGeos, false);
     for (const g of detailGeos) g.dispose();
     if (merged) {
-      const mat = new THREE.MeshStandardMaterial({
+      const mat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
-        emissive: 0xffffff,
-        emissiveIntensity: 0.1,
         vertexColors: true,
-        roughness: 0.7,
-        metalness: 0.12,
-        envMapIntensity: 0.55,
         fog: true,
       });
       materials.push(mat);

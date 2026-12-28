@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { resolveCircle } from './city';
+import { createOutlineMaterial } from './cel';
 import { WORLD } from './constants';
 import { TAU } from './utils';
 
@@ -36,26 +37,26 @@ export class Pickups {
   constructor(scene: THREE.Scene, glowTex: THREE.Texture) {
     const coreGeo = new THREE.OctahedronGeometry(0.2, 0);
     const ringGeo = new THREE.TorusGeometry(0.33, 0.024, 8, 36);
-    this.repairCore = new THREE.MeshBasicMaterial({ toneMapped: false });
-    this.repairCore.color.setRGB(0.32, 2.35, 0.85);
-    this.overCore = new THREE.MeshBasicMaterial({ toneMapped: false });
-    this.overCore.color.setRGB(2.5, 1.4, 0.32);
-    this.repairRing = new THREE.MeshBasicMaterial({ toneMapped: false });
-    this.repairRing.color.setRGB(0.75, 2.15, 0.55);
-    this.overRing = new THREE.MeshBasicMaterial({ toneMapped: false });
-    this.overRing.color.setRGB(2.25, 0.55, 0.78);
+    const inkMat = createOutlineMaterial(0.006);
+    // Flat woodblock pigments: repair = teal core + moss rings, overdrive = vermilion core + gold rings.
+    this.repairCore = new THREE.MeshBasicMaterial({ color: 0x2f8585 });
+    this.overCore = new THREE.MeshBasicMaterial({ color: 0xc8402a });
+    this.repairRing = new THREE.MeshBasicMaterial({ color: 0x5e7b3d });
+    this.overRing = new THREE.MeshBasicMaterial({ color: 0xc8963e });
     for (let i = 0; i < MAX_PICKUPS; i++) {
       const group = new THREE.Group();
       const core = new THREE.Mesh(coreGeo, this.repairCore);
+      const coreInk = new THREE.Mesh(coreGeo, inkMat);
+      coreInk.userData.inkOutline = true;
+      core.add(coreInk);
       const ring = new THREE.Mesh(ringGeo, this.repairRing);
       const ring2 = new THREE.Mesh(ringGeo, this.repairRing);
       ring2.scale.setScalar(0.72);
       const spriteMat = new THREE.SpriteMaterial({
         map: glowTex,
-        color: new THREE.Color(0.28, 1.75, 0.72),
+        color: new THREE.Color(0x2f8585),
         transparent: true,
-        opacity: 0.55,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.3,
         depthWrite: false,
       });
       const sprite = new THREE.Sprite(spriteMat);
@@ -113,7 +114,7 @@ export class Pickups {
     slot.core.material = over ? this.overCore : this.repairCore;
     slot.ring.material = over ? this.overRing : this.repairRing;
     slot.ring2.material = over ? this.overRing : this.repairRing;
-    slot.spriteMat.color.setRGB(over ? 2.1 : 0.28, over ? 1.15 : 1.75, over ? 0.38 : 0.72);
+    slot.spriteMat.color.set(over ? 0xc8402a : 0x2f8585);
     slot.core.scale.setScalar(over ? 1.15 : 1);
     slot.base.set(pos.x, Math.max(0, pos.y), pos.z);
     resolveCircle(slot.base, 0.7);
@@ -183,6 +184,7 @@ export class Pickups {
       p.ring2.rotation.set(elapsed * -1.6, Math.PI / 2 + Math.cos(elapsed * 1.4 + p.phase) * 0.5, TAU * 0.1);
       const pulse = 1 + Math.sin(elapsed * 5 + p.phase) * 0.1;
       p.sprite.scale.setScalar(1.7 * pulse * (p.kind === 'overdrive' ? 1.2 : 1));
+      p.spriteMat.opacity = 0.24 + 0.1 * pulse;
       // Blink when about to expire
       p.group.visible = p.life > 3.2 || Math.sin(elapsed * 22) > -0.2;
     }

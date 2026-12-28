@@ -11,7 +11,8 @@ import {
   createStreetTextures,
   createWindowTexture,
 } from './textures';
-import { clamp, makeRng, setColorHDR, TAU } from './utils';
+import { clamp, makeRng, TAU } from './utils';
+import { createWashMaterial } from './cel';
 
 export interface World {
   update(dt: number, elapsed: number, playerPos: THREE.Vector3, pulse: number): void;
@@ -21,28 +22,39 @@ export interface World {
 }
 
 type RGB = [number, number, number];
-/** Muted coloured-pencil palette: muted teal, prussian, ochre, terracotta, olive, warm cream. */
-const PENCIL: Record<'teal' | 'prussian' | 'ochre' | 'terracotta' | 'olive' | 'cream', RGB> = {
-  teal: [0.38, 1.38, 1.3],
-  prussian: [0.32, 0.68, 1.42],
-  ochre: [1.85, 1.25, 0.46],
-  terracotta: [1.9, 0.82, 0.46],
-  olive: [1.05, 1.15, 0.42],
-  cream: [1.3, 1.18, 0.92],
+/** Pigment palette in linear RGB, taken from the Ink Night swatches (sRGB hex -> linear). */
+const lin = (hex: string): RGB => {
+  const c = new THREE.Color(hex);
+  return [c.r, c.g, c.b];
 };
+const PENCIL: Record<'teal' | 'prussian' | 'ochre' | 'terracotta' | 'olive' | 'cream', RGB> = {
+  teal: lin('#2F8585'),
+  prussian: lin('#2C4666'),
+  ochre: lin('#C8963E'),
+  terracotta: lin('#C8402A'),
+  olive: lin('#5E7B3D'),
+  cream: lin('#F1E6CC'),
+};
+const WASHI = lin('#F1E6CC');
+const WASHI_AGED = lin('#E2CFA9');
+const SUMI = lin('#1A1714');
+const VERMILION = lin('#C8402A');
+const GOLD = lin('#C8963E');
+const MOSS = lin('#5E7B3D');
+const TEAL = lin('#2F8585');
+const INDIGO = lin('#2C4666');
 
-// Beacon states read through the sketch pass hue ramp (anime.ts): ~0deg = brick red,
-// ~40deg = gold/ochre, ~90deg = moss green.
+// Beacon states: locked indigo/sumi, available vermilion, active gold, cleared moss/teal.
 const BEACON_COLORS: Record<BeaconState, RGB> = {
-  locked: [1.0, 0.24, 0.2], // dim brick red (not captured, still locked)
-  available: [2.6, 0.25, 0.22], // bright brick red (not captured, awaiting capture)
-  active: [2.6, 1.9, 0.25], // gold yellow (being captured)
-  cleared: [1.2, 2.2, 0.2], // moss green (cleared)
+  locked: lin('#4B5563'),
+  available: lin('#C8402A'),
+  active: lin('#C8963E'),
+  cleared: lin('#2F8585'),
 };
 const BEACON_INTENSITY: Record<BeaconState, number> = {
-  locked: 0.5,
+  locked: 0.72,
   available: 1.0,
-  active: 1.55,
+  active: 1.1,
   cleared: 0.95,
 };
 
@@ -54,14 +66,16 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     return item;
   };
 
-  // Dense cold night haze; buildings dissolve into the dark.
-  scene.fog = new THREE.FogExp2(0x05070c, 0.0115);
+  // Luminous paper haze: distance fades into warm washi, not night black.
+  scene.fog = new THREE.FogExp2(0xe4d5b4, 0.0105);
   // ------------------------------------------------------------------ sky
   const skyUniforms = {
-    uTop: { value: new THREE.Color('#010204') },
-    uMid: { value: new THREE.Color('#070912') },
-    uHorizon: { value: new THREE.Color('#43161a') },
-    uGlow: { value: new THREE.Color('#c23a2b') },
+    uTop: { value: new THREE.Color('#2C4666') }, // indigo zenith
+    uMid: { value: new THREE.Color('#7E8FA3') }, // pale blue wash
+    uHorizon: { value: new THREE.Color('#F1E6CC') }, // washi horizon
+    uPaper: { value: new THREE.Color('#F6EEDB') }, // paper moon / clouds
+    uInk: { value: new THREE.Color('#1F3552') }, // cloud keyline indigo
+    uGold: { value: new THREE.Color('#C8963E') },
     uTime: { value: 0 },
   };
   const skyMat = new THREE.ShaderMaterial({
@@ -82,7 +96,9 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       uniform vec3 uTop;
       uniform vec3 uMid;
       uniform vec3 uHorizon;
-      uniform vec3 uGlow;
+      uniform vec3 uPaper;
+      uniform vec3 uInk;
+      uniform vec3 uGold;
       uniform float uTime;
       varying vec3 vDir;
 
@@ -112,39 +128,44 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
 
       void main() {
         vec3 d = normalize(vDir);
-        float h = clamp(d.y, -0.25, 1.0);
+        float h = d.y;
 
-        // Night gradient: ink zenith into a bruised blood horizon.
-        vec3 col = mix(uHorizon, uMid, smoothstep(-0.02, 0.22, h));
-        col = mix(col, uTop, smoothstep(0.12, 0.66, h));
+        // Indigo zenith down to a pale washi horizon, woodblock-stepped into washes.
+        float t = clamp(h * 1.35 + 0.12, 0.0, 1.0);
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.42, t));
+        col = mix(col, uTop, smoothstep(0.32, 0.92, t));
+        // subtle horizontal banding (bokashi gradient)
+        float band = floor(t * 11.0) / 11.0;
+        col = mix(col, mix(uHorizon, mix(uMid, uTop, smoothstep(0.32, 0.92, band)), smoothstep(0.0, 0.42, band)), 0.32);
 
-        // Stained horizon glow.
-        float horizonBand = pow(1.0 - clamp(abs(d.y), 0.0, 1.0), 5.0);
-        col += uGlow * horizonBand * 0.3;
-
-        // Sparse cold stars in the upper dark.
-        vec2 sp = floor((d.xz / (abs(d.y) + 0.35)) * 130.0);
-        float star = step(0.9982, hash21(sp)) * smoothstep(0.18, 0.52, h);
-        float twinkle = 0.55 + 0.45 * sin(uTime * 1.7 + hash21(sp) * 6.2831);
-        col += vec3(0.72, 0.76, 0.82) * star * twinkle * 0.6;
-
-        // Blood moon with mottled surface and sickly halo.
+        // Flat paper moon with a fine gold ring and a pale wash halo.
         vec3 moonDir = normalize(vec3(-0.4, 0.34, -0.85));
         float ang = acos(clamp(dot(d, moonDir), -1.0, 1.0));
-        float disc = smoothstep(0.072, 0.064, ang);
-        float halo = smoothstep(0.42, 0.0, ang);
-        float mottle = 0.76 + 0.24 * fbm(d.xy * 26.0 + 4.0);
-        vec3 moonCol = mix(vec3(0.82, 0.12, 0.09), vec3(1.0, 0.68, 0.46), smoothstep(0.015, 0.07, ang)) * mottle;
-        col = mix(col, moonCol, disc);
-        col += vec3(0.46, 0.08, 0.05) * halo * halo * 0.5;
+        float disc = smoothstep(0.077, 0.073, ang);
+        float ring = smoothstep(0.093, 0.089, ang) * (1.0 - smoothstep(0.085, 0.081, ang));
+        float halo = smoothstep(0.36, 0.078, ang);
+        col = mix(col, mix(col, uHorizon, 0.55), halo * 0.45);
+        col = mix(col, uGold, ring * 0.7);
+        float mottle = 0.94 + 0.06 * fbm(d.xy * 22.0 + 4.0);
+        col = mix(col, uPaper * mottle, disc);
 
-        // Ragged drifting clouds veiling the moon.
-        vec2 cp = d.xz / max(d.y + 0.32, 0.18) * 1.35 + vec2(uTime * 0.011, uTime * 0.004);
-        float cloud = fbm(cp) + 0.35 * fbm(cp * 2.3 - 1.7);
-        float cloudMask = smoothstep(0.55, 0.86, cloud) * smoothstep(-0.04, 0.45, h);
-        col = mix(col, vec3(0.016, 0.02, 0.032), cloudMask * 0.82);
+        // Stylised cloud bands: flat paper strips with indigo keylines.
+        vec2 cp = vec2(d.x / max(d.y + 0.42, 0.2), d.z / max(d.y + 0.42, 0.2));
+        vec2 drift = vec2(uTime * 0.008, uTime * 0.0025);
+        float c1 = fbm(cp * 1.35 + drift + vec2(1.7, 0.3));
+        float c2 = fbm(cp * 2.6 + drift * 1.6 + vec2(5.1, 2.4));
+        float cloud = c1 * 0.72 + c2 * 0.28;
+        float bandMask = smoothstep(0.01, 0.22, h) * (1.0 - smoothstep(0.55, 0.92, h));
+        float fill = smoothstep(0.56, 0.585, cloud) * bandMask;
+        float keyline = smoothstep(0.535, 0.56, cloud) * (1.0 - smoothstep(0.56, 0.59, cloud)) * bandMask;
+        col = mix(col, uInk, keyline * 0.55);
+        vec3 cloudCol = mix(uHorizon, uPaper, 0.45 + 0.25 * smoothstep(0.58, 0.8, cloud));
+        col = mix(col, cloudCol, fill * 0.72);
 
-        gl_FragColor = vec4(col, 1.0);
+        // Below horizon: paper field.
+        col = mix(uHorizon, col, smoothstep(-0.12, 0.02, h));
+
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }
     `,
   });
@@ -158,11 +179,11 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   disposables.push(glowTex);
 
   // ------------------------------------------------------------------ lights
-  const hemi = new THREE.HemisphereLight(0x30405a, 0x04050a, 0.42);
+  const hemi = new THREE.HemisphereLight(0xf1e6cc, 0x2c4666, 1.05);
   scene.add(hemi);
 
   const SUN_OFFSET = new THREE.Vector3(-18, 24, -34);
-  const sun = new THREE.DirectionalLight(0xbfd0e8, 1.45);
+  const sun = new THREE.DirectionalLight(0xfff1d6, 1.9);
   sun.position.copy(SUN_OFFSET);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -177,10 +198,10 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   scene.add(sun);
   scene.add(sun.target);
 
-  const centerLight = new THREE.PointLight(0x74d6c2, 30, 32, 1.8);
+  const centerLight = new THREE.PointLight(0x2f8585, 12, 32, 1.8);
   centerLight.position.set(0, 7.5, 0);
   scene.add(centerLight);
-  const plazaLight = new THREE.PointLight(0xd24a35, 32, 28, 1.8);
+  const plazaLight = new THREE.PointLight(0xc8402a, 12, 28, 1.8);
   plazaLight.position.set(17, 8, 17);
   scene.add(plazaLight);
 
@@ -219,7 +240,10 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       m.compose(p, q, s);
       city.setMatrixAt(i, m);
       const tintV = 0.5 + rng() * 0.6;
-      tint.setRGB(tintV * 0.32, tintV * 0.35, tintV * 0.48);
+      // Indigo/Prussian distant silhouettes, lighter toward the horizon.
+      const c = new THREE.Color(tintV > 0.8 ? '#46627f' : '#2c4666');
+      c.multiplyScalar(0.55 + tintV * 0.55);
+      tint.copy(c);
       city.setColorAt(i, tint);
     }
     city.instanceMatrix.needsUpdate = true;
@@ -227,7 +251,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     city.frustumCulled = false;
     scene.add(city);
 
-    const groundMat = track(new THREE.MeshBasicMaterial({ color: 0x07080f, fog: true }));
+    const groundMat = track(new THREE.MeshBasicMaterial({ color: 0x9c8f79, fog: true }));
     const ground = new THREE.Mesh(track(new THREE.PlaneGeometry(1600, 1600)), groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -24.05;
@@ -242,13 +266,10 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   {
     const geo = track(new THREE.PlaneGeometry(WORLD.HALF * 2, WORLD.HALF * 2));
     const mat = track(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshBasicMaterial({
         map: streetTex.map,
-        roughnessMap: streetTex.roughnessMap,
-        color: 0x929aa6,
-        roughness: 0.94,
-        metalness: 0.07,
-        envMapIntensity: 0.25,
+        color: 0xffffff,
+        fog: true,
       }),
     );
     const floor = new THREE.Mesh(geo, mat);
@@ -256,8 +277,8 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     floor.receiveShadow = true;
     scene.add(floor);
 
-    // Platform underside skirt
-    const skirtMat = track(new THREE.MeshStandardMaterial({ color: 0x0d1118, roughness: 0.55, metalness: 0.8 }));
+    // Platform underside skirt: flat indigo block.
+    const skirtMat = track(new THREE.MeshBasicMaterial({ color: 0x2c4666 }));
     const sideGeo = track(new THREE.BoxGeometry(WORLD.HALF * 2 + 1.2, 5.5, 0.8));
     for (const [x, z, ry] of [
       [0, WORLD.HALF + 0.4, 0],
@@ -273,15 +294,12 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
 
   const emissive = (rgb: [number, number, number], opts: Partial<THREE.MeshBasicMaterialParameters> = {}) => {
-    const c = new THREE.Color();
-    setColorHDR(c, rgb[0], rgb[1], rgb[2]);
+    const c = new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2]);
     return track(
       new THREE.MeshBasicMaterial({
         color: c,
-        toneMapped: false,
         transparent: true,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
         ...opts,
       }),
     );
@@ -364,10 +382,8 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
-        opacity: 0.82,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.9,
         depthWrite: false,
-        toneMapped: false,
       }),
     );
     const emblem = new THREE.Mesh(track(new THREE.PlaneGeometry(11.4, 11.4)), mat);
@@ -392,7 +408,6 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
-        toneMapped: false,
       }),
     );
     const decalRng = makeRng(0xdecaf00d);
@@ -430,7 +445,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
 
   // ------------------------------------------------------------------ street lamps, gates
   {
-    const lampMat = track(new THREE.MeshStandardMaterial({ color: 0x151a24, roughness: 0.42, metalness: 0.85 }));
+    const lampMat = track(createWashMaterial({ baseColor: 0x2c4666 }));
     const poleGeo = track(new THREE.BoxGeometry(0.14, 6.4, 0.14));
     poleGeo.translate(0, 3.2, 0);
     const capGeo = track(new THREE.BoxGeometry(1.6, 0.1, 0.24));
@@ -474,7 +489,8 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     void tmpM;
 
     // Two district gates spanning the central avenue
-    const gateMat = track(new THREE.MeshStandardMaterial({ color: 0x151a24, roughness: 0.4, metalness: 0.85, envMapIntensity: 0.9 }));
+    const gateMat = track(createWashMaterial({ baseColor: 0x2c4666 }));
+    const gateCapMat = track(new THREE.MeshBasicMaterial({ color: 0x1f4e79 }));
     for (const gz of GATE_Z) {
       const gate = new THREE.Group();
       gate.position.set(0, 0, gz);
@@ -486,7 +502,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         strip.position.set(side * (GATE_PILLAR_X - 0.3), 4.4, 0);
         gate.add(strip);
       }
-      const beam = new THREE.Mesh(track(new THREE.BoxGeometry(11.2, 0.55, 0.7)), gateMat);
+      const beam = new THREE.Mesh(track(new THREE.BoxGeometry(11.2, 0.55, 0.7)), gateCapMat);
       beam.position.set(0, 8.8, 0);
       gate.add(beam);
       const beamStrip = new THREE.Mesh(track(new THREE.BoxGeometry(10.4, 0.12, 0.12)), emissive(PENCIL.terracotta, { opacity: 1 }));
@@ -507,9 +523,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       { variant: 'sector', pos: [17, 11, 34], size: [11, 5.5], rotY: Math.PI },
       { variant: 'warning', pos: [17, 8.6, 17], size: [7.4, 3.7], rotY: 0 },
     ];
-    const frameMat = track(
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.22, 0.4, 0.52), transparent: true, opacity: 0.5 }),
-    );
+    const frameMat = track(new THREE.MeshBasicMaterial({ color: 0xe2cfa9 })); // aged washi mount
     defs.forEach((d, i) => {
       const tex = createSignTexture(d.variant);
       disposables.push(tex);
@@ -517,11 +531,9 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         new THREE.MeshBasicMaterial({
           map: tex,
           transparent: true,
-          blending: THREE.AdditiveBlending,
           depthWrite: false,
-          toneMapped: false,
           side: THREE.DoubleSide,
-          fog: false,
+          fog: true,
         }),
       );
       const mesh = new THREE.Mesh(track(new THREE.PlaneGeometry(d.size[0], d.size[1])), mat);
@@ -534,7 +546,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       frame.rotation.y = d.rotY;
       frame.translateZ(-0.08);
       scene.add(frame);
-      signs.push({ mesh, mat, base: 0.86, phase: i * 1.7 });
+      signs.push({ mesh, mat, base: 1.0, phase: i * 1.7 });
     });
   }
 
@@ -579,8 +591,9 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         float fade = smoothstep(0.0, 0.05, v) * (1.0 - smoothstep(0.55, 1.0, v));
         float streak = 0.72 + 0.28 * sin(vUv.x * 42.0 + uTime * 2.2 + v * 14.0);
         float pulse = 0.75 + 0.25 * sin(v * 30.0 - uTime * 3.5);
-        float a = fade * streak * pulse * 0.34 * uIntensity;
-        gl_FragColor = vec4(uColor * a * 1.5, 1.0);
+        // Painted paper ribbon: flat pigment with dry-brush gaps, normal blending.
+        float a = fade * streak * pulse * 0.42 * uIntensity;
+        gl_FragColor = vec4(uColor, clamp(a, 0.0, 0.72));
       }
     `;
     DISTRICTS.forEach((d, i) => {
@@ -589,13 +602,11 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       const ringMat = track(
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(),
-          toneMapped: false,
           transparent: true,
           opacity: 0.9,
           depthWrite: false,
-          blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
-          fog: false,
+          fog: true,
         }),
       );
       const innerMat = ringMat.clone();
@@ -612,14 +623,12 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       group.add(inner);
       const discMat = track(
         new THREE.MeshBasicMaterial({
-          color: new THREE.Color(0.2, 0.38, 0.6),
-          toneMapped: false,
+          color: 0x2c4666,
           transparent: true,
-          opacity: 0.1,
+          opacity: 0.12,
           depthWrite: false,
-          blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
-          fog: false,
+          fog: true,
         }),
       );
       const disc = new THREE.Mesh(discGeo, discMat);
@@ -632,13 +641,12 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         new THREE.ShaderMaterial({
           transparent: true,
           depthWrite: false,
-          blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           fog: false,
           uniforms: {
             uTime: { value: 0 },
             uIntensity: { value: 0.8 },
-            uColor: { value: new THREE.Color(PENCIL.teal[0], PENCIL.teal[1], PENCIL.teal[2]) },
+            uColor: { value: new THREE.Color().setRGB(TEAL[0], TEAL[1], TEAL[2]) },
           },
           vertexShader: beamVertex,
           fragmentShader: beamFragment,
@@ -652,11 +660,9 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       const crystalMat = track(
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(),
-          toneMapped: false,
           transparent: true,
-          opacity: 0.92,
-          depthWrite: false,
-          fog: false,
+          opacity: 0.96,
+          fog: true,
         }),
       );
       const crystal = new THREE.Mesh(crystalGeo, crystalMat);
@@ -667,12 +673,11 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       const haloMat = track(
         new THREE.SpriteMaterial({
           map: glowTex,
-          color: new THREE.Color(PENCIL.teal[0], PENCIL.teal[1], PENCIL.teal[2]),
+          color: new THREE.Color().setRGB(TEAL[0], TEAL[1], TEAL[2]),
           transparent: true,
-          opacity: 0.6,
-          blending: THREE.AdditiveBlending,
+          opacity: 0.5,
           depthWrite: false,
-          fog: false,
+          fog: true,
         }),
       );
       const halo = new THREE.Sprite(haloMat);
@@ -705,26 +710,24 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     const envScene = new THREE.Scene();
     const envSky = new THREE.Mesh(
       new THREE.SphereGeometry(40, 16, 12),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.022, 0.024, 0.034), side: THREE.BackSide }),
+      new THREE.MeshBasicMaterial({ color: 0xe4d5b4, side: THREE.BackSide }),
     );
     envScene.add(envSky);
-    const panel = (rgb: [number, number, number], x: number, y: number, z: number, w: number, h: number) => {
-      const c = new THREE.Color();
-      setColorHDR(c, rgb[0], rgb[1], rgb[2]);
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }));
+    const panel = (hex: string, x: number, y: number, z: number, w: number, h: number) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide }));
       m.position.set(x, y, z);
       m.lookAt(0, 0, 0);
       envScene.add(m);
     };
-    panel(PENCIL.teal, -10, 9, -6, 5, 14);
-    panel(PENCIL.terracotta, 12, 6, -4, 4, 8);
-    panel(PENCIL.prussian, 2, 10, 12, 10, 3);
-    panel(PENCIL.cream, 0, 20, 0, 18, 18);
-    panel(PENCIL.ochre, -12, 3, 10, 8, 5);
+    panel('#2c4666', -10, 9, -6, 5, 14);
+    panel('#c8402a', 12, 6, -4, 4, 8);
+    panel('#1f4e79', 2, 10, 12, 10, 3);
+    panel('#f8f0dd', 0, 20, 0, 18, 18);
+    panel('#c8963e', -12, 3, 10, 8, 5);
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(envScene, 0.035).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.3;
+    scene.environmentIntensity = 0.35;
     disposables.push(envTex);
     pmrem.dispose();
     envSky.geometry.dispose();
@@ -738,7 +741,6 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     });
   }
 
-
   // ------------------------------------------------------------------ runtime
   const tmpColor = new THREE.Color();
 
@@ -747,21 +749,21 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     if (immediate) b.cur = b.target;
     const rgb = BEACON_COLORS[b.state];
     const k = b.cur;
-    setColorHDR(tmpColor, rgb[0] * k, rgb[1] * k, rgb[2] * k);
+    tmpColor.setRGB(rgb[0] * k, rgb[1] * k, rgb[2] * k);
     b.ringMat.color.copy(tmpColor);
     b.innerMat.color.copy(tmpColor);
-    const ck = 0.4 + b.cur * 0.35;
-    setColorHDR(tmpColor, rgb[0] * ck, rgb[1] * ck, rgb[2] * ck);
+    const ck = 0.75 + b.cur * 0.3;
+    tmpColor.setRGB(rgb[0] * ck, rgb[1] * ck, rgb[2] * ck);
     b.crystalMat.color.copy(tmpColor);
-    setColorHDR(tmpColor, rgb[0] * 0.3, rgb[1] * 0.3, rgb[2] * 0.3);
+    tmpColor.setRGB(rgb[0] * 0.85, rgb[1] * 0.85, rgb[2] * 0.85);
     b.haloMat.color.copy(tmpColor);
-    b.haloMat.opacity = clamp(0.18 + b.cur * 0.26, 0, 0.6);
-    b.ringMat.opacity = clamp(0.45 + b.cur * 0.55, 0, 1);
-    b.innerMat.opacity = clamp(0.4 + b.cur * 0.6, 0, 1);
-    setColorHDR(tmpColor, rgb[0] * 0.4, rgb[1] * 0.4, rgb[2] * 0.4);
+    b.haloMat.opacity = clamp(0.16 + b.cur * 0.22, 0, 0.5);
+    b.ringMat.opacity = clamp(0.55 + b.cur * 0.4, 0, 1);
+    b.innerMat.opacity = clamp(0.45 + b.cur * 0.5, 0, 1);
+    tmpColor.setRGB(INDIGO[0], INDIGO[1], INDIGO[2]);
     b.discMat.color.copy(tmpColor);
-    b.discMat.opacity = clamp(0.1 + b.cur * 0.18, 0, 0.5);
-    setColorHDR(tmpColor, rgb[0] * 0.22, rgb[1] * 0.22, rgb[2] * 0.22);
+    b.discMat.opacity = clamp(0.1 + b.cur * 0.12, 0, 0.32);
+    tmpColor.setRGB(rgb[0] * 0.9, rgb[1] * 0.9, rgb[2] * 0.9);
     (b.beamMat.uniforms.uColor!.value as THREE.Color).copy(tmpColor);
   };
   beacons.forEach((b) => applyBeaconVisual(b, true));
@@ -773,15 +775,11 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       sun.position.set(playerPos.x + SUN_OFFSET.x, SUN_OFFSET.y, playerPos.z + SUN_OFFSET.z);
       sun.target.position.set(playerPos.x, 0, playerPos.z);
       sun.target.updateMatrixWorld();
-      const flickA =
-        0.76 + 0.16 * Math.sin(elapsed * 11.3) * Math.sin(elapsed * 2.7) + (Math.sin(elapsed * 37.0) > 0.96 ? -0.34 : 0);
-      centerLight.intensity = 30 * flickA;
-      const flickB =
-        0.7 + 0.18 * Math.sin(elapsed * 8.7 + 1.3) + (Math.sin(elapsed * 29.0 + 4.0) > 0.965 ? -0.38 : 0);
-      plazaLight.intensity = 32 * flickB;
+      // Steady paper-lantern light (no flicker): gentle breathing only.
+      centerLight.intensity = 12 * (0.94 + 0.06 * Math.sin(elapsed * 1.4));
+      plazaLight.intensity = 12 * (0.94 + 0.06 * Math.sin(elapsed * 1.1 + 1.3));
       for (const s of signs) {
-        const flick = 0.74 + 0.16 * Math.sin(elapsed * 2.1 + s.phase) + (Math.sin(elapsed * 37 + s.phase * 9) > 0.975 ? -0.5 : 0);
-        s.mat.opacity = s.base * flick;
+        s.mat.opacity = s.base;
         s.mesh.position.y += Math.sin(elapsed * 0.9 + s.phase) * 0.0012;
       }
       for (const b of beacons) {
@@ -792,10 +790,10 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         b.crystal.rotation.y = elapsed * 1.4 + b.phase;
         b.crystal.position.y = 2.45 + Math.sin(elapsed * 2.1 + b.phase) * 0.2;
         b.halo.position.y = b.crystal.position.y;
-        const hs = 4.4 + Math.sin(elapsed * 3.2 + b.phase) * 0.35 + b.cur * 0.5;
+        const hs = 3.8 + Math.sin(elapsed * 3.2 + b.phase) * 0.3 + b.cur * 0.4;
         b.halo.scale.setScalar(hs);
         b.beamMat.uniforms.uTime!.value = elapsed + b.phase;
-        b.beamMat.uniforms.uIntensity!.value = b.cur * (1 + pulse * 0.6);
+        b.beamMat.uniforms.uIntensity!.value = b.cur * (0.9 + pulse * 0.4);
       }
     },
     setQuality(q) {

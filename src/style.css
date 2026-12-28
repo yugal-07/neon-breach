@@ -3012,3 +3012,444 @@ body.touch .text-btn {
     transition-duration: 0.001s !important;
   }
 }
+
+/* ================================================================ INK NIGHT UI
+   Washi paper, sumi ink, vermilion / gold / teal / moss seals.
+   Single overrides block: existing layout, sizing and state hooks stay untouched. */
+
+:root {
+  --paper: #f1e6cc;
+  --paper-light: #e2cfa9;
+  --panel: rgba(241, 230, 204, 0.93);
+  --ink: #1a1714;
+  --muted: #5a4c3c;
+  --dim: #8a7a62;
+  --line: rgba(26, 23, 20, 0.28);
+  --green: #5e7b3d;
+  --cyan: #2f8585;
+  --orange: #c8402a;
+  --red: #a82a1c;
+  --gold: #c8963e;
+  --indigo: #2c4666;
+  --prussian: #1f4e79;
+  --blossom: #d78e93;
+  --washi: #f1e6cc;
+}
+
+html,
+body,
+#app {
+  background: var(--paper);
+}
+
+/* ---------- damage / low-health: vermilion ink bleed ---------- */
+#damage-vignette {
+  box-shadow:
+    inset 0 0 0 3px rgba(200, 64, 42, 0.78),
+    inset 0 0 70px 8px rgba(200, 64, 42, 0.42);
+}
+#low-health {
+  box-shadow:
+    inset 0 0 0 4px rgba(168, 42, 28, 0.85),
+    inset 0 0 80px 10px rgba(168, 42, 28, 0.38);
+}
+.hit-dir::before {
+  background: radial-gradient(
+    ellipse at 50% 0%,
+    rgba(200, 64, 42, 0.95) 0%,
+    rgba(200, 64, 42, 0.5) 35%,
+    rgba(200, 64, 42, 0) 72%
+  );
+  filter: drop-shadow(0 0 10px rgba(200, 64, 42, 0.55));
+}
+
+/* ---------- scope: sumi surround, washi lens ring + marks, vermilion dot ---------- */
+.scope-overlay {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(26, 23, 20, 0) 0,
+    rgba(26, 23, 20, 0) 39vmin,
+    rgba(26, 23, 20, 0.8) 40.5vmin,
+    rgba(26, 23, 20, 0.97) 46vmin,
+    #1a1714 54vmin
+  );
+}
+.scope-lens {
+  border: 2px solid rgba(241, 230, 204, 0.55);
+  box-shadow:
+    inset 0 0 46px 14px rgba(26, 23, 20, 0.62),
+    0 0 0 1px rgba(26, 23, 20, 0.9);
+}
+.scope-line {
+  background: rgba(26, 23, 20, 0.72);
+  box-shadow: 0 0 4px rgba(241, 230, 204, 0.78);
+}
+.scope-dot {
+  background: var(--orange);
+  box-shadow:
+    0 0 0 1.5px rgba(241, 230, 204, 0.85),
+    0 0 6px rgba(200, 64, 42, 0.85);
+}
+
+/* ---------- HUD: washi panels, ink rules, offset woodblock shadow ---------- */
+.hud-panel,
+.objective,
+.feed-item,
+.buff-chip,
+.combo {
+  background: var(--panel);
+  border-color: var(--ink);
+}
+.hud-panel,
+.objective {
+  box-shadow: 4px 4px 0 rgba(26, 23, 20, 0.22);
+}
+.feed-item {
+  box-shadow: 2px 2px 0 rgba(26, 23, 20, 0.2);
+}
+.combo.hot {
+  color: var(--washi);
+  background: var(--orange);
+  border-color: var(--ink);
+  box-shadow: 1px 1px 0 rgba(26, 23, 20, 0.28);
+}
+.feed-item.crit .pts {
+  color: #8a5f1f;
+}
+.feed-item.boss .pts {
+  color: var(--orange);
+}
+
+.boss-track {
+  background: var(--paper);
+  border-color: var(--ink);
+  box-shadow: 2px 2px 0 rgba(26, 23, 20, 0.22);
+}
+.boss-track > i {
+  background: rgba(26, 23, 20, 0.28);
+}
+.boss-tag i {
+  background: var(--orange);
+  border: 1px solid var(--ink);
+}
+#boss-fill {
+  background: linear-gradient(90deg, #a82a1c 0%, var(--orange) 55%, #d9593a 100%);
+}
+
+.health-track {
+  background: rgba(26, 23, 20, 0.12);
+  border-color: var(--ink);
+}
+.health-track i {
+  background: rgba(26, 23, 20, 0.28);
+}
+.bar-mini,
+.reload-track {
+  background: rgba(26, 23, 20, 0.14);
+}
+.pip.spent {
+  background: rgba(26, 23, 20, 0.16);
+}
+.ammo.empty .pip {
+  background: rgba(168, 42, 28, 0.32);
+}
+.vitals.warn #health-value,
+.ammo.low #ammo-current {
+  color: var(--orange);
+}
+.vitals.crit #health-value,
+.ammo.empty #ammo-current {
+  color: var(--red);
+}
+
+/* crosshair: sumi ticks with washi halo, vermilion dot, gold crit, red kill */
+.ch,
+.ch-dot,
+.ch-hit i {
+  box-shadow: 0 0 0 1.5px rgba(241, 230, 204, 0.88);
+}
+.crosshair {
+  --hit-color: var(--gold);
+}
+.crosshair.crit {
+  --hit-color: var(--gold);
+}
+.crosshair.kill {
+  --hit-color: var(--red);
+}
+.ch-dot {
+  background: var(--orange);
+}
+
+#minimap {
+  background: var(--paper-light);
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  box-shadow: 3px 3px 0 rgba(26, 23, 20, 0.25);
+}
+.interact {
+  box-shadow: 3px 3px 0 rgba(26, 23, 20, 0.22);
+}
+.interact kbd {
+  background: var(--orange);
+  color: var(--washi);
+  border-color: var(--ink);
+}
+@keyframes interactPulse {
+  0%,
+  100% {
+    box-shadow: 3px 3px 0 rgba(26, 23, 20, 0.22), 0 0 0 0 rgba(200, 64, 42, 0);
+  }
+  50% {
+    box-shadow: 3px 3px 0 rgba(26, 23, 20, 0.22), 0 0 0 4px rgba(200, 64, 42, 0.34);
+  }
+}
+
+kbd {
+  background: var(--paper);
+  border-color: var(--ink);
+}
+
+/* ---------- start menu: washi scroll with indigo + gold washes ---------- */
+.overlay-menu {
+  background:
+    radial-gradient(ellipse at 88% 8%, rgba(44, 70, 102, 0.18), transparent 48%),
+    radial-gradient(ellipse at 8% 92%, rgba(200, 150, 62, 0.18), transparent 42%),
+    linear-gradient(
+      125deg,
+      rgba(241, 230, 204, 0.96) 0%,
+      rgba(232, 217, 186, 0.95) 58%,
+      rgba(218, 203, 174, 0.94) 86%,
+      rgba(44, 70, 102, 0.9) 100%
+    );
+}
+.brand-mark {
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--orange);
+  transform: rotate(-3deg);
+  box-shadow:
+    inset 0 0 0 2px var(--orange),
+    inset 0 0 0 3.5px rgba(241, 230, 204, 0.8),
+    3px 3px 0 rgba(26, 23, 20, 0.25);
+}
+.brand-mark i,
+.brand-mark i:last-child {
+  background: var(--washi);
+}
+.brand strong {
+  color: var(--ink);
+}
+.live-dot {
+  background: var(--gold);
+  border-color: var(--ink);
+}
+.h1-neon {
+  color: var(--ink);
+  text-shadow: 4px 4px 0 rgba(44, 70, 102, 0.18);
+}
+.h1-breach {
+  color: var(--orange);
+  text-shadow: 4px 4px 0 rgba(26, 23, 20, 0.16);
+}
+.hero-copy {
+  border-left-color: var(--ink);
+}
+.eyebrow i {
+  background: var(--orange);
+}
+
+.btn {
+  border-radius: 5px;
+}
+.btn-primary {
+  color: var(--washi);
+  background: var(--orange);
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 rgba(26, 23, 20, 0.28);
+}
+.btn-primary:hover {
+  background: #b23320;
+  box-shadow: 4px 4px 0 rgba(26, 23, 20, 0.2);
+}
+.btn-primary:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 rgba(26, 23, 20, 0.28);
+}
+.btn-ghost {
+  background: rgba(241, 230, 204, 0.72);
+  border: 1.5px solid var(--ink);
+  box-shadow: 2px 2px 0 rgba(26, 23, 20, 0.2);
+}
+.btn-ghost:hover {
+  background: #e9d6aa;
+}
+.btn-endless {
+  border-color: var(--orange);
+}
+.btn-endless:hover {
+  background: rgba(200, 64, 42, 0.14);
+}
+.btn-continue,
+.btn-upgrade {
+  border-color: var(--green);
+}
+
+.brief {
+  background: var(--panel);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  box-shadow: 5px 5px 0 rgba(26, 23, 20, 0.22);
+}
+.brief-head {
+  border-bottom-color: var(--line);
+}
+.loadout {
+  background: rgba(226, 207, 169, 0.55);
+}
+.segmented {
+  background: var(--paper-light);
+  border-color: var(--ink);
+}
+.segmented button:hover {
+  background: rgba(26, 23, 20, 0.08);
+}
+.segmented button.active {
+  background: var(--gold);
+  color: var(--ink);
+}
+.menu-bottom {
+  border-top-color: rgba(26, 23, 20, 0.35);
+}
+.menu-top-right {
+  color: var(--muted);
+}
+
+/* ---------- pause / draft / end modals: washi sheet + seal ---------- */
+.overlay-modal {
+  background: rgba(26, 23, 20, 0.68);
+}
+.modal {
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  box-shadow: 9px 9px 0 rgba(26, 23, 20, 0.38);
+  scrollbar-color: rgba(26, 23, 20, 0.35) transparent;
+}
+.modal::before {
+  content: '九';
+  position: absolute;
+  top: 15px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: var(--orange);
+  color: var(--washi);
+  border: 1.5px solid var(--ink);
+  border-radius: 3px;
+  font-family: 'Patrick Hand', 'Noto Sans CJK JP', sans-serif;
+  font-size: 20px;
+  line-height: 1;
+  transform: rotate(3deg);
+  box-shadow:
+    inset 0 0 0 2px var(--orange),
+    inset 0 0 0 3.5px rgba(241, 230, 204, 0.8),
+    2px 2px 0 rgba(26, 23, 20, 0.22);
+  pointer-events: none;
+}
+.modal h2 {
+  padding-right: 44px;
+  text-shadow: 3px 3px 0 rgba(44, 70, 102, 0.14);
+}
+.modal-copy {
+  color: var(--muted);
+}
+.setting input[type='checkbox'] {
+  accent-color: var(--orange);
+}
+input[type='range'] {
+  background: linear-gradient(90deg, var(--ink) var(--p, 50%), rgba(26, 23, 20, 0.18) var(--p, 50%));
+}
+input[type='range']::-webkit-slider-thumb {
+  background: var(--gold);
+  border-color: var(--ink);
+}
+input[type='range']::-moz-range-thumb {
+  background: var(--gold);
+  border-color: var(--ink);
+}
+.text-btn:hover {
+  color: var(--orange);
+}
+.end-modal[data-result='win'] #end-title {
+  color: var(--green);
+}
+.end-modal[data-result='lose'] #end-title {
+  color: var(--orange);
+}
+#end-score {
+  color: var(--orange);
+}
+#end-best.new {
+  color: var(--washi);
+  background: var(--green);
+  border: 1px solid var(--ink);
+}
+
+.boot-mark {
+  border: 2px solid rgba(26, 23, 20, 0.2);
+  border-top-color: var(--ink);
+}
+
+/* ---------- touch controls: indigo-sumi glass with washi marks ---------- */
+.touch-btn {
+  border: 1.5px solid rgba(241, 230, 204, 0.62);
+  background: rgba(24, 29, 38, 0.72);
+  color: var(--washi);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+}
+.touch-btn.active,
+.touch-btn:active {
+  background: rgba(200, 64, 42, 0.88);
+  border-color: var(--washi);
+}
+.touch-stick {
+  border: 2px solid rgba(241, 230, 204, 0.55);
+  background: radial-gradient(circle at 50% 50%, rgba(24, 29, 38, 0.45) 0%, rgba(24, 29, 38, 0.78) 72%);
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.4);
+}
+.touch-stick-hint {
+  color: rgba(241, 230, 204, 0.85);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+.touch-knob {
+  border-color: var(--washi);
+  background: rgba(241, 230, 204, 0.28);
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.45);
+}
+.touch-pause {
+  background: rgba(24, 29, 38, 0.78);
+}
+.touch-use {
+  border-color: var(--washi);
+  background: rgba(200, 64, 42, 0.86);
+  color: var(--washi);
+}
+.touch-fire {
+  border-color: var(--washi);
+  background: rgba(200, 64, 42, 0.72);
+  color: var(--washi);
+}
+.touch-fire.active,
+.touch-fire:active {
+  background: rgba(200, 64, 42, 0.96);
+}
+body.touch .hud-panel {
+  background: var(--panel);
+  border-color: var(--ink);
+  box-shadow: 2px 2px 0 rgba(26, 23, 20, 0.22);
+}

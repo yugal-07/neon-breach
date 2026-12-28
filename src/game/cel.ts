@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 
 /**
- * NPR cel shader for characters (Three.js GLSL), tuned for this game's moonlit
- * sketch look. One shared ShaderMaterial per colour — no per-frame allocation,
- * no specular/PBR cost, single directional light + fresnel rim.
+ * NPR cel shader for characters and props (Three.js GLSL), tuned for the
+ * "Ink Night" woodblock look. One shared ShaderMaterial per colour — no
+ * per-frame allocation, no specular/PBR cost, flat 2-tone fills with indigo
+ * shade and a warm paper rim.
  *
  * Inspector-style tweaks (all uniforms on the returned ShaderMaterial):
  * - uShadowThreshold / uShadowSoftness: shadow terminator position / sharpness.
@@ -42,10 +43,10 @@ export interface CelOptions {
 // Moon key light direction (toward the light), matching world.ts SUN_OFFSET.
 const DEFAULT_LIGHT_DIR = new THREE.Vector3(-18, 24, -34).normalize();
 const DEFAULT_RIM_DIR = new THREE.Vector3(0.65, 0.3, 0.45).normalize();
-// Shadow tones: the base colour is mixed toward this cool desaturated teal in
-// shadow (uShadowMix) and scaled by uShadowDarken, so dark bases stay readable
-// instead of crushing to black while the hue shifts cold/teal.
-const DEFAULT_SHADOW_TEAL = new THREE.Color(0x16424a);
+// Shadow tones: the base colour is mixed toward indigo ink in shadow
+// (uShadowMix) and scaled by uShadowDarken, so dark bases stay readable
+// instead of crushing to black while the hue shifts toward the night wash.
+const DEFAULT_SHADOW_INDIGO = new THREE.Color(0x2c4666);
 
 let sharedHatch: THREE.Texture | null = null;
 
@@ -151,19 +152,19 @@ export function createCelMaterial(opts: CelOptions = {}): THREE.ShaderMaterial {
     THREE.UniformsLib.fog,
     {
       uBaseColor: { value: new THREE.Color(opts.baseColor ?? 0xffffff) },
-      uShadowColor: { value: new THREE.Color(opts.shadowColor ?? DEFAULT_SHADOW_TEAL) },
-      uShadowMix: { value: opts.shadowMix ?? 0.45 },
-      uShadowDarken: { value: opts.shadowDarken ?? 0.85 },
+      uShadowColor: { value: new THREE.Color(opts.shadowColor ?? DEFAULT_SHADOW_INDIGO) },
+      uShadowMix: { value: opts.shadowMix ?? 0.42 },
+      uShadowDarken: { value: opts.shadowDarken ?? 0.78 },
       uLightDir: { value: (opts.lightDir ?? DEFAULT_LIGHT_DIR).clone() },
       uShadowThreshold: { value: opts.shadowThreshold ?? 0.05 },
-      uShadowSoftness: { value: opts.shadowSoftness ?? 0.08 },
-      uRimColor: { value: new THREE.Color(opts.rimColor ?? 0x7d8ea3) },
+      uShadowSoftness: { value: opts.shadowSoftness ?? 0.06 },
+      uRimColor: { value: new THREE.Color(opts.rimColor ?? 0xf1e6cc) },
       uRimDir: { value: (opts.rimDir ?? DEFAULT_RIM_DIR).clone() },
-      uRimPower: { value: opts.rimPower ?? 3.0 },
-      uRimStrength: { value: opts.rimStrength ?? 0.12 },
+      uRimPower: { value: opts.rimPower ?? 3.2 },
+      uRimStrength: { value: opts.rimStrength ?? 0.07 },
       uHatchMap: { value: opts.hatchMap ?? defaultHatchTexture() },
       uHatchScale: { value: opts.hatchScale ?? 3.0 },
-      uHatchStrength: { value: opts.hatchStrength ?? 0.55 },
+      uHatchStrength: { value: opts.hatchStrength ?? 0 },
     },
   ]);
   return new THREE.ShaderMaterial({
@@ -195,15 +196,16 @@ const outlineVert = /* glsl */ `
 const outlineFrag = /* glsl */ `
   #include <fog_pars_fragment>
   void main() {
-    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    // Sumi ink (#1A1714), slightly warm rather than pure black.
+    gl_FragColor = vec4(0.0086, 0.0070, 0.0056, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>
   }
 `;
 
-/** Pure-black inverted hull: BackSide only (front faces culled). */
-export function createOutlineMaterial(thickness = 0.0035): THREE.ShaderMaterial {
+/** Sumi inverted hull: BackSide only (front faces culled). */
+export function createOutlineMaterial(thickness = 0.0046): THREE.ShaderMaterial {
   const uniforms = THREE.UniformsUtils.merge([
     THREE.UniformsLib.fog,
     { uThickness: { value: thickness } },
@@ -223,7 +225,7 @@ export function createOutlineMaterial(thickness = 0.0035): THREE.ShaderMaterial 
  * animation follow for free. Apply selectively (head/torso masses) — outlining
  * every thin limb part doubles draw calls and swallows detail.
  */
-export function addInkOutline(root: THREE.Object3D, thickness = 0.0035, mat?: THREE.ShaderMaterial): THREE.Mesh[] {
+export function addInkOutline(root: THREE.Object3D, thickness = 0.0046, mat?: THREE.ShaderMaterial): THREE.Mesh[] {
   const material = mat ?? createOutlineMaterial(thickness);
   const added: THREE.Mesh[] = [];
   const targets: THREE.Mesh[] = [];
@@ -239,4 +241,14 @@ export function addInkOutline(root: THREE.Object3D, thickness = 0.0035, mat?: TH
     added.push(outline);
   }
   return added;
+}
+
+/**
+ * Flat wash material for world surfaces and hero props: stepped two-tone
+ * pigment fill (base / indigo shade), no specular, no hatch, no rim.
+ */
+export function createWashMaterial(opts: CelOptions = {}): THREE.ShaderMaterial {
+  const mat = createCelMaterial({ hatchStrength: 0, rimStrength: 0, shadowMix: 0.5, shadowDarken: 0.72, ...opts });
+  mat.name = 'Wash';
+  return mat;
 }
