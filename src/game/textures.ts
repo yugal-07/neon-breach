@@ -509,855 +509,456 @@ function brickWall(
   }
 }
 
-/** Cast-concrete / stone curtain-wall swatch: large 1.25 m precast panels, hand-drawn reveals, bolts and accents. */
-function drawTower(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  swatchBase(ctx, rng, [72, 76, 84]);
-  const half = TILE / 2;
+// ------------------------------------------------------------------ Japanese facade swatches
+// Each 256 px tile is ~2.5 m of wall and wraps seamlessly. Materials are washi plaster,
+// dark timber framing, koshi lattice, weathered planks and namako-kabe tile, drawn as
+// sumi linework with restrained vermilion / indigo pigment.
 
-  // Four large precast panels with subtle neutral cast tones and formwork hatch.
-  for (let r = 0; r < 2; r++) {
-    for (let c = 0; c < 2; c++) {
-      const x = c * half;
-      const y = r * half;
-      const light = (r + c) % 2 === 0;
-      ctx.fillStyle = light ? pc(W.light, 0.05) : pc(DARK, 0.14);
-      ctx.fillRect(x + 4, y + 4, half - 8, half - 8);
-      hatchRect(ctx, rng, x + 4, y + 4, half - 8, half - 8, light ? W.line : W.dim, light ? 0.12 : 0.18, 8, -1.12, 1.3);
-    }
-  }
-  for (let i = 0; i < 6; i++) {
-    washBlob(ctx, rng() * TILE, rng() * TILE, 34 + rng() * 40, 22 + rng() * 30, i % 2 === 0 ? W.light : DARK, 0.08 + rng() * 0.07);
-  }
-
-  // Cast-in horizontal accent reveals on the two lighter panels (neutral graphite / cool-grey).
-  for (const [ax, ay, col] of [
-    [22, 62, W.light],
-    [150, 190, W.cool],
-  ] as const) {
-    const segs = jointSegments(rng, 84);
-    handJointH(ctx, segs, ax, ay, col, 0.58, 2.6, 2);
-    ctx.fillStyle = pc(W.chalk, 0.3);
-    ctx.fillRect(ax + 5, ay + 4.4, 74, 1.1);
-  }
-
-  // Vertical weather streaks (wrapped, neutral graphite / chalk).
-  for (let i = 0; i < 7; i++) {
-    const sx = 18 + rng() * (TILE - 36);
-    const sy = rng() * TILE;
-    const len = 55 + rng() * 110;
-    const wd = 4 + rng() * 6;
-    const col = i % 2 === 0 ? W.light : W.dim;
-    const a = 0.16 + rng() * 0.14;
+/** Wrapped vertical timber posts with sumi edges and grain. */
+function timberPosts(
+  ctx: CanvasRenderingContext2D,
+  rng: () => number,
+  xs: number[],
+  w: number,
+  color: string,
+  alpha: number,
+): void {
+  for (const x of xs) {
     tileWrap(ctx, () => {
-      const g = ctx.createLinearGradient(0, sy, 0, sy + len);
-      g.addColorStop(0, pc(col, 0));
-      g.addColorStop(0.38, pc(col, a));
-      g.addColorStop(1, pc(col, 0));
-      ctx.fillStyle = g;
-      ctx.fillRect(sx, sy, wd, len);
-    });
-  }
-
-  // Form-tie cone bolts at every panel corner.
-  for (const bx of [24, half - 24, half + 24, TILE - 24]) {
-    for (const by of [24, half - 24, half + 24, TILE - 24]) {
-      ctx.fillStyle = pc(DARK, 0.9);
-      ctx.beginPath();
-      ctx.arc(bx, by, 3.2, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = pc(W.chalk, 0.54);
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(bx, by, 4.3, Math.PI * 0.85, Math.PI * 1.85);
-      ctx.stroke();
-    }
-  }
-
-  // Thin hand-drawn panel reveals (wrapped at the tile edges).
-  const hSeg = jointSegments(rng, TILE);
-  const vSeg = jointSegments(rng, TILE);
-  tileWrap(ctx, () => {
-    handJointV(ctx, vSeg, 0, 0, W.line, 0.54, 2.4, 2.2);
-    handJointV(ctx, vSeg, half, 0, W.cool, 0.54, 2.4, 2.2);
-    handJointH(ctx, hSeg, 0, 0, W.cool, 0.54, 2.4, 2.2);
-    handJointH(ctx, hSeg, 0, half, W.line, 0.54, 2.4, 2.2);
-  });
-}
-
-/** Pale stone / concrete facade swatch: 128 × 64 running-bond panels, hand-drawn seams and faint banding. */
-function drawOffice(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  swatchBase(ctx, rng, [78, 79, 80]);
-  const ch = 64;
-  const uw = 128;
-  const rows = TILE / ch;
-
-  // Per-panel tone wash + horizontal sedimentary streaks (wrapped, neutral).
-  for (let r = 0; r < rows; r++) {
-    const off = (r % 2) * (uw / 2);
-    for (let c = 0; c < 2; c++) {
-      const x0 = c * uw + off;
-      const y0 = r * ch;
-      const q = rng();
-      wrapRect(
-        ctx,
-        x0 + 4,
-        y0 + 4,
-        uw - 8,
-        ch - 9,
-        q < 0.5 ? pc(W.light, 0.04 + q * 0.06) : pc(DARK, 0.1 + (q - 0.5) * 0.16),
-      );
-      for (let k = 0; k < 3; k++) {
-        const sx = x0 + 10 + rng() * 26;
-        const sy = y0 + 14 + k * 15 + rng() * 5;
-        const sl = uw * (0.35 + rng() * 0.42);
-        wrapRect(ctx, sx, sy, sl, 2, pc(k % 2 === 0 ? W.line : W.light, 0.13 + rng() * 0.1));
-      }
-    }
-  }
-
-  // Subtle horizontal pencil bands through the panel mid-heights (hand-drawn).
-  for (const by of [32, 160]) {
-    const segs = jointSegments(rng, TILE);
-    handJointH(ctx, segs, 0, by, W.line, 0.3, 2, 1.8);
-    ctx.fillStyle = pc(W.chalk, 0.18);
-    ctx.fillRect(0, by + 3.2, TILE, 1.1);
-  }
-
-  // Faint neutral stains + small nicks (wrapped).
-  for (let i = 0; i < 5; i++) {
-    washBlob(ctx, rng() * TILE, rng() * TILE, 30 + rng() * 46, 20 + rng() * 26, i % 2 ? W.light : DARK, 0.08 + rng() * 0.07);
-  }
-  for (let i = 0; i < 9; i++) {
-    const nx = rng() * TILE;
-    const ny = rng() * TILE;
-    const nl = 4 + rng() * 7;
-    tileWrap(ctx, () => {
-      ctx.strokeStyle = pc(W.chalk, 0.4);
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(nx, ny);
-      ctx.lineTo(nx + nl, ny + 2 + nl * 0.3);
-      ctx.stroke();
-    });
-  }
-
-  // Slab joints: hand-drawn horizontal courses + staggered vertical joints.
-  for (let r = 0; r < rows; r++) {
-    const y0 = r * ch;
-    const off = (r % 2) * (uw / 2);
-    const hSegs = jointSegments(rng, TILE);
-    tileWrap(ctx, () => handJointH(ctx, hSegs, 0, y0, W.light, 0.6, 2.4, 2.2));
-    for (let c = 0; c < 2; c++) {
-      const vSegs = jointSegments(rng, ch - 4);
-      tileWrap(ctx, () => handJointV(ctx, vSegs, off + c * uw, y0 + 2, W.line, 0.54, 2.2, 2.2));
-    }
-  }
-}
-
-/** Warm stucco/plaster swatch: neutral trowel sweeps, cracks, faint floor line and corner grime strip. */
-function drawApartment(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  swatchBase(ctx, rng, [82, 76, 70]);
-
-  // Soft trowel mottling (wrapped, neutral).
-  for (let i = 0; i < 16; i++) {
-    const light = i % 3 !== 0;
-    washBlob(
-      ctx,
-      rng() * TILE,
-      rng() * TILE,
-      24 + rng() * 44,
-      16 + rng() * 26,
-      light ? W.light : DARK,
-      (light ? 0.12 : 0.14) + rng() * 0.07,
-    );
-  }
-
-  // Curved trowel sweeps (wrapped arcs, neutral graphite / chalk).
-  for (let i = 0; i < 30; i++) {
-    const cx = rng() * TILE;
-    const cy = rng() * TILE;
-    const rx = 26 + rng() * 46;
-    const ry = 10 + rng() * 22;
-    const rot = (rng() - 0.5) * 0.9;
-    const a0 = rng() * TAU;
-    const span = 0.4 + rng() * 0.85;
-    const light = i % 4 !== 0;
-    const col = light ? (i % 2 ? W.line : W.chalk) : DARK;
-    const alpha = light ? (i % 3 === 0 ? 0.34 + rng() * 0.14 : 0.5 + rng() * 0.2) : 0.26 + rng() * 0.12;
-    const lw = 1.6 + rng() * 1.5;
-    tileWrap(ctx, () => {
-      ctx.strokeStyle = pc(col, alpha);
-      ctx.lineWidth = lw;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, rot, a0, a0 + span);
-      ctx.stroke();
-    });
-  }
-
-  // Hairline plaster cracks (dark line with light graphite offset, wrapped).
-  for (let i = 0; i < 3; i++) {
-    let x = rng() * TILE;
-    let y = rng() * TILE;
-    let ang = rng() * TAU;
-    const pts: Array<[number, number]> = [[x, y]];
-    for (let k = 0; k < 5; k++) {
-      ang += (rng() - 0.5) * 0.9;
-      x += Math.cos(ang) * (9 + rng() * 12);
-      y += Math.sin(ang) * (9 + rng() * 12);
-      pts.push([x, y]);
-    }
-    tileWrap(ctx, () => {
-      ctx.strokeStyle = pc(W.chalk, 0.55);
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(pts[0]![0] + 1.4, pts[0]![1] + 1.4);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0] + 1.4, pts[k]![1] + 1.4);
-      ctx.stroke();
-      ctx.strokeStyle = pc(DARK, 0.85);
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(pts[0]![0], pts[0]![1]);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
-      ctx.stroke();
-    });
-  }
-
-  // Chipped plaster patches showing a slightly lighter grey base coat (wrapped irregular flakes, neutral).
-  for (let i = 0; i < 3; i++) {
-    const px = 26 + rng() * (TILE - 52);
-    const py = 30 + rng() * (TILE - 60);
-    const pr = 7 + rng() * 6;
-    const pts: Array<[number, number]> = [];
-    for (let k = 0; k < 7; k++) {
-      const a = (k / 7) * TAU;
-      const rr = pr * (0.6 + rng() * 0.55);
-      pts.push([px + Math.cos(a) * rr * 1.35, py + Math.sin(a) * rr * 0.7]);
-    }
-    tileWrap(ctx, () => {
-      ctx.fillStyle = pc(W.mid, 0.5);
-      ctx.beginPath();
-      ctx.moveTo(pts[0]![0], pts[0]![1]);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = pc(DARK, 0.78);
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.strokeStyle = pc(W.chalk, 0.58);
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(pts[4]![0], pts[4]![1] + 1.2);
-      ctx.lineTo(pts[5]![0], pts[5]![1] + 1.2);
-      ctx.lineTo(pts[6]![0], pts[6]![1] + 1.2);
-      ctx.stroke();
-    });
-  }
-
-  // Faint horizontal floor line at the swatch edge (wraps cleanly, hand-drawn).
-  const floorSegs = jointSegments(rng, TILE);
-  tileWrap(ctx, () => handJointH(ctx, floorSegs, 0, 0, W.light, 0.62, 2.6, 2.2));
-
-  // Corner grime strip running down the tile edge (wrapped): soft dark band + graphite streaks + stipple.
-  tileWrap(ctx, () => {
-    const g = ctx.createLinearGradient(-22, 0, 22, 0);
-    g.addColorStop(0, pc(W.dim, 0));
-    g.addColorStop(0.42, pc(W.dim, 0.3));
-    g.addColorStop(0.5, pc(DARK, 0.5));
-    g.addColorStop(0.58, pc(W.dim, 0.3));
-    g.addColorStop(1, pc(W.dim, 0));
-    ctx.fillStyle = g;
-    ctx.fillRect(-22, 0, 44, TILE);
-  });
-  for (let i = 0; i < 12; i++) {
-    const gx = -15 + rng() * 30;
-    const gy = rng() * TILE;
-    const gl = 26 + rng() * 90;
-    const col = i % 3 === 0 ? W.line : i % 3 === 1 ? W.mid : W.light;
-    const alpha = i % 3 === 2 ? 0.36 + rng() * 0.14 : 0.5 + rng() * 0.22;
-    const lw = 1.3 + rng() * 1.5;
-    tileWrap(ctx, () => {
-      ctx.strokeStyle = pc(col, alpha);
-      ctx.lineWidth = lw;
-      ctx.beginPath();
-      ctx.moveTo(gx, gy);
-      ctx.bezierCurveTo(gx + 2, gy + gl * 0.35, gx - 2, gy + gl * 0.7, gx + 1, gy + gl);
-      ctx.stroke();
-    });
-  }
-  for (let i = 0; i < 40; i++) {
-    const gx = -18 + rng() * 36;
-    const gy = rng() * TILE;
-    wrapRect(ctx, gx, gy, 1.6 + rng() * 1.6, 1.6 + rng() * 1.6, pc(i % 3 === 0 ? W.dim : DARK, 0.55));
-  }
-}
-
-/** Weathered brick swatch: running-bond courses, neutral mortar lines, graphite washes, chips and a steel patch. */
-function drawIndustrial(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  swatchBase(ctx, rng, [72, 68, 64]);
-  brickWall(ctx, rng, {
-    courseH: 16,
-    unitW: 32,
-    mortar: W.light,
-    mortarAlpha: 0.5,
-    mortarLw: 2.1,
-    washes: [W.mid, W.dim, W.light, W.dim],
-    washAlpha: 0.24,
-  });
-
-  // Soot + damp weathering (wrapped neutral washes).
-  for (const [x, y, rx, ry, col, a] of [
-    [56, 66, 54, 40, DARK, 0.42],
-    [184, 150, 60, 46, DARK, 0.4],
-    [96, 206, 46, 34, W.dim, 0.26],
-    [212, 44, 42, 32, W.dim, 0.28],
-    [150, 226, 38, 30, W.mid, 0.18],
-  ] as const) {
-    washBlob(ctx, x, y, rx, ry, col, a);
-  }
-
-  // Vertical damp streaks (wrapped neutral graphite).
-  for (let i = 0; i < 6; i++) {
-    const sx = 16 + rng() * (TILE - 32);
-    const sy = rng() * TILE;
-    const len = 34 + rng() * 80;
-    const wd = 4 + rng() * 5;
-    const col = i % 2 ? W.dim : W.mid;
-    const a = 0.26 + rng() * 0.16;
-    tileWrap(ctx, () => {
-      const g = ctx.createLinearGradient(0, sy, 0, sy + len);
-      g.addColorStop(0, pc(col, 0));
-      g.addColorStop(0.35, pc(col, a));
-      g.addColorStop(1, pc(col, 0));
-      ctx.fillStyle = g;
-      ctx.fillRect(sx, sy, wd, len);
-    });
-  }
-
-  // Chipped mortar corners + hairline cracks (neutral).
-  for (let i = 0; i < 14; i++) {
-    const cx = rng() * TILE;
-    const cy = Math.round(rng() * 16) * 16;
-    const cw = 5 + rng() * 8;
-    tileWrap(ctx, () => {
-      ctx.fillStyle = pc(DARK, 0.78);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + cw, cy + 2);
-      ctx.lineTo(cx + cw * 0.55, cy + 5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = pc(W.chalk, 0.42);
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + cw, cy + 2);
-      ctx.stroke();
-    });
-  }
-  for (let i = 0; i < 3; i++) {
-    const x0 = 20 + rng() * (TILE - 40);
-    const y0 = 20 + rng() * (TILE - 40);
-    const pts: Array<[number, number]> = [[x0, y0]];
-    let x = x0;
-    let y = y0;
-    let ang = Math.PI / 2 + (rng() - 0.5) * 0.8;
-    for (let k = 0; k < 4; k++) {
-      ang += (rng() - 0.5) * 0.9;
-      x += Math.cos(ang) * (8 + rng() * 10);
-      y += Math.sin(ang) * (8 + rng() * 10);
-      pts.push([x, y]);
-    }
-    tileWrap(ctx, () => {
-      ctx.strokeStyle = pc(DARK, 0.88);
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(pts[0]![0], pts[0]![1]);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
-      ctx.stroke();
-      ctx.strokeStyle = pc(W.line, 0.38);
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(pts[0]![0] + 1.6, pts[0]![1]);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0] + 1.6, pts[k]![1]);
-      ctx.stroke();
-    });
-  }
-
-  // Riveted steel cover plate: low-contrast neutral steel, dense pencil cross-hatch, no bright frame.
-  const sx = 148;
-  const sy = 86;
-  const sw = 58;
-  const sh = 38;
-  ctx.fillStyle = pc(DARK, 0.55);
-  ctx.fillRect(sx - 4, sy + 3, sw + 8, sh + 5);
-  const sg = ctx.createLinearGradient(sx, sy, sx + sw, sy + sh);
-  sg.addColorStop(0, 'rgb(132, 146, 160)');
-  sg.addColorStop(0.55, 'rgb(106, 122, 140)');
-  sg.addColorStop(1, 'rgb(78, 96, 118)');
-  ctx.fillStyle = sg;
-  ctx.fillRect(sx, sy, sw, sh);
-  hatchRect(ctx, rng, sx + 1, sy + 1, sw - 2, sh - 2, W.light, 0.46, 4.4, -1.05, 1.3);
-  hatchRect(ctx, rng, sx + 1, sy + 1, sw - 2, sh - 2, W.dim, 0.5, 5.6, 0.35, 1.4);
-  hatchRect(ctx, rng, sx + 1, sy + 1, sw - 2, sh - 2, DARK, 0.4, 6.8, 1.1, 1.2);
-  // Subtle bevel: a dim top-left highlight only, dark bottom/right shadow, no bright outline.
-  ctx.fillStyle = pc(W.line, 0.4);
-  ctx.fillRect(sx + 2, sy + 2, sw - 4, 1.6);
-  ctx.fillRect(sx + 2, sy + 2, 1.6, sh - 4);
-  ctx.fillStyle = pc(DARK, 0.82);
-  ctx.fillRect(sx, sy + sh - 2.4, sw, 2.4);
-  ctx.fillRect(sx + sw - 2.4, sy, 2.4, sh);
-  ctx.strokeStyle = pc(DARK, 0.85);
-  ctx.lineWidth = 2;
-  ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
-  for (const [rx, ry] of [
-    [sx + 9, sy + 9],
-    [sx + sw - 9, sy + 9],
-    [sx + 9, sy + sh - 9],
-    [sx + sw - 9, sy + sh - 9],
-  ] as const) {
-    ctx.fillStyle = pc(DARK, 0.9);
-    ctx.beginPath();
-    ctx.arc(rx, ry, 3, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = pc(W.chalk, 0.66);
-    ctx.beginPath();
-    ctx.arc(rx - 1, ry - 1, 1.5, 0, TAU);
-    ctx.fill();
-  }
-}
-
-/** Painted plaster + tiled wainscot swatch: faint neutral stripes, dado rail, tile lines and chipped paint. */
-function drawShop(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  swatchBase(ctx, rng, [82, 74, 70]);
-
-  const dadoY = 176;
-  const tileTop = 186;
-  const tileH = 30;
-  const tileW = 32;
-  const tileBottom = tileTop + tileH * 2;
-
-  // Upper wall: faint neutral stripes with hand-drawn pinstripes.
-  for (let k = 0; k < TILE / tileW; k++) {
-    const x = k * tileW;
-    ctx.fillStyle = k % 2 === 0 ? pc(W.light, 0.08) : pc(DARK, 0.16);
-    ctx.fillRect(x, 0, tileW, dadoY);
-    ctx.fillStyle = pc(DARK, 0.42);
-    ctx.fillRect(x - 1.5, 0, 3, dadoY);
-    ctx.fillStyle = pc(W.line, 0.55);
-    ctx.fillRect(x + 1.5, 0, 2, dadoY);
-    if (k % 2 === 0) {
-      ctx.fillStyle = pc(W.dim, 0.34);
-      ctx.fillRect(x + 3.5, 0, 1.2, dadoY);
-    }
-  }
-  for (let i = 0; i < 9; i++) {
-    washBlob(ctx, rng() * TILE, rng() * dadoY, 30 + rng() * 40, 20 + rng() * 30, i % 2 ? W.light : DARK, 0.08 + rng() * 0.08);
-  }
-
-  // Chipped paint flakes on the plaster (wrapped irregular flakes, neutral).
-  for (let i = 0; i < 3; i++) {
-    const px = rng() * TILE;
-    const py = 20 + rng() * (dadoY - 60);
-    const pr = 5 + rng() * 5;
-    const pts: Array<[number, number]> = [];
-    for (let k = 0; k < 7; k++) {
-      const a = (k / 7) * TAU;
-      const rr = pr * (0.6 + rng() * 0.55);
-      pts.push([px + Math.cos(a) * rr * 1.35, py + Math.sin(a) * rr * 0.7]);
-    }
-    tileWrap(ctx, () => {
-      ctx.fillStyle = pc(W.mid, 0.5);
-      ctx.beginPath();
-      ctx.moveTo(pts[0]![0], pts[0]![1]);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = pc(DARK, 0.78);
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.strokeStyle = pc(W.chalk, 0.5);
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(pts[4]![0], pts[4]![1] + 1.2);
-      ctx.lineTo(pts[5]![0], pts[5]![1] + 1.2);
-      ctx.lineTo(pts[6]![0], pts[6]![1] + 1.2);
-      ctx.stroke();
-    });
-  }
-  // A few vertical damp drips below the upper wall (neutral graphite).
-  for (let i = 0; i < 4; i++) {
-    const sx = 16 + rng() * (TILE - 32);
-    const sy = 10 + rng() * 100;
-    const len = 18 + rng() * 34;
-    const wd = 3 + rng() * 3;
-    const col = i % 2 ? W.mid : W.line;
-    const a = 0.42 + rng() * 0.16;
-    tileWrap(ctx, () => {
-      const g = ctx.createLinearGradient(0, sy, 0, sy + len);
-      g.addColorStop(0, pc(col, 0));
-      g.addColorStop(0.4, pc(col, a));
-      g.addColorStop(1, pc(col, 0));
-      ctx.fillStyle = g;
-      ctx.fillRect(sx, sy, wd, len);
-    });
-  }
-
-  // Dado rail: light neutral trim band between ink rules (hand-drawn).
-  const dadoSegs = jointSegments(rng, TILE);
-  handJointH(ctx, dadoSegs, 0, dadoY, W.light, 0.7, 4.2, 2.2);
-  ctx.fillStyle = pc(W.chalk, 0.5);
-  ctx.fillRect(0, dadoY + 1.1, TILE, 1.2);
-  ctx.fillStyle = pc(DARK, 0.8);
-  ctx.fillRect(0, dadoY + 4.8, TILE, 2);
-  ctx.fillStyle = pc(W.dim, 0.55);
-  ctx.fillRect(0, dadoY + 7.6, TILE, 1.6);
-
-  // Wainscot: two rows of glazed tiles with subtle neutral washes and glaze glints.
-  for (let r = 0; r < 2; r++) {
-    for (let c = 0; c < TILE / tileW; c++) {
-      const x = c * tileW;
-      const y = tileTop + r * tileH;
-      const q = rng();
-      ctx.fillStyle =
-        q < 0.4
-          ? pc(W.light, 0.06 + q * 0.1)
-          : q < 0.75
-            ? pc(DARK, 0.1 + (q - 0.4) * 0.16)
-            : pc(DARK, 0.18 + (q - 0.75) * 0.2);
-      ctx.fillRect(x + 2, y + 2, tileW - 4, tileH - 4);
-      if (rng() < 0.6) {
-        const gx = x + 5 + rng() * 10;
-        const ga = 0.4 + rng() * 0.2;
-        ctx.strokeStyle = pc(W.chalk, ga);
-        ctx.lineWidth = 1.8;
+      ctx.fillStyle = pc(DARK, 0.4);
+      ctx.fillRect(x - w / 2 - 2, 0, w + 4, TILE);
+      ctx.fillStyle = pc(color, alpha);
+      ctx.fillRect(x - w / 2, 0, w, TILE);
+      ctx.strokeStyle = pc(DARK, 0.22);
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 5; k++) {
+        const gx = x - w / 2 + 2 + rng() * (w - 4);
+        const gy = rng() * TILE;
         ctx.beginPath();
-        ctx.moveTo(gx, y + 21);
-        ctx.lineTo(gx + 9, y + 7);
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(gx + (rng() - 0.5) * 2, gy + 18 + rng() * 30);
         ctx.stroke();
       }
-    }
-  }
-  // Grout lines (hand-drawn).
-  for (let c = 0; c < TILE / tileW; c++) {
-    const segs = jointSegments(rng, tileBottom - tileTop);
-    tileWrap(ctx, () => handJointV(ctx, segs, c * tileW, tileTop, W.light, 0.56, 1.9, 2));
-  }
-  for (let r = 0; r <= 2; r++) {
-    const y = tileTop + r * tileH;
-    ctx.fillStyle = pc(DARK, 0.74);
-    ctx.fillRect(0, y - 2, TILE, 2);
-    ctx.fillStyle = pc(W.line, 0.56);
-    ctx.fillRect(0, y, TILE, 1.9);
-  }
-
-  // Base trim at the bottom edge of the swatch (skirting / floor line).
-  ctx.fillStyle = pc(DARK, 0.78);
-  ctx.fillRect(0, tileBottom, TILE, 2);
-  ctx.fillStyle = pc(W.light, 0.68);
-  ctx.fillRect(0, tileBottom + 2, TILE, 4);
-  ctx.fillStyle = pc(W.mid, 0.6);
-  ctx.fillRect(0, tileBottom + 6, TILE, 2);
-  ctx.fillStyle = pc(DARK, 0.78);
-  ctx.fillRect(0, tileBottom + 8, TILE, 2);
-}
-
-/** Fluted deco stone swatch: 16 reeded ribs, soft neutral shading and a chevron / stepped trim band. */
-function drawDeco(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  swatchBase(ctx, rng, [86, 82, 74]);
-  const rib = 16;
-
-  // Reeded ribs: per-rib shading gradient + crisp groove and neutral chalk ridge.
-  for (let k = 0; k < TILE / rib; k++) {
-    const x = k * rib;
-    const g = ctx.createLinearGradient(x, 0, x + rib, 0);
-    g.addColorStop(0, pc(DARK, 0.44));
-    g.addColorStop(0.3, pc(DARK, 0.06));
-    g.addColorStop(0.55, pc(W.mid, 0.22));
-    g.addColorStop(0.72, pc(W.chalk, 0.26));
-    g.addColorStop(1, pc(DARK, 0.36));
-    ctx.fillStyle = g;
-    ctx.fillRect(x, 0, rib, TILE);
-    ctx.fillStyle = pc(DARK, 0.84);
-    ctx.fillRect(x, 0, 2.2, TILE);
-    ctx.fillStyle = pc(W.line, 0.52);
-    ctx.fillRect(x + 7, 0, 2.4, TILE);
-    ctx.fillStyle = pc(W.chalk, 0.44);
-    ctx.fillRect(x + 8.1, 0, 1, TILE);
-  }
-
-  // Subtle weathering: vertical streaks (neutral).
-  for (let i = 0; i < 6; i++) {
-    const sx = 12 + rng() * (TILE - 24);
-    const sy = rng() * TILE;
-    const len = 40 + rng() * 90;
-    const wd = 5 + rng() * 6;
-    const col = i % 2 ? W.dim : DARK;
-    const a = 0.2 + rng() * 0.12;
-    tileWrap(ctx, () => {
-      const g = ctx.createLinearGradient(0, sy, 0, sy + len);
-      g.addColorStop(0, pc(col, 0));
-      g.addColorStop(0.4, pc(col, a));
-      g.addColorStop(1, pc(col, 0));
-      ctx.fillStyle = g;
-      ctx.fillRect(sx, sy, wd, len);
+      ctx.fillStyle = pc(P.ink, 0.88);
+      ctx.fillRect(x - w / 2 - 1.2, 0, 2, TILE);
+      ctx.fillRect(x + w / 2 - 0.8, 0, 2, TILE);
+      ctx.fillStyle = pc(W.chalk, 0.2);
+      ctx.fillRect(x - w / 2 + 2, 0, Math.max(1, w * 0.14), TILE);
     });
-  }
-  // Chipped ridges (chalk tick + dark shadow).
-  for (let i = 0; i < 10; i++) {
-    const cx = rng() * TILE;
-    const cy = rng() * TILE;
-    const cw = 5 + rng() * 7;
-    tileWrap(ctx, () => {
-      ctx.strokeStyle = pc(W.chalk, 0.42);
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + cw, cy + 2.5);
-      ctx.stroke();
-      ctx.strokeStyle = pc(DARK, 0.72);
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy + 1.8);
-      ctx.lineTo(cx + cw * 0.8, cy + 3.8);
-      ctx.stroke();
-    });
-  }
-
-  // Chevron / stepped trim band (64 px period in x, wraps seamlessly, neutral pencil).
-  const bandTop = 104;
-  const bandBot = 158;
-  for (const ry of [bandTop, bandBot]) {
-    const segs = jointSegments(rng, TILE);
-    handJointH(ctx, segs, 0, ry, W.light, 0.54, 2.2, 2);
-    ctx.fillStyle = pc(W.chalk, 0.34);
-    ctx.fillRect(0, ry + 0.6, TILE, 1);
-  }
-  const chevron = (dy: number, col: string, alpha: number, lw: number): void => {
-    ctx.strokeStyle = pc(col, alpha);
-    ctx.lineWidth = lw;
-    ctx.lineJoin = 'miter';
-    ctx.beginPath();
-    for (let i = 0; i <= 9; i++) {
-      const x = i * 32 - 32;
-      const y = 131 + dy + (i % 2 === 0 ? -12 : 12);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  };
-  chevron(-7, W.mid, 0.62, 2);
-  chevron(0, DARK, 0.82, 6.4);
-  chevron(0, W.line, 0.85, 3.2);
-  chevron(0, W.chalk, 0.6, 1.2);
-
-  // Short stepped key blocks above the peaks (neutral).
-  for (let i = 0; i < 4; i++) {
-    const px = 32 + i * 64;
-    ctx.fillStyle = pc(W.line, 0.66);
-    ctx.fillRect(px - 7, 107.6, 14, 3.2);
-    ctx.fillStyle = pc(DARK, 0.7);
-    ctx.fillRect(px - 7, 110.8, 14, 1.5);
   }
 }
 
-/** Civic ashlar swatch: large neutral stone blocks, hand-drawn joints, lifting holes and pencil hatching. */
-function drawCivic(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  swatchBase(ctx, rng, [86, 84, 78]);
-  const ch = 64;
-  const uw = 128;
-  const rows = TILE / ch;
+/** Wrapped horizontal timber beams with sumi edges and grain. */
+function timberBeams(
+  ctx: CanvasRenderingContext2D,
+  rng: () => number,
+  ys: number[],
+  h: number,
+  color: string,
+  alpha: number,
+): void {
+  for (const y of ys) {
+    tileWrap(ctx, () => {
+      ctx.fillStyle = pc(DARK, 0.4);
+      ctx.fillRect(0, y - h / 2 - 2, TILE, h + 4);
+      ctx.fillStyle = pc(color, alpha);
+      ctx.fillRect(0, y - h / 2, TILE, h);
+      ctx.strokeStyle = pc(DARK, 0.22);
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 6; k++) {
+        const gx = rng() * TILE;
+        const gy = y - h / 2 + 2 + rng() * Math.max(1, h - 4);
+        ctx.beginPath();
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(gx + 22 + rng() * 40, gy + (rng() - 0.5) * 1.6);
+        ctx.stroke();
+      }
+      ctx.fillStyle = pc(P.ink, 0.88);
+      ctx.fillRect(0, y - h / 2 - 1.2, TILE, 2);
+      ctx.fillRect(0, y + h / 2 - 0.8, TILE, 2);
+      ctx.fillStyle = pc(W.chalk, 0.2);
+      ctx.fillRect(0, y - h / 2 + 2, TILE, Math.max(1, h * 0.14));
+    });
+  }
+}
 
-  // Blocks: neutral tone wash, top-lit bevel, pencil hatching, chisel marks and lifting holes.
-  for (let r = 0; r < rows; r++) {
-    const off = (r % 2) * (uw / 2);
-    for (let c = 0; c < 2; c++) {
-      const x0 = c * uw + off;
-      const y0 = r * ch;
-      const q = rng();
-      const warm = q < 0.5;
-      const bx = x0 + 4;
-      const by = y0 + 4;
-      const bw = uw - 8;
-      const bh = ch - 9;
-      const wash = warm ? pc(W.light, 0.06 + q * 0.08) : pc(DARK, 0.08 + (q - 0.5) * 0.12);
-      const hatchA = 0.5 + rng() * 0.2;
-      const chisels: Array<[number, number, number]> = [];
-      for (let k = 0; k < 3; k++) chisels.push([bx + 10 + rng() * (bw - 34), by + 10 + rng() * (bh - 22), 8 + rng() * 10]);
-      const holes: Array<[number, number]> = [
-        [bx + 22, by + bh - 18],
-        [bx + bw - 22, by + 16],
-      ];
+/** Shoji paper panel: warm paper, ink lattice and timber frame. */
+function shojiPanel(
+  ctx: CanvasRenderingContext2D,
+  rng: () => number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  cols: number,
+  rows: number,
+  frame: string,
+): void {
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, pc(P.cream, 0.92));
+  g.addColorStop(1, pc('226, 207, 169', 0.92));
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+  for (let i = 0; i < 5; i++) {
+    washBlob(ctx, x + rng() * w, y + rng() * h, 10 + rng() * 16, 8 + rng() * 12, i % 2 ? W.chalk : W.mid, 0.16);
+  }
+  ctx.fillStyle = pc(frame, 0.9);
+  const tw = Math.max(2, Math.min(w, h) * 0.055);
+  for (let c = 1; c < cols; c++) ctx.fillRect(x + (w * c) / cols - tw / 2, y, tw, h);
+  for (let r = 1; r < rows; r++) ctx.fillRect(x, y + (h * r) / rows - tw / 2, w, tw);
+  frameFill(ctx, x, y, w, h, frame, Math.max(3, tw * 1.5), 0.95);
+  ctx.strokeStyle = pc(DARK, 0.35);
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x - 1, y - 1, w + 2, h + 2);
+}
+
+/** Weathered horizontal wood planks (wrapped across the tile). */
+function woodPlanks(
+  ctx: CanvasRenderingContext2D,
+  rng: () => number,
+  y0: number,
+  y1: number,
+  plankH: number,
+  color: string,
+  alpha: number,
+): void {
+  for (let y = y0; y < y1; y += plankH) {
+    const tone = alpha * (0.78 + rng() * 0.32);
+    wrapRect(ctx, 0, y, TILE, plankH - 1.5, pc(color, tone));
+    wrapRect(ctx, 0, y + plankH - 3.5, TILE, 2.4, pc(DARK, 0.55));
+    wrapRect(ctx, 0, y + 1.2, TILE, 1.6, pc(W.chalk, 0.18));
+    // Grain strokes.
+    for (let k = 0; k < 3; k++) {
+      const gx = rng() * TILE;
+      const gy = y + 3 + rng() * Math.max(1, plankH - 8);
+      const len = 20 + rng() * 60;
       tileWrap(ctx, () => {
-        ctx.fillStyle = wash;
-        ctx.fillRect(bx, by, bw, bh);
-        const g = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
-        g.addColorStop(0, pc(W.chalk, 0.12));
-        g.addColorStop(0.45, pc(W.chalk, 0));
-        g.addColorStop(1, pc(DARK, 0.3));
-        ctx.fillStyle = g;
-        ctx.fillRect(bx, by, bw, bh);
-        // Fine ink hatching + a few light graphite strokes.
-        hatchRect(ctx, rng, bx, by, bw, bh, DARK, hatchA, 5.8, -1.02, 1.4);
-        hatchRect(ctx, rng, bx, by, bw, bh, W.mid, 0.24, 9.5, 0.72, 1.3);
-        for (const [cx, cy, cl] of chisels) {
-          ctx.strokeStyle = pc(W.chalk, 0.42);
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(cx + cl, cy - cl * 0.35);
-          ctx.stroke();
-        }
-        for (const [hx, hy] of holes) {
-          ctx.fillStyle = pc(DARK, 0.9);
-          ctx.beginPath();
-          ctx.arc(hx, hy, 3, 0, TAU);
-          ctx.fill();
-          ctx.strokeStyle = pc(W.line, 0.5);
-          ctx.lineWidth = 1.3;
-          ctx.beginPath();
-          ctx.arc(hx, hy, 3.9, 0.2, Math.PI - 0.2);
-          ctx.stroke();
-        }
+        ctx.strokeStyle = pc(DARK, 0.24);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(gx + len, gy + (rng() - 0.5) * 2);
+        ctx.stroke();
       });
     }
-  }
-
-  // Large ashlar joints: hand-drawn horizontal beds and staggered perp joints.
-  for (let r = 0; r < rows; r++) {
-    const off = (r % 2) * (uw / 2);
-    const y0 = r * ch;
-    for (let c = 0; c < 2; c++) {
-      const x0 = c * uw + off;
-      const ha = 0.56 + rng() * 0.12;
-      const hSegs = jointSegments(rng, uw);
-      tileWrap(ctx, () => handJointH(ctx, hSegs, x0, y0, W.light, ha, 2.6, 2.6));
-      const va = 0.5 + rng() * 0.12;
-      const vSegs = jointSegments(rng, ch - 4);
-      tileWrap(ctx, () => handJointV(ctx, vSegs, x0, y0 + 2, W.line, va, 2.2, 2.4));
-      wrapRect(ctx, x0 + 6, y0 + 5.2, uw - 12, 1.4, pc(W.dim, 0.36));
+    // Occasional plank butt joint.
+    if (rng() < 0.55) {
+      const jx = rng() * TILE;
+      wrapRect(ctx, jx, y, 2, plankH - 2, pc(DARK, 0.5));
     }
   }
+}
 
-  // Soft weathering + corner chips along the bed joints (wrapped, neutral).
+/** Vertical koshi lattice over a warm paper backing (wrapped). */
+function koshiLattice(
+  ctx: CanvasRenderingContext2D,
+  rng: () => number,
+  y0: number,
+  y1: number,
+  slatW: number,
+  gap: number,
+  color: string,
+): void {
+  wrapRect(ctx, 0, y0, TILE, y1 - y0, pc('226, 207, 169', 0.72));
+  // Shadowed backing streaks.
   for (let i = 0; i < 6; i++) {
-    washBlob(ctx, rng() * TILE, rng() * TILE, 28 + rng() * 36, 18 + rng() * 24, i % 2 ? DARK : W.light, 0.08 + rng() * 0.07);
+    washBlob(ctx, rng() * TILE, y0 + rng() * (y1 - y0), 18 + rng() * 22, 12 + rng() * 16, DARK, 0.12);
   }
-  for (let i = 0; i < 8; i++) {
-    const cx = rng() * TILE;
-    const cy = Math.floor(rng() * 4) * ch;
-    const len = 5 + rng() * 7;
-    tileWrap(ctx, () => {
-      ctx.strokeStyle = pc(W.chalk, 0.42);
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + len, cy + 2.2);
-      ctx.stroke();
-    });
+  const step = slatW + gap;
+  for (let x = 0; x < TILE; x += step) {
+    wrapRect(ctx, x, y0, slatW, y1 - y0, pc(color, 0.92));
+    wrapRect(ctx, x + slatW - 1, y0, 1.8, y1 - y0, pc(P.ink, 0.85));
+    wrapRect(ctx, x, y0, 1.4, y1 - y0, pc(DARK, 0.4));
+    wrapRect(ctx, x + 1.6, y0, 1.4, y1 - y0, pc(W.chalk, 0.16));
+  }
+  // Horizontal rails.
+  for (const ry of [y0, (y0 + y1) / 2, y1]) {
+    wrapRect(ctx, 0, ry - 3, TILE, 6, pc(color, 0.96));
+    wrapRect(ctx, 0, ry - 4, TILE, 2, pc(P.ink, 0.9));
+    wrapRect(ctx, 0, ry + 3, TILE, 2, pc(P.ink, 0.85));
   }
 }
 
-/** Old brick swatch: running bond, light neutral mortar, grey headers, soot and low-contrast stone repairs. */
-function drawLoft(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  swatchBase(ctx, rng, [78, 70, 64]);
-  brickWall(ctx, rng, {
-    courseH: 16,
-    unitW: 32,
-    mortar: W.light,
-    mortarAlpha: 0.58,
-    mortarLw: 2.1,
-    washes: [W.mid, W.dim, W.light, W.dim],
-    washAlpha: 0.26,
-  });
-
-  // Scattered cooler grey header bricks through the bond (subtle cool-grey tone).
-  for (let i = 0; i < 9; i++) {
-    const c = Math.floor(rng() * 8);
-    const r = Math.floor(rng() * 16);
-    const off = (r % 2) * 16;
-    wrapRect(ctx, c * 32 + off + 2, r * 16 + 3, 28, 10, pc(W.cool, 0.22 + rng() * 0.12));
-  }
-
-  // Soot / weather washes (wrapped neutral).
-  for (const [x, y, rx, ry, col, a] of [
-    [70, 40, 60, 40, DARK, 0.4],
-    [190, 190, 64, 44, DARK, 0.38],
-    [140, 86, 46, 34, W.dim, 0.26],
-    [40, 170, 40, 30, W.mid, 0.2],
-  ] as const) {
-    washBlob(ctx, x, y, rx, ry, col, a);
-  }
-
-  // Stone repair patches: low-contrast grey tone only, hatched and jointed (no bright rims or frames).
-  const patch = (px: number, py: number, pw: number, ph: number): void => {
-    ctx.fillStyle = 'rgb(196, 178, 148)';
-    ctx.fillRect(px, py, pw, ph);
-    const g = ctx.createLinearGradient(px, py, px + pw, py + ph);
-    g.addColorStop(0, pc(W.chalk, 0.16));
-    g.addColorStop(0.5, pc(W.chalk, 0));
-    g.addColorStop(1, pc(DARK, 0.28));
-    ctx.fillStyle = g;
-    ctx.fillRect(px, py, pw, ph);
-    hatchRect(ctx, rng, px + 1, py + 1, pw - 2, ph - 2, DARK, 0.3, 4.6, -1.05, 1.3);
-    hatchRect(ctx, rng, px + 1, py + 1, pw - 2, ph - 2, W.mid, 0.32, 5.4, 0.85, 1.3);
-    ctx.fillStyle = pc(DARK, 0.7);
-    ctx.fillRect(px, py + ph - 2.2, pw, 2.2);
-    ctx.fillRect(px + pw - 2.2, py, 2.2, ph);
-    ctx.fillStyle = pc(W.dim, 0.55);
-    ctx.fillRect(px, py, pw, 1.4);
-    ctx.fillRect(px, py, 1.4, ph);
-  };
-  patch(96, 112, 64, 32);
-  // Split the big repair into two stone blocks with a mortar joint.
-  ctx.fillStyle = pc(DARK, 0.7);
-  ctx.fillRect(127, 114, 2.4, 28);
-  ctx.fillStyle = pc(W.dim, 0.5);
-  ctx.fillRect(129.4, 115, 1.2, 26);
-  patch(192, 64, 32, 16);
-
-  // Worn mortar ticks at the bed joints + hairline cracks (neutral).
-  for (let i = 0; i < 16; i++) {
-    const nx = rng() * TILE;
-    const ny = Math.round(rng() * 16) * 16 + 2;
-    const nl = 4 + rng() * 7;
-    tileWrap(ctx, () => {
-      ctx.strokeStyle = pc(W.chalk, 0.55);
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(nx, ny);
-      ctx.lineTo(nx + nl, ny - 0.8);
-      ctx.stroke();
-    });
-  }
-  for (let i = 0; i < 3; i++) {
-    const x0 = 20 + rng() * (TILE - 40);
-    const y0 = 20 + rng() * (TILE - 40);
-    const pts: Array<[number, number]> = [[x0, y0]];
-    let x = x0;
-    let y = y0;
-    let ang = Math.PI / 2 + (rng() - 0.5) * 0.7;
-    for (let k = 0; k < 4; k++) {
-      ang += (rng() - 0.5) * 0.8;
-      x += Math.cos(ang) * (7 + rng() * 9);
-      y += Math.sin(ang) * (7 + rng() * 9);
-      pts.push([x, y]);
+/** Namako-kabe: dark tile wainscot with raised chalk diagonal joints (wrapped). */
+function namakoWall(ctx: CanvasRenderingContext2D, rng: () => number, y0: number, y1: number): void {
+  wrapRect(ctx, 0, y0, TILE, y1 - y0, pc('44, 62, 78', 0.82));
+  const cell = 32;
+  for (let y = y0; y < y1; y += cell) {
+    for (let x = 0; x < TILE; x += cell) {
+      const tone = rng();
+      if (tone < 0.4) wrapRect(ctx, x + 3, y + 3, cell - 6, cell - 6, pc(DARK, 0.16));
+      else if (tone > 0.75) wrapRect(ctx, x + 3, y + 3, cell - 6, cell - 6, pc(W.cool, 0.12));
     }
-    tileWrap(ctx, () => {
-      ctx.strokeStyle = pc(DARK, 0.88);
-      ctx.lineWidth = 1.7;
+  }
+  // Diagonal raised joints (two directions), wrapped.
+  tileWrap(ctx, () => {
+    ctx.strokeStyle = pc(W.chalk, 0.62);
+    ctx.lineWidth = 3.2;
+    for (let i = -TILE; i <= TILE * 2; i += cell) {
       ctx.beginPath();
-      ctx.moveTo(pts[0]![0], pts[0]![1]);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
+      ctx.moveTo(i, y0);
+      ctx.lineTo(i + (y1 - y0), y1);
       ctx.stroke();
-      ctx.strokeStyle = pc(W.line, 0.36);
-      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(pts[0]![0] + 1.5, pts[0]![1]);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0] + 1.5, pts[k]![1]);
+      ctx.moveTo(i, y1);
+      ctx.lineTo(i + (y1 - y0), y0);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = pc(DARK, 0.55);
+    ctx.lineWidth = 1.4;
+    for (let i = -TILE; i <= TILE * 2; i += cell) {
+      ctx.beginPath();
+      ctx.moveTo(i + 2.6, y0);
+      ctx.lineTo(i + (y1 - y0) + 2.6, y1);
+      ctx.stroke();
+    }
+  });
+  // Clip the diagonal joints to the wainscot band by re-covering above/below with paper.
+  // (callers draw plaster above y0; the band bottom is the tile edge)
+  void y0;
+}
+
+/** Lacquered vermilion temple / pagoda wall: plaster field, posts, beams, bracket marks. */
+function drawTower(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [72, 76, 84]);
+  // Plaster wash variation and fine mottling.
+  for (let i = 0; i < 5; i++) {
+    washBlob(ctx, rng() * TILE, rng() * TILE, 26 + rng() * 36, 18 + rng() * 26, i % 2 ? W.chalk : W.mid, 0.12);
+  }
+  // Subtle plaster panel joints.
+  handJointH(ctx, jointSegments(rng, TILE), 0, 64, W.mid, 0.35, 1.8, 1.6);
+  handJointH(ctx, jointSegments(rng, TILE), 0, 192, W.mid, 0.3, 1.8, 1.6);
+  // Vermilion posts and beams with ink keylines.
+  timberPosts(ctx, rng, [32, 160], 24, P.terracotta, 0.86);
+  timberBeams(ctx, rng, [0, 128], 20, P.terracotta, 0.84);
+  // Ochre bracket blocks under the beams.
+  for (const bx of [64, 96, 192, 224]) {
+    wrapRect(ctx, bx - 7, 16, 14, 12, pc(P.ochre, 0.8));
+    wrapRect(ctx, bx - 7, 16, 14, 2.4, pc(P.ink, 0.85));
+    wrapRect(ctx, bx - 7, 26, 14, 2.4, pc(P.ink, 0.7));
+  }
+  // Small round temple crest in each bay.
+  for (const cx of [96, 224]) {
+    tileWrap(ctx, () => {
+      ctx.fillStyle = pc(P.ink, 0.75);
+      ctx.beginPath();
+      ctx.arc(cx, 72, 13, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = pc(P.cream, 0.85);
+      ctx.beginPath();
+      ctx.arc(cx, 72, 9.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = pc(P.terracotta, 0.9);
+      ctx.beginPath();
+      ctx.arc(cx, 72, 5.5, 0, TAU);
+      ctx.fill();
+    });
+  }
+}
+
+/** Ryokan plaster and dark timber frame with shoji panels. */
+function drawOffice(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [64, 70, 78]);
+  for (let i = 0; i < 4; i++) {
+    washBlob(ctx, rng() * TILE, rng() * TILE, 28 + rng() * 34, 20 + rng() * 24, i % 2 ? W.chalk : W.dim, 0.11);
+  }
+  // Two shoji bays per tile with heavy timber frame around them.
+  shojiPanel(ctx, rng, 22, 62, 92, 120, 4, 5, P.ink);
+  shojiPanel(ctx, rng, 142, 62, 92, 120, 4, 5, P.ink);
+  timberPosts(ctx, rng, [0, 128], 16, '74, 52, 36', 0.9);
+  timberBeams(ctx, rng, [0, 40, 200, 240], 14, '74, 52, 36', 0.88);
+  // Indigo plaster frieze between the beams.
+  wrapRect(ctx, 0, 204, TILE, 28, pc(P.prussian, 0.24));
+  // Small indigo noren crest marks along the top band.
+  for (const cx of [64, 192]) {
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(P.prussian, 0.7);
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(cx, 16, 8, 0, TAU);
       ctx.stroke();
     });
   }
 }
+
+/** Nagaya row house: weathered plank wainscot under plaster and timber posts. */
+function drawApartment(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [76, 70, 64]);
+  woodPlanks(ctx, rng, 92, TILE, 20, '112, 78, 50', 0.62);
+  timberBeams(ctx, rng, [0, 84, 240], 14, '66, 46, 32', 0.9);
+  timberPosts(ctx, rng, [0, 128], 14, '66, 46, 32', 0.86);
+  // A narrow paper window in the plaster band (wrapped in x).
+  shojiPanel(ctx, rng, 40, 22, 64, 44, 3, 2, P.ink);
+  shojiPanel(ctx, rng, 168, 22, 64, 44, 3, 2, P.ink);
+  // Plaster mottling.
+  for (let i = 0; i < 4; i++) {
+    washBlob(ctx, rng() * TILE, rng() * 80, 26 + rng() * 26, 14 + rng() * 18, i % 2 ? W.chalk : W.mid, 0.14);
+  }
+}
+
+/** Mill / workshop: white plaster with exposed half-timbering and diagonal braces. */
+function drawIndustrial(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [70, 74, 70]);
+  for (let i = 0; i < 5; i++) {
+    washBlob(ctx, rng() * TILE, rng() * TILE, 30 + rng() * 32, 20 + rng() * 22, i % 2 ? W.chalk : W.dim, 0.12);
+  }
+  // Half-timbered braces in the lower bays.
+  tileWrap(ctx, () => {
+    ctx.strokeStyle = pc('74, 52, 36', 0.86);
+    ctx.lineWidth = 12;
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    ctx.moveTo(8, 184);
+    ctx.lineTo(120, 248);
+    ctx.moveTo(136, 248);
+    ctx.lineTo(248, 184);
+    ctx.stroke();
+    ctx.strokeStyle = pc(P.ink, 0.8);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(2, 176);
+    ctx.lineTo(114, 240);
+    ctx.moveTo(142, 240);
+    ctx.lineTo(254, 176);
+    ctx.stroke();
+  });
+  timberPosts(ctx, rng, [0, 128], 18, '74, 52, 36', 0.9);
+  timberBeams(ctx, rng, [0, 128, 248], 18, '74, 52, 36', 0.88);
+  // Small ochre-painted mill cross in the upper bay.
+  for (const cx of [64, 192]) {
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(P.ochre, 0.78);
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(cx - 14, 64);
+      ctx.lineTo(cx + 14, 64);
+      ctx.moveTo(cx, 50);
+      ctx.lineTo(cx, 78);
+      ctx.stroke();
+      ctx.strokeStyle = pc(P.ink, 0.7);
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(cx - 20, 44, 40, 40);
+    });
+  }
+}
+
+/** Machiya townhouse: dark koshi lattice storefront under plaster and beam. */
+function drawShop(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [82, 74, 70]);
+  for (let i = 0; i < 4; i++) {
+    washBlob(ctx, rng() * TILE, rng() * 70, 28 + rng() * 30, 16 + rng() * 18, i % 2 ? W.chalk : W.mid, 0.14);
+  }
+  koshiLattice(ctx, rng, 84, TILE, 9, 9, '62, 42, 28');
+  timberBeams(ctx, rng, [0, 70, 84], 16, '58, 40, 28', 0.92);
+  timberPosts(ctx, rng, [0, 128], 14, '58, 40, 28', 0.9);
+  // Indigo noren strip hanging from the upper beam.
+  for (const [nx, nw] of [
+    [30, 44],
+    [86, 44],
+    [158, 44],
+    [214, 44],
+  ] as const) {
+    wrapRect(ctx, nx, 28, nw, 34, pc(P.prussian, 0.6));
+    wrapRect(ctx, nx, 28, nw, 3, pc(P.ink, 0.8));
+    wrapRect(ctx, nx, 60, nw, 3, pc(P.ink, 0.6));
+  }
+  // Small cream crest on each noren panel.
+  for (const cx of [52, 108, 180, 236]) {
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(P.cream, 0.86);
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cx, 45, 7, 0, TAU);
+      ctx.stroke();
+    });
+  }
+}
+
+/** Watchtower: bold vermilion lacquer bands over plaster with dark timber posts. */
+function drawDeco(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [78, 74, 72]);
+  for (let i = 0; i < 4; i++) {
+    washBlob(ctx, rng() * TILE, rng() * TILE, 26 + rng() * 30, 18 + rng() * 22, i % 2 ? W.chalk : W.dim, 0.12);
+  }
+  // Plaster fields between wide vermilion beams.
+  timberBeams(ctx, rng, [0, 128], 30, P.terracotta, 0.88);
+  timberBeams(ctx, rng, [30, 98, 158, 226], 7, '58, 40, 28', 0.86);
+  timberPosts(ctx, rng, [0, 128], 22, '54, 38, 28', 0.9);
+  // Gold studs on the vermilion beams.
+  for (const by of [0, 128]) {
+    for (const bx of [26, 54, 84, 110, 154, 182, 212, 238]) {
+      wrapRect(ctx, bx - 4, by - 4, 8, 8, pc(P.ochre, 0.92));
+      wrapRect(ctx, bx - 4, by - 4, 8, 1.8, pc(P.ink, 0.8));
+    }
+  }
+  // Diamond crest in each plaster panel.
+  for (const cx of [64, 192]) {
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(P.prussian, 0.72);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, 48);
+      ctx.lineTo(cx + 18, 64);
+      ctx.lineTo(cx, 80);
+      ctx.lineTo(cx - 18, 64);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = pc(P.ochre, 0.7);
+      ctx.beginPath();
+      ctx.arc(cx, 64, 4.5, 0, TAU);
+      ctx.fill();
+    });
+  }
+}
+
+/** Shrine / temple: luminous plaster with vermilion posts, beams and a lattice transom. */
+function drawCivic(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [80, 76, 70]);
+  for (let i = 0; i < 5; i++) {
+    washBlob(ctx, rng() * TILE, rng() * TILE, 30 + rng() * 34, 22 + rng() * 24, i % 2 ? W.chalk : W.mid, 0.13);
+  }
+  // Transom lattice near the top.
+  for (let x = 16; x < TILE - 12; x += 16) {
+    wrapRect(ctx, x, 26, 6, 34, pc(P.terracotta, 0.82));
+    wrapRect(ctx, x, 26, 6, 2, pc(P.ink, 0.8));
+  }
+  wrapRect(ctx, 0, 22, TILE, 5, pc(P.ink, 0.82));
+  wrapRect(ctx, 0, 58, TILE, 5, pc(P.ink, 0.82));
+  // Vermilion posts and beams.
+  timberPosts(ctx, rng, [28, 156], 28, P.terracotta, 0.88);
+  timberBeams(ctx, rng, [0, 128], 24, P.terracotta, 0.86);
+  // Ochre lotus-petal bracket row under the main beam.
+  for (let x = 8; x < TILE; x += 24) {
+    wrapRect(ctx, x, 12, 12, 10, pc(P.ochre, 0.72));
+    wrapRect(ctx, x, 12, 12, 2, pc(P.ink, 0.8));
+  }
+  // Small ink enso crest in each bay.
+  for (const cx of [92, 220]) {
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(P.ink, 0.72);
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, 76, 16, 0.35, TAU - 0.5);
+      ctx.stroke();
+    });
+  }
+}
+
+/** Kura storehouse: white plaster over namako-kabe tile wainscot and dark timber band. */
+function drawLoft(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [82, 80, 76]);
+  for (let i = 0; i < 4; i++) {
+    washBlob(ctx, rng() * TILE, rng() * 120, 28 + rng() * 34, 16 + rng() * 20, i % 2 ? W.chalk : W.mid, 0.13);
+  }
+  namakoWall(ctx, rng, 138, TILE);
+  timberBeams(ctx, rng, [0, 132, 138, 250], 12, '58, 40, 28', 0.9);
+  timberPosts(ctx, rng, [0, 128], 14, '58, 40, 28', 0.86);
+  // Small barred plaster window in the upper white field.
+  shojiPanel(ctx, rng, 42, 26, 44, 54, 2, 3, P.ink);
+  shojiPanel(ctx, rng, 170, 26, 44, 54, 2, 3, P.ink);
+}
+
 
 /** Abandoned-city grime: moss colonies, soot/water streaks, rust runs, cracks and chipped plaster. */
 function addAbandonedDecay(ctx: CanvasRenderingContext2D, rng: () => number, style: BuildingStyle): void {
@@ -1532,45 +1133,23 @@ export function createFacadeTextures(): Record<BuildingStyle, THREE.CanvasTextur
   return out;
 }
 
-/** Sparse skyline facade tile: quiet neutral wall + one small dusty-blue lit window. */
+/** Sparse distant facade tile: washi plaster, timber rails and one warm shoji window. */
 export function createWindowTexture(): THREE.CanvasTexture {
   const rng = makeRng(4411);
   const { canvas, ctx } = canvas2d(TILE, TILE);
   swatchBase(ctx, rng, [42, 43, 45]);
 
   // Hand-drawn floor courses wrap cleanly across the tile.
-  handJointH(ctx, jointSegments(rng, TILE), 0, 96, W.line, 0.72, 2.2, 2);
+  handJointH(ctx, jointSegments(rng, TILE), 0, 96, W.mid, 0.6, 2.2, 2);
   handJointH(ctx, jointSegments(rng, TILE), 0, 224, W.mid, 0.5, 1.8, 1.8);
   handJointV(ctx, jointSegments(rng, TILE), 196, 0, W.mid, 0.42, 1.8, 1.8);
 
-  // One small recessed window with muted blue glazing (~1.2 m × 3 m on a tall box).
-  const wx = 58;
-  const wy = 130;
-  const ww = 48;
-  const wh = 62;
-  ctx.fillStyle = pc(W.dim, 0.9);
-  ctx.fillRect(wx - 5, wy - 5, ww + 10, wh + 10);
-  const g = ctx.createLinearGradient(0, wy, 0, wy + wh);
-  g.addColorStop(0, 'rgb(44, 70, 102)');
-  g.addColorStop(1, 'rgb(31, 78, 121)');
-  ctx.fillStyle = g;
-  ctx.fillRect(wx, wy, ww, wh);
-  ctx.fillStyle = pc(W.light, 0.32);
-  ctx.beginPath();
-  ctx.moveTo(wx + 3, wy + 3);
-  ctx.lineTo(wx + ww * 0.46, wy + 3);
-  ctx.lineTo(wx + 3, wy + wh * 0.4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = pc(P.ink, 0.95);
-  ctx.fillRect(wx + ww / 2 - 2, wy, 4, wh);
-  ctx.fillRect(wx, wy + wh * 0.48 - 2, ww, 4);
-  frameFill(ctx, wx, wy, ww, wh, P.ink, 4, 0.95);
-  ctx.fillStyle = pc(W.light, 0.85);
-  ctx.fillRect(wx - 7, wy + wh + 4, ww + 14, 3.5);
+  // One glowing shoji window with a dark timber surround.
+  shojiPanel(ctx, rng, 58, 126, 56, 68, 3, 4, P.ink);
+  ctx.fillStyle = pc(P.terracotta, 0.82);
+  ctx.fillRect(50, 196, 72, 6);
   ctx.fillStyle = pc(P.ink, 0.85);
-  ctx.fillRect(wx - 7, wy + wh + 7.5, ww + 14, 2);
-  inkRect(ctx, wx, wy, ww, wh, 2, 0.9);
+  ctx.fillRect(50, 202, 72, 2);
 
   const tex = toTexture(canvas, true);
   // The skyline boxes have 0..1 face UVs, so bake a sparse tile count.
@@ -1593,7 +1172,7 @@ export function createGlowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Center floor emblem decal: brushed enso, seal and painted "09" on transparent canvas. */
+/** Center floor emblem decal: brushed enso, vermilion sun disc and five shrine-seal marks. */
 export function createEmblemTexture(): THREE.CanvasTexture {
   const s = 1024;
   const { canvas, ctx } = canvas2d(s, s);
@@ -1645,35 +1224,57 @@ export function createEmblemTexture(): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // Painted "09" with a washi halo so it reads over the street.
+  // Vermilion sun disc with a hand-painted edge.
+  ctx.fillStyle = vermilion;
+  ctx.beginPath();
+  for (let i = 0; i <= 72; i++) {
+    const a = (i / 72) * TAU;
+    const r = 250 + Math.sin(a * 5 + 1.2) * 4 + (rng() - 0.5) * 3;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(26, 23, 20, 0.55)';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+
+  // Painted "AKANE" in washi with a sumi outline.
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '700 230px Caveat, "Patrick Hand", sans-serif';
+  ctx.font = '700 196px Caveat, "Patrick Hand", sans-serif';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = 'rgba(241, 230, 204, 0.85)';
-  ctx.lineWidth = 22;
-  ctx.strokeText('09', 0, -10);
-  ctx.fillStyle = ink;
-  ctx.fillText('09', 0, -10);
-
-  ctx.fillStyle = indigo;
-  ctx.font = '400 34px "Share Tech Mono", monospace';
-  ctx.fillText('S E C T O R', 0, -160);
-  ctx.fillText('B R E A C H   P O I N T', 0, 150);
-
-  // Vermilion seal block.
-  ctx.save();
-  ctx.translate(250, 250);
-  ctx.rotate(0.06);
-  ctx.fillStyle = vermilion;
-  ctx.fillRect(-58, -58, 116, 116);
-  ctx.strokeStyle = '#F1E6CC';
-  ctx.lineWidth = 7;
-  ctx.strokeRect(-42, -42, 84, 84);
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 18;
+  ctx.strokeText('AKANE', 0, -12);
   ctx.fillStyle = '#F1E6CC';
-  ctx.font = '700 62px Caveat, "Patrick Hand", sans-serif';
-  ctx.fillText('九', 0, 4);
-  ctx.restore();
+  ctx.fillText('AKANE', 0, -12);
+
+  ctx.fillStyle = ink;
+  ctx.font = '400 32px "Share Tech Mono", monospace';
+  ctx.fillText('P R O V I N C E', 0, 128);
+
+  // Five small seal marks around the ring: the five shrine seals.
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + (i / 5) * TAU;
+    const x = Math.cos(a) * 363;
+    const y = Math.sin(a) * 363;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(a + Math.PI / 2);
+    ctx.fillStyle = i === 0 ? gold : vermilion;
+    ctx.fillRect(-20, -20, 40, 40);
+    ctx.strokeStyle = '#F1E6CC';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-13, -13, 26, 26);
+    ctx.fillStyle = '#F1E6CC';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1681,7 +1282,7 @@ export function createEmblemTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Painted woodblock billboard signs: opaque washi board, sumi rules, pigment lettering. */
+/** Painted woodblock cartouche signs: opaque washi board, sumi rules, pigment lettering. */
 export function createSignTexture(
   variant: 'sector' | 'city' | 'warning',
 ): THREE.CanvasTexture {
@@ -1742,16 +1343,16 @@ export function createSignTexture(
     ctx.fillStyle = indigo;
     ctx.font = '400 30px "Share Tech Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('// DISTRICT 09', 70, 108);
+    ctx.fillText('// AKANE PROVINCE', 70, 108);
     ctx.textAlign = 'right';
-    ctx.fillText('ORBITAL LINK: STABLE', w - 70, 108);
+    ctx.fillText('FIVE SEALS REMAIN', w - 70, 108);
     ctx.textAlign = 'left';
     ctx.fillStyle = ink;
-    ctx.font = '700 208px Caveat, Rajdhani, sans-serif';
-    ctx.fillText('SECTOR 09', 56, 268);
+    ctx.font = '700 236px Caveat, Rajdhani, sans-serif';
+    ctx.fillText('AKANE', 56, 258);
     ctx.fillStyle = vermilion;
     ctx.font = '700 62px Rajdhani, sans-serif';
-    ctx.fillText('BREACH PROTOCOL ACTIVE', 68, 400);
+    ctx.fillText('FIVE SHRINE SEALS AWAIT', 68, 400);
     ctx.fillStyle = indigo;
     ctx.fillRect(68, 440, 580, 7);
     ctx.fillRect(668, 440, 80, 7);
@@ -1760,37 +1361,37 @@ export function createSignTexture(
     ctx.fillStyle = indigo;
     ctx.font = '400 30px "Share Tech Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('NIGHT DISTRICT // 2089', 70, 104);
+    ctx.fillText('OLD JAPAN // AKANE', 70, 104);
     ctx.fillStyle = ink;
     ctx.font = '700 250px Caveat, Rajdhani, sans-serif';
-    ctx.fillText('NEON', 58, 260);
+    ctx.fillText('YOKAI', 58, 258);
     ctx.fillStyle = vermilion;
-    ctx.font = '700 118px Rajdhani, sans-serif';
-    ctx.fillText('NEVER SLEEPS', 66, 408);
+    ctx.font = '700 98px Rajdhani, sans-serif';
+    ctx.fillText('HAUNT THE NIGHT', 66, 408);
     ctx.fillStyle = gold;
     for (let i = 0; i < 5; i++) ctx.fillRect(760 + i * 34, 360, 22, 62);
   } else {
     ctx.fillStyle = vermilion;
     ctx.font = '400 32px "Share Tech Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('!! CONTAINMENT ALERT !!', 70, 104);
+    ctx.fillText('!! SEAL BREAKING !!', 70, 104);
     ctx.fillStyle = ink;
     ctx.font = '700 190px Caveat, Rajdhani, sans-serif';
     ctx.fillText('DANGER', 58, 238);
     ctx.fillStyle = vermilion;
     ctx.font = '700 104px Rajdhani, sans-serif';
-    ctx.fillText('LIVE FIRE ZONE', 66, 360);
+    ctx.fillText('INK YOKAI NEAR', 66, 360);
+    // Brushed vermilion enso with a sumi exclamation mark.
     ctx.strokeStyle = vermilion;
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 12;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(850, 140);
-    ctx.lineTo(932, 292);
-    ctx.lineTo(768, 292);
-    ctx.closePath();
+    ctx.arc(850, 216, 82, 0.3, TAU - 0.4);
     ctx.stroke();
-    ctx.font = '700 108px Rajdhani, sans-serif';
+    ctx.fillStyle = ink;
+    ctx.font = '700 118px Rajdhani, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('!', 850, 250);
+    ctx.fillText('!', 850, 220);
     ctx.textAlign = 'left';
     ctx.fillStyle = ink;
     ctx.fillRect(66, 420, 840, 9);
@@ -1826,9 +1427,9 @@ export function createWarningTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Cordyceps ground creep: dark olive tendril scribbles and bracket-fungus shelf
- * clusters on a transparent canvas. Loose ink + pencil passes so the sketch
- * post-pass reads it as growth on the street, not a pasted sticker.
+ * Ink corruption ground creep: sumi and vermilion tendril scribbles and ink-bloom
+ * petal clusters on a transparent canvas. Loose ink + pencil passes so the sketch
+ * post-pass reads it as a stain on the street, not a pasted sticker.
  */
 export function createCreepTexture(): THREE.CanvasTexture {
   const S = 512;
@@ -1840,10 +1441,10 @@ export function createCreepTexture(): THREE.CanvasTexture {
   ctx.lineJoin = 'round';
 
   const INK = '26, 23, 20';
-  const DARK = '52, 42, 44';
-  const OLIVE = '94, 123, 61';
-  const OLIVE_MID = '122, 142, 76';
-  const PALE = '200, 64, 42';
+  const DARK = '44, 70, 102';
+  const OLIVE = '200, 64, 42';
+  const OLIVE_MID = '58, 50, 46';
+  const PALE = '215, 142, 147';
 
   const inBounds = (x: number, y: number): boolean => x > PAD && x < S - PAD && y > PAD && y < S - PAD;
 
@@ -1864,7 +1465,7 @@ export function createCreepTexture(): THREE.CanvasTexture {
     ctx.restore();
   };
 
-  /** Tapered hand-drawn stroke: ink underlay, olive body, thin pale pencil edge. */
+  /** Tapered hand-drawn stroke: sumi underlay, ink/vermilion body, thin blossom edge. */
   const inkStroke = (pts: Array<[number, number]>, w0: number, w1: number, alpha: number): void => {
     for (let i = 0; i < pts.length - 1; i++) {
       const k = i / Math.max(1, pts.length - 2);
@@ -1940,7 +1541,7 @@ export function createCreepTexture(): THREE.CanvasTexture {
     }
   };
 
-  /** Bracket-fungus shelf cluster: overlapping hatched fans anchored at (x,y). */
+  /** Ink-bloom petal cluster: overlapping hatched fans anchored at (x,y). */
   const shelfCluster = (x: number, y: number, r: number, side: number): void => {
     const count = 2 + Math.floor(rng() * 3);
     for (let s = 0; s < count; s++) {
@@ -1967,7 +1568,7 @@ export function createCreepTexture(): THREE.CanvasTexture {
       ctx.lineWidth = 3.4;
       ctx.stroke();
 
-      // Concentric growth bands + radial gill hatching.
+      // Concentric ink rings + radial petal hatching.
       for (let b = 1; b <= 2; b++) {
         ctx.strokeStyle = pc(b === 1 ? DARK : PALE, b === 1 ? 0.55 : 0.4);
         ctx.lineWidth = 1.6 + b * 0.6;
@@ -1996,7 +1597,7 @@ export function createCreepTexture(): THREE.CanvasTexture {
   ];
   for (const [ax, ay, scale] of anchors) {
     const spread = 128 * scale;
-    // Damp rot wash
+    // Wet ink wash
     for (let i = 0; i < 4; i++) {
       const ang = rng() * TAU;
       const rr = rng() * spread * 0.62;
@@ -2023,7 +1624,7 @@ export function createCreepTexture(): THREE.CanvasTexture {
       tendril(rx, ry, ang + (rng() - 0.5) * 0.5, (66 + rng() * 86) * (0.65 + scale * 0.6), 4.4 + rng() * 3.2, 2);
     }
 
-    // Shelf blobs nested around the core.
+    // Ink blooms nested around the core.
     const shelves = Math.round(3 * scale) + 1;
     for (let i = 0; i < shelves; i++) {
       const ang = rng() * TAU;
@@ -2033,7 +1634,7 @@ export function createCreepTexture(): THREE.CanvasTexture {
       shelfCluster(sx, sy, (20 + rng() * 16) * (0.6 + scale * 0.6), rng() > 0.5 ? 1 : -1);
     }
 
-    // Spore flecks / pencil stipple.
+    // Petal flecks / pencil stipple.
     for (let i = 0; i < Math.round(36 * scale); i++) {
       const ang = rng() * TAU;
       const rr = Math.sqrt(rng()) * spread * 1.05;
