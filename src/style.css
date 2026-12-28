@@ -3453,3 +3453,34 @@ body.touch .hud-panel {
   border-color: var(--ink);
   box-shadow: 2px 2px 0 rgba(26, 23, 20, 0.22);
 }
+
+/* ---------- Ink Yōkai wordmark: red sun disc behind the two-line title ---------- */
+.hero h1 {
+  position: relative;
+  z-index: 0;
+  font-size: clamp(4rem, 8.6vw, 8.4rem);
+  line-height: 0.86;
+}
+.hero h1::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 38%;
+  top: 46%;
+  width: clamp(240px, 30vw, 440px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(200, 64, 42, 0.15);
+  box-shadow: inset 0 0 0 3px rgba(200, 64, 42, 0.16);
+  pointer-events: none;
+}
+@media (max-width: 720px) {
+  .hero h1 {
+    font-size: clamp(3.5rem, 17vw, 6.4rem);
+  }
+  .hero h1::before {
+    left: 42%;
+    width: clamp(190px, 58vw, 320px);
+  }
+}

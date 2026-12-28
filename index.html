@@ -3,14 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#2c4666" />
-    <meta name="description" content="NEON BREACH — an ink-wash open-world FPS. Breach five district beacons in Sector 09 and survive the outbreak." />
-    <title>NEON BREACH — Ink Night Open-World FPS</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='4' fill='%23c8402a' stroke='%231a1714' stroke-width='3'/%3E%3Crect x='10' y='10' width='44' height='44' rx='2' fill='none' stroke='%23f1e6cc' stroke-width='2.5'/%3E%3Cpath d='M21 45V20l22 25V20' fill='none' stroke='%23f1e6cc' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <meta name="theme-color" content="#f1e6cc" />
+    <meta name="description" content="INK YŌKAI BREACH — an ink-wash open-world FPS. Unseal five shrine seals in Akane Province and survive the yōkai night." />
+    <title>INK YŌKAI BREACH — Old-Japan Ink-Wash FPS</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='4' fill='%23f1e6cc' stroke='%231a1714' stroke-width='3'/%3E%3Cpath d='M12 18h40M16 18l4 10M48 18l-4 10M20 28h24M25 28v24M39 28v24M32 24v28' fill='none' stroke='%23c8402a' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M14 21h36' stroke='%231a1714' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
   </head>
   <body data-state="menu">
     <div id="app">
-      <canvas id="game" aria-label="Neon Breach 3D arena"></canvas>
+      <canvas id="game" aria-label="Ink Yōkai Breach 3D arena"></canvas>
       <div id="damage-vignette" aria-hidden="true"></div>
       <div id="hit-dir" class="hit-dir" aria-hidden="true"></div>
       <div id="low-health" aria-hidden="true"></div>
@@ -26,21 +26,21 @@
       <div id="hud" aria-hidden="true">
         <div class="hud-top">
           <div class="hud-block hud-left">
-            <div class="hud-kicker">SECTOR 09</div>
+            <div class="hud-kicker">AKANE PROVINCE</div>
             <div class="hud-wave"><span class="wave-word" id="wave-word">DISTRICTS</span><span id="wave-num">00</span><span class="wave-total" id="wave-total">/ 05</span></div>
-            <div class="hud-small"><span class="dot cyan"></span> INFECTED <b id="enemy-count">00</b></div>
+            <div class="hud-small"><span class="dot cyan"></span> YŌKAI <b id="enemy-count">00</b></div>
             <div id="objective" class="objective">
               <div class="obj-kicker" id="objective-kicker">NEXT TARGET</div>
-              <div class="obj-row"><b id="objective-name">NEON QUARTER</b><span id="objective-dist"></span></div>
-              <div class="obj-sub" id="objective-sub">REACH BEACON + PRESS E</div>
+              <div class="obj-row"><b id="objective-name">VERMILION BRIDGE</b><span id="objective-dist"></span></div>
+              <div class="obj-sub" id="objective-sub">REACH SHRINE SEAL + PRESS E</div>
             </div>
           </div>
 
           <div class="hud-center">
             <div id="boss-bar" class="boss-bar">
               <div class="boss-head">
-                <span class="boss-tag"><i></i> RAT KING</span>
-                <span id="boss-name">RAT KING</span>
+                <span class="boss-tag"><i></i> SHUTEN-ONI</span>
+                <span id="boss-name">SHUTEN-ONI</span>
                 <span id="boss-hp">100%</span>
               </div>
               <div class="boss-track"><div id="boss-fill"></div><i></i><i></i><i></i></div>
@@ -57,9 +57,9 @@
         <div id="kill-feed" aria-live="off"></div>
 
         <div id="wave-banner" class="wave-banner">
-          <div class="wb-kicker" id="wave-kicker">INCOMING BREACH</div>
-          <div class="wb-title" id="wave-title">FIRST CONTACT</div>
-          <div class="wb-sub" id="wave-sub">WAVE 01 / 05 — PURGE THE INFECTED</div>
+          <div class="wb-kicker" id="wave-kicker">THE YŌKAI STIR</div>
+          <div class="wb-title" id="wave-title">LANTERNS WAKE</div>
+          <div class="wb-sub" id="wave-sub">WAVE 01 / 05 — THE YŌKAI STIR</div>
         </div>
 
         <div id="notice" class="notice"></div>
@@ -71,12 +71,12 @@
           <svg class="ch-reload" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="19" /></svg>
         </div>
 
-        <div id="buff-overdrive" class="buff-chip"><i></i>OVERDRIVE <b id="buff-timer">8.0</b>s</div>
-        <div id="upgrade-chip" class="buff-chip upgrade-chip"><i></i>UPGRADE AVAILABLE <span class="upgrade-hint">U</span></div>
+        <div id="buff-overdrive" class="buff-chip"><i></i>FURY CHARM <b id="buff-timer">8.0</b>s</div>
+        <div id="upgrade-chip" class="buff-chip upgrade-chip"><i></i>INK BLESSING READY <span class="upgrade-hint">U</span></div>
         <div id="waypoint" class="waypoint hidden" aria-hidden="true">
-          <i></i><b id="waypoint-name">NEON QUARTER</b><span id="waypoint-dist">0m</span>
+          <i></i><b id="waypoint-name">VERMILION BRIDGE</b><span id="waypoint-dist">0m</span>
         </div>
-        <div id="interact" class="interact hidden"><kbd>E</kbd><span id="interact-name">BREACH NEON QUARTER</span></div>
+        <div id="interact" class="interact hidden"><kbd>E</kbd><span id="interact-name">UNSEAL VERMILION BRIDGE</span></div>
         <canvas id="minimap" width="160" height="160" aria-hidden="true"></canvas>
 
         <div class="hud-bottom">
@@ -87,13 +87,13 @@
               <div class="health-track"><div id="health-fill"></div><i></i><i></i><i></i><i></i><i></i></div>
             </div>
             <div class="vitals-foot">
-              <span>REPAIR</span><div class="bar-mini"><div id="regen-fill"></div></div>
+              <span>MEND</span><div class="bar-mini"><div id="regen-fill"></div></div>
               <span class="dash-label">DASH</span><div class="bar-mini dash-mini"><div id="dash-fill"></div></div>
             </div>
           </div>
 
           <div class="ammo hud-panel">
-            <div class="panel-head"><span class="hud-kicker" id="weapon-name">VK-7 PULSE RIFLE</span><span class="fire-mode"><i></i> <span id="weapon-mode">AUTO</span></span></div>
+            <div class="panel-head"><span class="hud-kicker" id="weapon-name">SUMI REPEATER</span><span class="fire-mode"><i></i> <span id="weapon-mode">AUTO</span></span></div>
             <div class="ammo-row"><span id="ammo-current">32</span><span class="ammo-slash">/</span><span class="ammo-max" id="ammo-max">32</span></div>
             <div class="ammo-pips" id="ammo-pips"></div>
             <div class="reload-track"><div id="reload-fill"></div></div>
@@ -109,7 +109,7 @@
           <span class="touch-stick-hint">MOVE · PUSH FOR SPRINT</span>
         </div>
         <button id="touch-pause" class="touch-btn touch-pause" type="button" aria-label="Pause">PAUSE</button>
-        <button id="touch-use" class="touch-btn touch-use" type="button">BREACH</button>
+        <button id="touch-use" class="touch-btn touch-use" type="button">UNSEAL</button>
         <div class="touch-right">
           <div class="touch-utilities">
             <button id="touch-swap" class="touch-btn" type="button">SWAP</button>
@@ -130,27 +130,27 @@
         <header class="menu-top">
           <div class="brand">
             <span class="brand-mark" aria-hidden="true"><i></i><i></i></span>
-            <div><strong>NEON BREACH</strong><span>SECTOR 09 // OPEN CITY</span></div>
+            <div><strong>INK YŌKAI BREACH</strong><span>AKANE PROVINCE // FIVE SEALS</span></div>
           </div>
           <div class="menu-top-right">
-            <span class="live-dot"></span> SECTOR 09
+            <span class="live-dot"></span> AKANE PROVINCE
           </div>
         </header>
 
         <div class="menu-content">
           <div class="hero">
-            <div class="eyebrow"><i></i> OPEN-WORLD FPS <b>//</b> SECTOR 09</div>
-            <h1><span class="h1-neon">NEON</span><span class="h1-breach">BREACH</span></h1>
-            <p class="hero-copy">Breach five district beacons. Survive the outbreak.</p>
+            <div class="eyebrow"><i></i> OPEN-WORLD FPS <b>//</b> AKANE PROVINCE</div>
+            <h1><span class="h1-neon">INK YŌKAI</span><span class="h1-breach">BREACH</span></h1>
+            <p class="hero-copy">Unseal five shrine seals. Survive the yōkai night.</p>
 
             <div class="hero-actions">
               <button id="btn-start" class="btn btn-primary">
                 <span class="btn-glow"></span>
-                <span class="btn-label">START RUN</span>
+                <span class="btn-label">SET OUT</span>
                 <span class="btn-arrow">→</span>
               </button>
-              <button id="btn-continue" class="btn btn-ghost btn-continue hidden"><span class="btn-label">CONTINUE RUN</span><span class="btn-arrow">→</span></button>
-              <button id="btn-endless" class="btn btn-ghost btn-endless"><span class="btn-label">∞ ENDLESS SIEGE</span></button>
+              <button id="btn-continue" class="btn btn-ghost btn-continue hidden"><span class="btn-label">CONTINUE JOURNEY</span><span class="btn-arrow">→</span></button>
+              <button id="btn-endless" class="btn btn-ghost btn-endless"><span class="btn-label">∞ ENDLESS NIGHT</span></button>
               <div class="lock-note">
                 <span class="mouse-icon" aria-hidden="true"></span>
                 <div>CLICK TO LOCK MOUSE</div>
@@ -158,28 +158,28 @@
             </div>
 
             <div class="hero-meta">
-              <div><b>05</b><span>DISTRICTS</span></div>
-              <div><b>01</b><span>RAT KING</span></div>
+              <div><b>05</b><span>SHRINE SEALS</span></div>
+              <div><b>01</b><span>SHUTEN-ONI</span></div>
               <div><b>∞</b><span>RETRIES</span></div>
               <div><b id="menu-best">000000</b><span>BEST SCORE</span></div>
             </div>
           </div>
 
           <aside class="brief">
-            <div class="brief-head"><span>HOW IT WORKS</span></div>
+            <div class="brief-head"><span>THE RITUAL</span></div>
 
             <div class="brief-list">
               <div class="brief-item">
                 <span class="num">01</span>
-                <div><b>BREACH</b><p>Find each district beacon and press E.</p></div>
+                <div><b>UNSEAL</b><p>Find each shrine seal and press E.</p></div>
               </div>
               <div class="brief-item">
                 <span class="num">02</span>
-                <div><b>FIGHT</b><p>Swap weapons, dash, and chain kills for score.</p></div>
+                <div><b>PURIFY</b><p>Swap weapons, dash, and chain kills for score.</p></div>
               </div>
               <div class="brief-item">
                 <span class="num">03</span>
-                <div><b>SURVIVE</b><p>Take four districts to draw out the Rat King.</p></div>
+                <div><b>SURVIVE</b><p>Unseal four districts to draw out Shuten-oni.</p></div>
               </div>
             </div>
 
@@ -203,7 +203,7 @@
             <span><kbd>RMB</kbd> AIM</span>
             <span><kbd>R</kbd> RELOAD</span>
             <span><kbd>Q</kbd> DASH</span>
-            <span><kbd>E</kbd> BREACH</span>
+            <span><kbd>E</kbd> UNSEAL</span>
             <span><kbd>F</kbd> SHOVE</span>
             <span><kbd>1 2 3</kbd> WEAPONS</span>
             <span><kbd>ESC</kbd> PAUSE</span>
@@ -213,7 +213,7 @@
             <span>RIGHT SWIPE LOOK</span>
             <span>HOLD FIRE / AIM</span>
             <span>DASH · JUMP · SHOVE · SWAP</span>
-            <span>TAP BREACH ON PROMPT</span>
+            <span>TAP UNSEAL ON PROMPT</span>
           </div>
         </footer>
       </section>
@@ -226,8 +226,8 @@
 
           <div class="pause-actions">
             <button id="btn-resume" class="btn btn-primary"><span class="btn-label">RESUME</span><span class="btn-arrow">→</span></button>
-            <button id="btn-upgrade" class="btn btn-ghost btn-upgrade hidden"><span class="btn-label">UPGRADE AVAILABLE</span><span class="btn-arrow">U</span></button>
-            <button id="btn-restart-pause" class="btn btn-ghost">RESTART RUN</button>
+            <button id="btn-upgrade" class="btn btn-ghost btn-upgrade hidden"><span class="btn-label">INK BLESSING</span><span class="btn-arrow">U</span></button>
+            <button id="btn-restart-pause" class="btn btn-ghost">RESTART JOURNEY</button>
           </div>
 
           <div class="settings">
@@ -272,7 +272,7 @@
           </div>
 
           <div class="pause-foot">
-            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> BREACH</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> UPGRADE</span><span><kbd>1-3</kbd> WEAPONS</span><span><kbd>M</kbd> MUTE</span></div>
+            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> UNSEAL</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> BLESSING</span><span><kbd>1-3</kbd> WEAPONS</span><span><kbd>M</kbd> MUTE</span></div>
             <button id="btn-quit" class="text-btn">QUIT TO TITLE</button>
           </div>
         </div>
@@ -281,9 +281,9 @@
       <!-- ============================== UPGRADE DRAFT ============================== -->
       <section id="draft" class="overlay overlay-modal hidden" aria-hidden="true">
         <div class="modal draft-modal">
-          <div class="modal-kicker">FIELD UPGRADE</div>
+          <div class="modal-kicker">INK BLESSING</div>
           <h2>CHOOSE ONE</h2>
-          <p class="modal-copy">Salvage one upgrade for this run. Press 1, 2 or 3, or click a card.</p>
+          <p class="modal-copy">Choose one blessing for this run. Press 1, 2 or 3, or click a card.</p>
           <div class="draft-choices" id="draft-choices">
             <button type="button" class="btn btn-ghost draft-choice" data-index="0"><span class="btn-label">1</span><span class="draft-desc"></span></button>
             <button type="button" class="btn btn-ghost draft-choice" data-index="1"><span class="btn-label">2</span><span class="draft-desc"></span></button>
@@ -295,9 +295,9 @@
       <!-- ============================== END SCREEN ============================== -->
       <section id="end" class="overlay overlay-modal hidden" aria-hidden="true">
         <div class="modal end-modal">
-          <div class="end-kicker" id="end-kicker">OPERATION COMPLETE</div>
-          <h2 id="end-title">CITY HELD</h2>
-          <p class="modal-copy" id="end-sub">Sector 09 is secure.</p>
+          <div class="end-kicker" id="end-kicker">PROVINCE PURIFIED</div>
+          <h2 id="end-title">AKANE RESTORED</h2>
+          <p class="modal-copy" id="end-sub">Akane Province is at peace.</p>
 
           <div class="end-score">
             <span>FINAL SCORE</span>
@@ -315,8 +315,8 @@
           </div>
 
           <div class="end-actions">
-            <button id="btn-again" class="btn btn-primary"><span class="btn-label">REDEPLOY</span><span class="btn-arrow">→</span></button>
-            <button id="btn-endless-end" class="btn btn-ghost">∞ ENDLESS SIEGE</button>
+            <button id="btn-again" class="btn btn-primary"><span class="btn-label">SET OUT AGAIN</span><span class="btn-arrow">→</span></button>
+            <button id="btn-endless-end" class="btn btn-ghost">∞ ENDLESS NIGHT</button>
             <button id="btn-to-title" class="btn btn-ghost">MAIN MENU</button>
           </div>
         </div>

@@ -54,14 +54,14 @@ interface UpgradeDef {
 }
 
 const UPGRADES: UpgradeDef[] = [
-  { id: 'damage', label: '+15% DAMAGE', desc: 'All weapon damage increased.' },
-  { id: 'fireRate', label: '+12% FIRE RATE', desc: 'Weapons cycle faster.' },
-  { id: 'reload', label: '-20% RELOAD TIME', desc: 'Magazines refill faster.' },
-  { id: 'speed', label: '+8% MOVE SPEED', desc: 'Sprint and walk faster.' },
-  { id: 'dashCd', label: '-30% DASH COOLDOWN', desc: 'Dash recovers quicker.' },
-  { id: 'maxHp', label: '+25 MAX HP', desc: 'Suit integrity expanded; heals 25 now.' },
-  { id: 'magnet', label: '2x PICKUP MAGNET', desc: 'Pickup pull radius doubled.' },
-  { id: 'combo', label: '+2s COMBO WINDOW', desc: 'Kill chains stay alive longer.' },
+  { id: 'damage', label: 'INK EDGE +15%', desc: 'All weapon damage rises.' },
+  { id: 'fireRate', label: 'SWIFT BRUSH +12%', desc: 'Weapons cycle faster.' },
+  { id: 'reload', label: 'STEADY HANDS -20%', desc: 'Reloads and redraws finish faster.' },
+  { id: 'speed', label: 'WIND STRIDE +8%', desc: 'Move and sprint faster.' },
+  { id: 'dashCd', label: 'KITE STEP -30%', desc: 'Dash recovers sooner.' },
+  { id: 'maxHp', label: 'VITALITY +25', desc: 'Maximum life rises; heal 25 now.' },
+  { id: 'magnet', label: 'CHARM CALL 2x', desc: 'Charm pickup radius doubled.' },
+  { id: 'combo', label: 'LONG CHAIN +2s', desc: 'Kill chains stay alive longer.' },
 ];
 const UPGRADE_MAP: Record<UpgradeId, UpgradeDef> = Object.fromEntries(UPGRADES.map((u) => [u.id, u])) as Record<UpgradeId, UpgradeDef>;
 
@@ -1387,13 +1387,13 @@ export class Game {
     const shownBest = this.endless ? this.bestEndless : this.bestCampaign;
 
     const secured = this.districtStates.filter((st) => st === 'cleared').length;
-    el.endKicker.textContent = win ? 'OPERATION COMPLETE' : 'SIGNAL LOST';
-    el.endTitle.textContent = win ? 'SECTOR LIBERATED' : 'SUIT FAILURE';
+    el.endKicker.textContent = win ? 'PROVINCE PURIFIED' : 'INK CONSUMES YOU';
+    el.endTitle.textContent = win ? 'AKANE RESTORED' : 'FALLEN TO THE INK';
     el.endSub.textContent = win
-      ? 'All five districts are secure. The Rat King is down and Sector 09 outlives the dead.'
+      ? 'All five shrine seals are restored. Shuten-oni is slain and Akane Province wakes anew.'
       : this.endless
-        ? `Endless Siege held for ${pad2(Math.max(1, this.endlessWave + (this.waveActive ? 1 : 0)))} waves. The grid remembers your score.`
-        : `You secured ${secured} of ${DISTRICTS.length} districts before the grid went dark.`;
+        ? `Endless Night held for ${pad2(Math.max(1, this.endlessWave + (this.waveActive ? 1 : 0)))} waves. The province remembers your score.`
+        : `You unsealed ${secured} of ${DISTRICTS.length} shrine seals before the ink took you.`;
     el.endScore.textContent = formatScore(s.score);
     el.endBest.textContent = isBest ? 'NEW BEST SCORE' : `BEST ${formatScore(shownBest)}`;
     el.endBest.classList.toggle('new', isBest);
@@ -1457,7 +1457,7 @@ export class Game {
     this.supplyPillarMat.opacity = 0.85;
     this.supplyPillar.visible = true;
     const dist = Math.round(Math.hypot(p.x - this.player.pos.x, p.z - this.player.pos.z));
-    this.showNotice(`SUPPLY DROP // ${dist} m`, true, 2.4);
+    this.showNotice(`CHARM DROP // ${dist} m`, true, 2.4);
     this.effects.ring(new THREE.Vector3(p.x, 0.5, p.z), this.colCyan, { from: 0.5, to: 6.5, life: 0.6, strength: 1.2 });
     this.effects.flash(new THREE.Vector3(p.x, 2.2, p.z), this.colCyan, 3.2, 0.35);
   }
@@ -1499,7 +1499,7 @@ export class Game {
   private grantUpgrade(): void {
     this.upgradeCharges = Math.min(9, this.upgradeCharges + 1);
     this.updateUpgradeOption();
-    if (this.noticeT <= 0.05) this.showNotice('UPGRADE AVAILABLE // PAUSE + PRESS U', true, 2.8);
+    if (this.noticeT <= 0.05) this.showNotice('INK BLESSING READY // PAUSE + PRESS U', true, 2.8);
   }
 
   private updateUpgradeOption(): void {
@@ -1537,7 +1537,7 @@ export class Game {
         u.comboWindow += 2;
         break;
     }
-    this.showNotice(`${UPGRADE_MAP[id].label} ACQUIRED`, true, 1.8);
+    this.showNotice(`${UPGRADE_MAP[id].label} BLESSING`, true, 1.8);
   }
 
   private chooseUpgrade(index: number): void {
@@ -1596,14 +1596,14 @@ export class Game {
     if (kind === 'overdrive') {
       this.overdriveT = OVERDRIVE.DURATION;
       this.audio.pickup(true);
-      this.addFeed('OVERDRIVE ONLINE', `${OVERDRIVE.DURATION}s`, 'boss');
-      this.showNotice('OVERDRIVE // DAMAGE + FIRE RATE UP', true, 1.6);
+      this.addFeed('FURY CHARM', `${OVERDRIVE.DURATION}s`, 'boss');
+      this.showNotice('FURY CHARM // DAMAGE + FIRE RATE UP', true, 1.6);
       this.el.buffOverdrive.classList.add('show');
       return;
     }
     this.player.hp = Math.min(this.maxHp, this.player.hp + PICKUP_HEAL);
     this.audio.pickup();
-    this.addFeed('NANITE REPAIR', `+${PICKUP_HEAL} SUIT`, 'crit');
+    this.addFeed('MEDICINE CHARM', `+${PICKUP_HEAL} LIFE`, 'crit');
   }
 
   private onEnemyKilled(e: Enemy, crit: boolean): void {
@@ -1633,17 +1633,17 @@ export class Game {
 
     const killLabel =
       e.kind === 'brute'
-        ? 'RAT KING PUT DOWN'
+        ? 'SHUTEN-ONI SLAIN'
         : e.kind === 'spitter'
-          ? 'CLICKER DOWN'
+          ? 'NURE-ONNA DOWN'
           : e.kind === 'bloater'
-            ? 'BLOATER POPPED'
+            ? 'BAKE-DANUKI BURST'
             : e.kind === 'screamer'
-              ? 'SHAMBLER SILENCED'
+              ? 'KARASU-TENGU DOWN'
               : e.kind === 'crawler'
-                ? 'STALKER DOWN'
-                : 'RUNNER DOWN';
-    const label = crit ? `HEADSHOT // ${killLabel}` : killLabel;
+                ? 'TSUCHIGUMO DOWN'
+                : 'LANTERN YŌKAI DOWN';
+    const label = crit ? `CRITICAL // ${killLabel}` : killLabel;
     this.addFeed(label, `+${pts}`, e.kind === 'brute' ? 'boss' : crit ? 'crit' : '');
 
     // rapid-kill callout chain
@@ -1672,7 +1672,7 @@ export class Game {
     if (e.kind === 'brute') {
       this.shakeAmt = Math.min(1.3, this.shakeAmt + 0.6);
       this.slowT = Math.max(this.slowT, 0.55);
-      this.showNotice('RAT KING DOWN', false, 2.4);
+      this.showNotice('SHUTEN-ONI SLAIN', false, 2.4);
       // leave a cluster of cores
       this.pickups.spawn(e.pos, 'repair');
       this.pickups.spawn(e.pos, 'repair');
@@ -2108,7 +2108,7 @@ export class Game {
     this.setDistrictState(district, 'active');
     this.showBanner(
       {
-        kicker: w.brute > 0 ? 'PRIORITY BREACH' : 'BREACH DETECTED',
+        kicker: w.brute > 0 ? 'SHUTEN-ONI APPROACHES' : 'YŌKAI AWAKEN',
         title: w.name,
         sub: `${def.name} // ${w.sub}`,
         mode: w.brute > 0 ? 'boss' : '',
@@ -2150,9 +2150,9 @@ export class Game {
       }
       this.showBanner(
         {
-          kicker: 'SECTOR SECURE',
+          kicker: 'SEAL SECURED',
           title: 'WAVE CLEAR',
-          sub: `WAVE ${pad2(this.waveIndex + 1)} // +${bonus} BONUS // SUIT REPAIRED +18`,
+          sub: `WAVE ${pad2(this.waveIndex + 1)} // +${bonus} BONUS // LIFE RESTORED +18`,
           mode: 'clear',
         },
         2.2,
@@ -2175,9 +2175,9 @@ export class Game {
     }
     this.showBanner(
       {
-        kicker: last ? 'TARGET NEUTRALIZED' : 'DISTRICT SECURED',
-        title: last ? 'RAT KING DOWN' : 'DISTRICT SECURED',
-        sub: `${def?.name ?? 'SECTOR 09'} // +${bonus} BONUS // SUIT REPAIRED +18`,
+        kicker: last ? 'SHUTEN-ONI SLAIN' : 'DISTRICT PURIFIED',
+        title: last ? 'SHUTEN-ONI FALLEN' : 'SEAL RESTORED',
+        sub: `${def?.name ?? 'AKANE PROVINCE'} // +${bonus} BONUS // LIFE RESTORED +18`,
         mode: 'clear',
       },
       2.4,
@@ -2186,10 +2186,10 @@ export class Game {
       const outerCleared = this.districtStates.slice(0, 4).every((st) => st === 'cleared');
       if (outerCleared && this.districtStates[4] === 'locked') {
         this.setDistrictState(4, 'available');
-        this.showNotice('GROUND ZERO UNLOCKED', true, 2.6);
+        this.showNotice('GRAND TORII UNLOCKED', true, 2.6);
       }
     } else {
-      this.showNotice('SECTOR 09 LIBERATED', false, 2.6);
+      this.showNotice('AKANE PROVINCE PURIFIED', false, 2.6);
     }
     this.pendingVictory = last;
     this.intermission = last ? 2.8 : 2.0;
@@ -2229,7 +2229,7 @@ export class Game {
         if (this.waveTotal > 0 && remaining <= this.waveTotal * 0.6) {
           this.hordeTriggered = true;
           for (let k = 0; k < waveNow.horde; k++) this.toSpawn.push('shambler');
-          this.showNotice('HORDE INBOUND', true, 2.0);
+          this.showNotice('YŌKAI SURGE', true, 2.0);
         }
       }
       if (this.toSpawn.length > 0) {
@@ -2263,7 +2263,7 @@ export class Game {
               this.spawnTimer = kind === 'brute' ? 1.4 : rand(0.5, 0.9);
               if (kind === 'brute') {
                 this.shakeAmt = Math.min(1.2, this.shakeAmt + 0.5);
-                this.showNotice('PRIORITY TARGET INBOUND', true, 2.2);
+                this.showNotice('SHUTEN-ONI INBOUND', true, 2.2);
               }
             } else {
               this.spawnTimer = 0.3;
@@ -2325,7 +2325,7 @@ export class Game {
     this.overdriveT = Math.max(0, this.overdriveT - dt);
     if (this.overdriveT <= 0 && this.el.buffOverdrive.classList.contains('show')) {
       this.el.buffOverdrive.classList.remove('show');
-      this.showNotice('OVERDRIVE OFFLINE', false, 1.1);
+      this.showNotice('FURY CHARM FADES', false, 1.1);
     }
     this.multiT -= dt;
     if (this.multiT <= 0) this.multiCount = 0;
@@ -2402,8 +2402,8 @@ export class Game {
     if (ik !== this.interactKey) {
       this.interactKey = ik;
       if (this.interactTarget >= 0) {
-        el.interactName.textContent = `BREACH ${DISTRICTS[this.interactTarget]!.name}`;
-        el.touchUse.textContent = `BREACH ${DISTRICTS[this.interactTarget]!.name}`;
+        el.interactName.textContent = `UNSEAL ${DISTRICTS[this.interactTarget]!.name}`;
+        el.touchUse.textContent = `UNSEAL ${DISTRICTS[this.interactTarget]!.name}`;
         el.interact.classList.remove('hidden');
         el.touchUse.classList.add('show');
       } else {
@@ -2416,29 +2416,29 @@ export class Game {
     if (this.waveActive) {
       const def = this.activeDistrict >= 0 ? DISTRICTS[this.activeDistrict] : undefined;
       const left = this.enemies.activeCount + this.toSpawn.length;
-      el.objectiveKicker.textContent = 'BREACH ACTIVE';
-      el.objectiveName.textContent = def?.name ?? 'SECTOR 09';
+      el.objectiveKicker.textContent = 'SEAL ACTIVE';
+      el.objectiveName.textContent = def?.name ?? 'AKANE PROVINCE';
       el.objectiveDist.textContent = '';
-      el.objectiveSub.textContent = `PURGE THE INFECTED // ${pad2(left)} LEFT`;
+      el.objectiveSub.textContent = `PURIFY THE YŌKAI // ${pad2(left)} LEFT`;
     } else if (this.intermission > 0 && this.pendingVictory) {
-      el.objectiveKicker.textContent = 'MISSION COMPLETE';
-      el.objectiveName.textContent = 'SECTOR SECURE';
+      el.objectiveKicker.textContent = 'PROVINCE PURIFIED';
+      el.objectiveName.textContent = 'AKANE RESTORED';
       el.objectiveDist.textContent = '';
       el.objectiveSub.textContent = '';
     } else if (nearestAvail >= 0) {
       target = DISTRICTS[nearestAvail]!;
-      el.objectiveKicker.textContent = this.endless ? 'NEXT BREACH' : target.boss ? 'PRIORITY TARGET' : 'NEXT TARGET';
+      el.objectiveKicker.textContent = this.endless ? 'NEXT SEAL' : target.boss ? 'PRIORITY TARGET' : 'NEXT TARGET';
       el.objectiveName.textContent = target.name;
       el.objectiveDist.textContent = `${Math.round(nearDist)}m`;
-      el.objectiveSub.textContent = target.boss ? 'GROUND ZERO // PRESS E' : 'REACH BEACON + PRESS E';
+      el.objectiveSub.textContent = target.boss ? 'GRAND TORII // PRESS E' : 'REACH SHRINE SEAL + PRESS E';
     } else if (this.intermission > 0) {
       el.objectiveKicker.textContent = 'STAND BY';
-      el.objectiveName.textContent = 'DISTRICT SECURED';
+      el.objectiveName.textContent = 'SEAL RESTORED';
       el.objectiveDist.textContent = '';
-      el.objectiveSub.textContent = 'REGROUP // NEXT BEACON INBOUND';
+      el.objectiveSub.textContent = 'REGROUP // NEXT SEAL INBOUND';
     } else {
-      el.objectiveKicker.textContent = 'SECTOR 09';
-      el.objectiveName.textContent = 'SECTOR SECURE';
+      el.objectiveKicker.textContent = 'AKANE PROVINCE';
+      el.objectiveName.textContent = 'AKANE AT PEACE';
       el.objectiveDist.textContent = '';
       el.objectiveSub.textContent = '';
     }
@@ -2714,7 +2714,7 @@ export class Game {
       if (key !== c.boss) {
         c.boss = key;
         el.bossBar.classList.add('show');
-        el.bossName.textContent = 'RAT KING';
+        el.bossName.textContent = 'SHUTEN-ONI';
       }
       const ratio = clamp(boss.hp / boss.maxHp, 0, 1);
       const phaseTag = boss.enraged ? ' // ENRAGED' : boss.phase2 ? ' // PHASE II' : '';
