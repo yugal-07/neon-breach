@@ -20,9 +20,48 @@ const SPRINT_ROT = new THREE.Euler(0.24, 0.62, 0.16);
 const RELOAD_INSERT = 0.5;
 const RELOAD_CHARGE = 0.76;
 
+/** Paper starburst muzzle flash: ragged washi petals with dry-brush gaps (tinted per weapon). */
+function createPaperFlashTexture(): THREE.CanvasTexture {
+  const S = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+  const c = S / 2;
+  ctx.clearRect(0, 0, S, S);
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + (i % 2) * 0.14;
+    const len = S * (i % 2 === 0 ? 0.47 : 0.32);
+    const w = S * (i % 3 === 0 ? 0.065 : 0.042);
+    ctx.save();
+    ctx.translate(c, c);
+    ctx.rotate(a);
+    const grad = ctx.createLinearGradient(0, 0, len, 0);
+    grad.addColorStop(0, 'rgba(255,250,238,1)');
+    grad.addColorStop(0.55, 'rgba(255,242,212,0.8)');
+    grad.addColorStop(1, 'rgba(255,236,196,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(S * 0.05, 0);
+    ctx.lineTo(len * 0.45, -w);
+    ctx.lineTo(len, 0);
+    ctx.lineTo(len * 0.45, w);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = 'rgba(255,252,242,0.95)';
+  ctx.beginPath();
+  ctx.arc(c, c, S * 0.11, 0, Math.PI * 2);
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * Procedural view-model weapon. Shared ammo/reload state and animation with a
- * distinct model and tuning per WeaponDef (pulse rifle, breacher, rail driver).
+ * distinct model and tuning per WeaponDef: Sumi Repeater (pulse), Tanegashima
+ * matchlock (breacher) and Hankyu greatbow (rail).
  * Attached to the camera; +X right, +Y up, muzzle toward -Z.
  */
 export class Weapon {
@@ -114,15 +153,18 @@ export class Weapon {
     let magBaseColor: THREE.Material = accent;
 
     if (def.id === 'pulse') {
-      // Receiver + upper
+      // Sumi Repeater: lacquered ink-rifle body, washi brush slung on the left, inkwell canister on the right.
       add(new RoundedBoxGeometry(0.082, 0.098, 0.34, 3, 0.014), body, 0, 0.03, -0.12);
       add(new RoundedBoxGeometry(0.066, 0.036, 0.3, 2, 0.01), dark, 0, 0.088, -0.15);
       add(new RoundedBoxGeometry(0.086, 0.03, 0.12, 2, 0.01), accent, 0, 0.014, -0.2);
-      // Stock
+      // Stock with vermilion cord wrap
       add(new RoundedBoxGeometry(0.062, 0.092, 0.2, 3, 0.016), body, 0, 0.012, 0.135);
       add(new RoundedBoxGeometry(0.068, 0.105, 0.026, 2, 0.01), dark, 0, 0.0, 0.238);
       add(new RoundedBoxGeometry(0.05, 0.032, 0.15, 2, 0.01), accent, 0, 0.07, 0.12);
       add(new RoundedBoxGeometry(0.018, 0.024, 0.1, 2, 0.007), dark, 0.036, 0.036, 0.11);
+      for (const z of [0.075, 0.105, 0.135]) {
+        add(new RoundedBoxGeometry(0.068, 0.098, 0.014, 2, 0.006), accentB, 0, 0.012, z);
+      }
       // Grip + trigger
       add(new RoundedBoxGeometry(0.052, 0.135, 0.078, 3, 0.016), dark, 0, -0.078, 0.04, -0.3);
       add(new RoundedBoxGeometry(0.016, 0.014, 0.095, 2, 0.005), dark, 0, -0.036, -0.035);
@@ -130,19 +172,28 @@ export class Weapon {
       // Handguard / shroud
       add(new RoundedBoxGeometry(0.074, 0.08, 0.28, 3, 0.016), body, 0, 0.035, -0.43);
       add(new RoundedBoxGeometry(0.08, 0.026, 0.16, 2, 0.008), accent, 0, 0.08, -0.42);
-      // Barrel + brake
+      // Barrel + lacquer brake collars
       add(new THREE.CylinderGeometry(0.017, 0.017, 0.26, 12), dark, 0, 0.04, -0.64, Math.PI / 2);
       add(new THREE.CylinderGeometry(0.031, 0.037, 0.08, 14), dark, 0, 0.04, -0.765, Math.PI / 2);
       add(new THREE.CylinderGeometry(0.039, 0.039, 0.014, 14), accentB, 0, 0.04, -0.74, Math.PI / 2);
       add(new THREE.CylinderGeometry(0.024, 0.024, 0.012, 12), accentB, 0, 0.04, -0.807, Math.PI / 2);
       // Under-barrel rail
       add(new RoundedBoxGeometry(0.04, 0.024, 0.2, 2, 0.008), dark, 0, -0.012, -0.42);
-      // Side light strips
+      // Side gold strips + washi marking strips
       add(new THREE.BoxGeometry(0.006, 0.014, 0.2), accentA, 0.0395, 0.05, -0.42);
       add(new THREE.BoxGeometry(0.006, 0.014, 0.2), accentA, -0.0395, 0.05, -0.42);
       add(new THREE.BoxGeometry(0.006, 0.01, 0.1), accentDim, 0.043, 0.035, 0.0);
       add(new THREE.BoxGeometry(0.006, 0.01, 0.1), accentDim, -0.043, 0.035, 0.0);
       add(new THREE.BoxGeometry(0.004, 0.022, 0.06), accentB, -0.042, 0.062, -0.06);
+      // Calligraphy brush slung on the left: wooden handle, gold ferrule, dark bristle tuft
+      add(new THREE.CylinderGeometry(0.011, 0.013, 0.24, 8), wood, -0.056, 0.012, -0.22, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.014, 0.014, 0.022, 8), accentA, -0.056, 0.012, -0.345, Math.PI / 2);
+      add(new THREE.ConeGeometry(0.026, 0.1, 8), dark, -0.056, 0.012, -0.405, -Math.PI / 2);
+      add(new THREE.BoxGeometry(0.014, 0.022, 0.04), accentB, -0.049, 0.012, -0.075);
+      // Inkwell canister on the right receiver side with a gold rim
+      add(new THREE.CylinderGeometry(0.024, 0.026, 0.075, 10), dark, 0.055, 0.018, -0.13);
+      add(new THREE.CylinderGeometry(0.028, 0.028, 0.012, 10), accentA, 0.055, 0.058, -0.13);
+      add(new THREE.CylinderGeometry(0.012, 0.012, 0.014, 8), accentB, 0.055, 0.068, -0.13);
       // Holo sight
       add(new RoundedBoxGeometry(0.056, 0.016, 0.07, 2, 0.006), dark, 0, 0.108, -0.25);
       add(new THREE.BoxGeometry(0.008, 0.05, 0.016), dark, 0.032, 0.135, -0.25);
@@ -159,32 +210,42 @@ export class Weapon {
       this.mag.position.set(0, this.magBaseY, -0.135);
       muzzlePos.set(0, 0.04, -0.84);
     } else if (def.id === 'breacher') {
-      // Chunky close-quarters shotgun
-      add(new RoundedBoxGeometry(0.094, 0.108, 0.32, 3, 0.016), body, 0, 0.032, -0.12);
-      add(new RoundedBoxGeometry(0.102, 0.03, 0.16, 2, 0.01), accent, 0, 0.094, -0.16);
-      add(new RoundedBoxGeometry(0.07, 0.1, 0.18, 3, 0.018), wood, 0, 0.008, 0.14);
-      add(new RoundedBoxGeometry(0.076, 0.115, 0.028, 2, 0.01), dark, 0, -0.006, 0.242);
-      add(new RoundedBoxGeometry(0.056, 0.14, 0.082, 3, 0.017), dark, 0, -0.082, 0.045, -0.3);
-      add(new RoundedBoxGeometry(0.018, 0.016, 0.1, 2, 0.005), dark, 0, -0.036, -0.035);
-      add(new RoundedBoxGeometry(0.098, 0.086, 0.24, 3, 0.018), wood, 0, 0.034, -0.38);
-      add(new RoundedBoxGeometry(0.05, 0.026, 0.15, 2, 0.008), accent, 0, 0.084, -0.36);
-      // Twin barrels + ochre collars
-      add(new THREE.CylinderGeometry(0.022, 0.022, 0.34, 12), dark, 0.027, 0.042, -0.62, Math.PI / 2);
-      add(new THREE.CylinderGeometry(0.022, 0.022, 0.34, 12), dark, -0.027, 0.042, -0.62, Math.PI / 2);
-      add(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 12), accentB, 0.027, 0.042, -0.785, Math.PI / 2);
-      add(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 12), accentB, -0.027, 0.042, -0.785, Math.PI / 2);
-      // Shell tube + pump
-      add(new THREE.CylinderGeometry(0.025, 0.025, 0.26, 10), accent, 0, -0.022, -0.49, Math.PI / 2);
+      // Tanegashima matchlock: long single barrel, wooden stock and fore-end, brass fittings,
+      // matchlock lock plate with serpentine hammer on the right, ramrod underneath.
+      add(new RoundedBoxGeometry(0.078, 0.095, 0.4, 3, 0.018), wood, 0, 0.012, 0.04);
+      add(new RoundedBoxGeometry(0.084, 0.108, 0.026, 2, 0.01), dark, 0, 0.0, 0.252);
+      add(new RoundedBoxGeometry(0.082, 0.1, 0.014, 2, 0.006), accentB, 0, 0.01, 0.15);
+      add(new RoundedBoxGeometry(0.056, 0.13, 0.08, 3, 0.016), wood, 0, -0.072, 0.075, -0.3);
+      add(new RoundedBoxGeometry(0.018, 0.016, 0.1, 2, 0.005), dark, 0, -0.038, -0.03);
+      add(new RoundedBoxGeometry(0.012, 0.045, 0.014, 2, 0.004), accent, 0, -0.03, -0.02, 0.25);
+      // Fore-end under the barrel + brass nose cap
+      add(new RoundedBoxGeometry(0.072, 0.062, 0.38, 3, 0.016), wood, 0, 0.018, -0.36);
+      add(new RoundedBoxGeometry(0.078, 0.068, 0.026, 2, 0.008), accent, 0, 0.018, -0.55);
+      // Single long barrel with flared muzzle and brass bands
+      add(new THREE.CylinderGeometry(0.021, 0.023, 0.56, 12), dark, 0, 0.042, -0.62, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.023, 0.036, 0.075, 12), dark, 0, 0.042, -0.875, Math.PI / 2);
+      for (const z of [-0.64, -0.8]) {
+        add(new THREE.CylinderGeometry(0.028, 0.028, 0.022, 12), accent, 0, 0.042, z, Math.PI / 2);
+      }
+      // Ramrod under the fore-end
+      add(new THREE.CylinderGeometry(0.007, 0.007, 0.46, 8), wood, 0, -0.018, -0.6, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.009, 0.009, 0.03, 8), dark, 0, -0.018, -0.82, Math.PI / 2);
+      // Matchlock lock plate, brass pan and serpentine hammer on the right side
+      add(new RoundedBoxGeometry(0.014, 0.06, 0.15, 2, 0.006), dark, 0.044, 0.032, -0.06);
+      add(new RoundedBoxGeometry(0.022, 0.014, 0.036, 2, 0.004), accent, 0.052, 0.058, -0.115);
+      add(new RoundedBoxGeometry(0.012, 0.09, 0.02, 2, 0.004), dark, 0.056, 0.086, -0.025, 0.25, 0, -0.35);
+      add(new RoundedBoxGeometry(0.014, 0.03, 0.014, 2, 0.004), accentB, 0.062, 0.126, -0.018, 0.25, 0, -0.35);
+      // Sliding wooden pump grip with vermilion cord binding
       chargingHandle = new THREE.Mesh(new RoundedBoxGeometry(0.088, 0.06, 0.15, 3, 0.018), wood);
       chargingHandle.position.set(0, -0.022, -0.34);
+      const pumpBand = new THREE.Mesh(new RoundedBoxGeometry(0.092, 0.016, 0.09, 2, 0.005), accentB);
+      chargingHandle.add(pumpBand);
       this.chargingBaseZ = -0.34;
-      // Light strips + ammo readout
-      add(new THREE.BoxGeometry(0.006, 0.016, 0.16), accentB, 0.051, 0.072, -0.38);
-      add(new THREE.BoxGeometry(0.006, 0.016, 0.16), accentB, -0.051, 0.072, -0.38);
-      add(new THREE.BoxGeometry(0.006, 0.01, 0.1), accentDim, 0.048, 0.035, 0.0);
-      add(new THREE.BoxGeometry(0.006, 0.01, 0.1), accentDim, -0.048, 0.035, 0.0);
-      add(new THREE.BoxGeometry(0.004, 0.026, 0.07), accentB, -0.0495, 0.062, -0.06);
-      // Ghost ring sight
+      // Washi marking strips along the stock
+      add(new THREE.BoxGeometry(0.005, 0.012, 0.12), accentDim, 0.041, 0.032, 0.08);
+      add(new THREE.BoxGeometry(0.005, 0.012, 0.12), accentDim, -0.041, 0.032, 0.08);
+      // Sight rail + ghost ring sight (ring centre stays at y = 0.146 for ADS)
+      add(new RoundedBoxGeometry(0.03, 0.032, 0.24, 2, 0.008), dark, 0, 0.086, -0.2);
       add(new RoundedBoxGeometry(0.032, 0.018, 0.05, 2, 0.005), dark, 0, 0.113, -0.19);
       add(new THREE.TorusGeometry(0.021, 0.0045, 6, 18), accentA, 0, 0.146, -0.19);
       add(new THREE.BoxGeometry(0.04, 0.02, 0.018), dark, 0, 0.094, 0.03);
@@ -197,44 +258,77 @@ export class Weapon {
       lightColor = 0xc8402a;
       this.flashScale = 1.45;
     } else {
-      // Long rail driver with scope and coil rings
-      add(new RoundedBoxGeometry(0.072, 0.09, 0.44, 3, 0.014), body, 0, 0.03, -0.1);
-      add(new RoundedBoxGeometry(0.058, 0.032, 0.36, 2, 0.009), dark, 0, 0.086, -0.12);
-      add(new RoundedBoxGeometry(0.055, 0.085, 0.22, 3, 0.015), body, 0, 0.015, 0.17);
-      add(new RoundedBoxGeometry(0.06, 0.1, 0.025, 2, 0.01), dark, 0, 0.005, 0.29);
-      add(new RoundedBoxGeometry(0.046, 0.03, 0.14, 2, 0.01), accent, 0, 0.0715, 0.16);
-      add(new RoundedBoxGeometry(0.05, 0.13, 0.075, 3, 0.015), dark, 0, -0.075, 0.05, -0.32);
-      add(new RoundedBoxGeometry(0.016, 0.014, 0.09, 2, 0.004), dark, 0, -0.036, -0.02);
-      add(new RoundedBoxGeometry(0.062, 0.06, 0.3, 3, 0.014), body, 0, 0.032, -0.44);
-      add(new RoundedBoxGeometry(0.026, 0.02, 0.16, 2, 0.006), accent, 0, 0.07, -0.44);
-      // Long barrel + ochre coil rings
-      add(new THREE.CylinderGeometry(0.015, 0.015, 0.62, 12), dark, 0, 0.034, -0.76, Math.PI / 2);
-      for (const z of [-0.64, -0.74, -0.84, -0.94]) {
-        add(new THREE.CylinderGeometry(0.032, 0.032, 0.022, 14), accentB, 0, 0.034, z, Math.PI / 2);
+      // Hankyu greatbow: wooden riser and grip wrap, tall limbs in the YZ plane, cream bowstring,
+      // and a nocked arrow riding above a quiver on the side.
+      const stringMat = new THREE.MeshBasicMaterial({ color: 0xe8dcc0 });
+      const arrowMat = new THREE.MeshBasicMaterial({ color: 0xd9c9a3 });
+      const fletchMat = new THREE.MeshBasicMaterial({ color: 0xc8402a });
+      // Riser + dark grip wrap + gold cord wraps
+      add(new RoundedBoxGeometry(0.06, 0.13, 0.16, 3, 0.016), wood, 0, 0.015, -0.1);
+      add(new RoundedBoxGeometry(0.064, 0.1, 0.055, 2, 0.012), dark, 0, 0.015, -0.075);
+      add(new RoundedBoxGeometry(0.066, 0.12, 0.016, 2, 0.005), accentB, 0, 0.015, -0.17);
+      add(new RoundedBoxGeometry(0.066, 0.12, 0.016, 2, 0.005), accentB, 0, 0.015, -0.035);
+      add(new THREE.BoxGeometry(0.004, 0.03, 0.06), accentDim, 0.032, 0.04, -0.11);
+      // Bow limbs: upper and lower sweeps built from wood cylinders oriented between control points
+      const limb = (a: THREE.Vector3, b: THREE.Vector3, r: number) => {
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = dir.length();
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.92, len, 8), wood);
+        m.position.addVectors(a, b).multiplyScalar(0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        g.add(m);
+        return m;
+      };
+      const upper = [
+        new THREE.Vector3(0, 0.1, -0.16),
+        new THREE.Vector3(0, 0.22, -0.26),
+        new THREE.Vector3(0, 0.28, -0.42),
+        new THREE.Vector3(0, 0.27, -0.6),
+      ];
+      const lower = [
+        new THREE.Vector3(0, -0.08, -0.16),
+        new THREE.Vector3(0, -0.2, -0.26),
+        new THREE.Vector3(0, -0.26, -0.42),
+        new THREE.Vector3(0, -0.25, -0.6),
+      ];
+      for (let i = 0; i < 3; i++) {
+        limb(upper[i], upper[i + 1], 0.019 - i * 0.004);
+        limb(lower[i], lower[i + 1], 0.019 - i * 0.004);
       }
-      add(new THREE.CylinderGeometry(0.026, 0.032, 0.07, 12), dark, 0, 0.034, -1.02, Math.PI / 2);
-      add(new THREE.CylinderGeometry(0.02, 0.02, 0.01, 12), accentA, 0, 0.034, -1.058, Math.PI / 2);
-      // Scope
-      add(new THREE.CylinderGeometry(0.034, 0.034, 0.26, 14), dark, 0, 0.155, -0.16, Math.PI / 2);
-      add(new THREE.CylinderGeometry(0.04, 0.04, 0.035, 14), accent, 0, 0.155, -0.3, Math.PI / 2);
-      add(new THREE.CylinderGeometry(0.04, 0.04, 0.035, 14), accent, 0, 0.155, -0.02, Math.PI / 2);
-      add(new THREE.CylinderGeometry(0.028, 0.028, 0.008, 14), accentA, 0, 0.155, -0.32, Math.PI / 2);
-      add(new RoundedBoxGeometry(0.02, 0.05, 0.04, 2, 0.006), dark, 0, 0.115, -0.24);
-      add(new RoundedBoxGeometry(0.02, 0.05, 0.04, 2, 0.006), dark, 0, 0.115, -0.08);
-      // Light strips + ammo readout
-      add(new THREE.BoxGeometry(0.005, 0.012, 0.26), accentA, 0.033, 0.045, -0.44);
-      add(new THREE.BoxGeometry(0.005, 0.012, 0.26), accentA, -0.033, 0.045, -0.44);
-      add(new THREE.BoxGeometry(0.004, 0.02, 0.06), accentDim, -0.039, 0.062, -0.06);
-      chargingHandle = new THREE.Mesh(new RoundedBoxGeometry(0.024, 0.018, 0.06, 2, 0.006), accentA);
-      chargingHandle.position.set(0.042, 0.07, 0.02);
-      this.chargingBaseZ = 0.02;
+      // Gold nock tips + cream string
+      add(new THREE.SphereGeometry(0.016, 8, 6), accentB, 0, 0.27, -0.6);
+      add(new THREE.SphereGeometry(0.016, 8, 6), accentB, 0, -0.25, -0.6);
+      add(new THREE.CylinderGeometry(0.004, 0.004, 0.52, 6), stringMat, 0, 0.01, -0.6);
+      // Nocked arrow: shaft spans local z -0.62..0, tip sits at group z -1.22
+      const arrowGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.62, 8);
+      arrowGeo.rotateX(Math.PI / 2);
+      arrowGeo.translate(0, 0, -0.31);
+      chargingHandle = new THREE.Mesh(arrowGeo, arrowMat);
+      chargingHandle.position.set(0.03, 0.045, -0.6);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.055, 6), dark);
+      head.rotation.x = -Math.PI / 2;
+      head.position.set(0, 0, -0.5925);
+      chargingHandle.add(head);
+      for (let i = 0; i < 3; i++) {
+        const finGeo = new THREE.BoxGeometry(0.0015, 0.032, 0.085);
+        finGeo.translate(0, 0.018, 0);
+        finGeo.rotateZ((i / 3) * Math.PI * 2);
+        const fin = new THREE.Mesh(finGeo, fletchMat);
+        fin.position.set(0, 0, -0.1);
+        chargingHandle.add(fin);
+      }
+      const nock = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 5), accentB);
+      nock.position.set(0, 0, -0.005);
+      chargingHandle.add(nock);
+      this.chargingBaseZ = -0.6;
       this.magBaseY = -0.022;
       this.mag.position.set(0, this.magBaseY, -0.12);
-      magBodySize = [0.05, 0.15, 0.085, 0.012];
-      magStripColor = accentA;
-      muzzlePos.set(0, 0.034, -1.08);
-      flashColor.set(0x2f8585);
-      lightColor = 0x2f8585;
+      magBodySize = [0.055, 0.17, 0.085, 0.012];
+      magStripColor = accentB;
+      magBaseColor = accent;
+      muzzlePos.set(0.03, 0.045, -1.22);
+      flashColor.set(0xc8963e);
+      lightColor = 0xc8963e;
       this.flashScale = 0.9;
     }
 
@@ -252,6 +346,22 @@ export class Weapon {
     const magBase = new THREE.Mesh(new RoundedBoxGeometry(magBodySize[0] + 0.008, 0.022, magBodySize[2] + 0.012, 2, 0.008), magBaseColor);
     magBase.position.y = -magBodySize[1] * 0.9;
     this.mag.add(magBase);
+    if (def.id === 'rail') {
+      // Arrows poking out of the quiver with cream/vermilion fletching above the rim
+      const quiverCream = new THREE.MeshBasicMaterial({ color: 0xe8dcc0 });
+      const quiverFletch = new THREE.MeshBasicMaterial({ color: 0xc8402a });
+      for (let i = 0; i < 3; i++) {
+        const ax = (i - 1) * 0.018;
+        const az = i === 1 ? -0.012 : 0.012;
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.1, 6), quiverCream);
+        shaft.position.set(ax, 0.06, az);
+        this.mag.add(shaft);
+        const feather = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.045, 0.012), i === 1 ? quiverFletch : quiverCream);
+        feather.position.set(ax, 0.095, az);
+        feather.rotation.y = i * 0.7;
+        this.mag.add(feather);
+      }
+    }
     g.add(this.mag);
 
     // Selective sumi contours on the big masses (receiver, stock, wood, barrels, mag).
@@ -274,7 +384,7 @@ export class Weapon {
     this.muzzle.position.copy(muzzlePos);
     g.add(this.muzzle);
     this.flashMat = new THREE.SpriteMaterial({
-      map: glowTex,
+      map: createPaperFlashTexture(),
       color: flashColor,
       transparent: true,
       opacity: 0,

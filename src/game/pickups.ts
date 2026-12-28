@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { resolveCircle } from './city';
 import { createOutlineMaterial } from './cel';
 import { WORLD } from './constants';
@@ -9,6 +10,7 @@ export type PickupKind = 'repair' | 'overdrive';
 interface Pickup {
   group: THREE.Group;
   core: THREE.Mesh;
+  seal: THREE.Mesh;
   ring: THREE.Mesh;
   ring2: THREE.Mesh;
   sprite: THREE.Sprite;
@@ -26,7 +28,7 @@ const MAX_PICKUPS = 6;
 export const PICKUP_HEAL = 15;
 export const PICKUP_LIFETIME = 18;
 
-/** Repair nanite cores and overdrive power cores dropped by destroyed enemies. */
+/** Medicine (moss/teal) and Fury (vermilion/gold) omamori charms dropped by destroyed yokai. */
 export class Pickups {
   private items: Pickup[] = [];
   private readonly repairCore: THREE.MeshBasicMaterial;
@@ -35,20 +37,49 @@ export class Pickups {
   private readonly overRing: THREE.MeshBasicMaterial;
 
   constructor(scene: THREE.Scene, glowTex: THREE.Texture) {
-    const coreGeo = new THREE.OctahedronGeometry(0.2, 0);
-    const ringGeo = new THREE.TorusGeometry(0.33, 0.024, 8, 36);
+    const coreGeo = new RoundedBoxGeometry(0.24, 0.3, 0.08, 3, 0.022);
+    const labelGeo = new RoundedBoxGeometry(0.15, 0.18, 0.012, 2, 0.004);
+    const ringGeo = new THREE.TorusGeometry(0.32, 0.018, 6, 32);
+    const sealGeo = new THREE.TorusGeometry(0.046, 0.007, 6, 18);
     const inkMat = createOutlineMaterial(0.006);
-    // Flat woodblock pigments: repair = teal core + moss rings, overdrive = vermilion core + gold rings.
+    const washiMat = new THREE.MeshBasicMaterial({ color: 0xefe4c8 });
+    const cordMat = new THREE.MeshBasicMaterial({ color: 0x1a1714 });
+    // Flat woodblock pigments: Medicine = teal pouch + moss seal, Fury = vermilion pouch + gold seal.
     this.repairCore = new THREE.MeshBasicMaterial({ color: 0x2f8585 });
     this.overCore = new THREE.MeshBasicMaterial({ color: 0xc8402a });
     this.repairRing = new THREE.MeshBasicMaterial({ color: 0x5e7b3d });
     this.overRing = new THREE.MeshBasicMaterial({ color: 0xc8963e });
+    const loopGeo = new THREE.TorusGeometry(0.036, 0.008, 6, 14);
+    const knotGeo = new THREE.SphereGeometry(0.02, 8, 6);
+    const cordGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.09, 6);
+    const tuftGeo = new THREE.CylinderGeometry(0.02, 0.008, 0.075, 7);
     for (let i = 0; i < MAX_PICKUPS; i++) {
       const group = new THREE.Group();
       const core = new THREE.Mesh(coreGeo, this.repairCore);
       const coreInk = new THREE.Mesh(coreGeo, inkMat);
       coreInk.userData.inkOutline = true;
       core.add(coreInk);
+      // Folded washi labels front and back, brushed seal ring, sumi cord loop + tassel.
+      for (const z of [0.043, -0.043]) {
+        const label = new THREE.Mesh(labelGeo, washiMat);
+        label.position.z = z;
+        core.add(label);
+      }
+      const seal = new THREE.Mesh(sealGeo, this.repairRing);
+      seal.position.z = 0.052;
+      core.add(seal);
+      const loop = new THREE.Mesh(loopGeo, cordMat);
+      loop.position.set(0, 0.185, 0);
+      core.add(loop);
+      const knot = new THREE.Mesh(knotGeo, cordMat);
+      knot.position.set(0, 0.15, 0.045);
+      core.add(knot);
+      const cord = new THREE.Mesh(cordGeo, cordMat);
+      cord.position.set(0, -0.2, 0);
+      core.add(cord);
+      const tuft = new THREE.Mesh(tuftGeo, cordMat);
+      tuft.position.set(0, -0.275, 0);
+      core.add(tuft);
       const ring = new THREE.Mesh(ringGeo, this.repairRing);
       const ring2 = new THREE.Mesh(ringGeo, this.repairRing);
       ring2.scale.setScalar(0.72);
@@ -67,6 +98,7 @@ export class Pickups {
       this.items.push({
         group,
         core,
+        seal,
         ring,
         ring2,
         sprite,
@@ -112,6 +144,7 @@ export class Pickups {
     slot.age = 0;
     const over = kind === 'overdrive';
     slot.core.material = over ? this.overCore : this.repairCore;
+    slot.seal.material = over ? this.overRing : this.repairRing;
     slot.ring.material = over ? this.overRing : this.repairRing;
     slot.ring2.material = over ? this.overRing : this.repairRing;
     slot.spriteMat.color.set(over ? 0xc8402a : 0x2f8585);

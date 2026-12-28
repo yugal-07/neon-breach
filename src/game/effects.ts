@@ -62,6 +62,44 @@ function createEnsoTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Ragged washi starburst used for spawn/impact/explosion flashes (tinted by material colour). */
+function createFlashTexture(): THREE.CanvasTexture {
+  const S = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+  const c = S / 2;
+  ctx.clearRect(0, 0, S, S);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + (i % 2) * 0.11;
+    const len = S * (i % 2 === 0 ? 0.46 : 0.3);
+    const w = S * (i % 3 === 0 ? 0.055 : 0.034);
+    ctx.save();
+    ctx.translate(c, c);
+    ctx.rotate(a);
+    const grad = ctx.createLinearGradient(0, 0, len, 0);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.6, 'rgba(255,255,255,0.75)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(S * 0.04, 0);
+    ctx.lineTo(len * 0.45, -w);
+    ctx.lineTo(len, 0);
+    ctx.lineTo(len * 0.45, w);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.beginPath();
+  ctx.arc(c, c, S * 0.1, 0, Math.PI * 2);
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * Pooled visual effects: sparks, shockwave rings, tracers, flashes and spawn portals.
  * Nothing here allocates per frame.
@@ -223,9 +261,10 @@ export class Effects {
     }
 
     // ---------------------------------------------------------------- flashes
+    const flashTex = createFlashTexture();
     for (let i = 0; i < MAX_FLASHES; i++) {
       const mat = new THREE.SpriteMaterial({
-        map: glowTex,
+        map: flashTex,
         color: 0xffffff,
         transparent: true,
         opacity: 0,
