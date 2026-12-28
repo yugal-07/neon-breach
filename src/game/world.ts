@@ -12,6 +12,7 @@ import {
 } from './textures';
 import { clamp, makeRng, TAU } from './utils';
 import { createWashMaterial } from './cel';
+import { createLandmarks } from './landmarks';
 
 export interface World {
   update(dt: number, elapsed: number, playerPos: THREE.Vector3, pulse: number): void;
@@ -591,53 +592,49 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     });
   }
 
-  // ------------------------------------------------------------------ buildings
+  // ------------------------------------------------------------------ buildings + landmarks
   const buildings = createBuildings(scene);
+  const landmarks = createLandmarks(scene);
 
-  // ------------------------------------------------------------------ street lamps, gates
+  // ------------------------------------------------------------------ stone street lanterns, gates
   {
-    const lampMat = track(createWashMaterial({ baseColor: 0x2c4666 }));
-    const poleGeo = track(new THREE.BoxGeometry(0.14, 6.4, 0.14));
-    poleGeo.translate(0, 3.2, 0);
-    const capGeo = track(new THREE.BoxGeometry(1.6, 0.1, 0.24));
-    capGeo.translate(0.66, 6.42, 0);
-    const capMatA = emissive(PENCIL.teal, { opacity: 1 });
-    const capMatB = emissive(PENCIL.ochre, { opacity: 1 });
-    const mats: THREE.Matrix4[] = [];
-    const quats: THREE.Quaternion[] = [];
-    const colorsArr: number[] = [];
-    const up = new THREE.Vector3(0, 1, 0);
-    const addLamp = (x: number, z: number, rotY: number, alt: boolean) => {
-      mats.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(up, rotY), new THREE.Vector3(1, 1, 1)));
-      quats.push(new THREE.Quaternion());
-      colorsArr.push(alt ? 1 : 0);
+    const stoneMat = track(createWashMaterial({ baseColor: 0x8f8268 }));
+    const lampParts: THREE.BufferGeometry[] = [];
+    const addLampPart = (g: THREE.BufferGeometry, y: number, ry = 0) => {
+      if (ry) g.rotateY(ry);
+      g.translate(0, y, 0);
+      lampParts.push(g);
     };
-    for (const lamp of LAMP_POSTS) addLamp(lamp.x, lamp.z, lamp.rotY, lamp.alt);
-    const poles = new THREE.InstancedMesh(poleGeo, lampMat, mats.length);
-    const capsA: THREE.Matrix4[] = [];
-    const capsB: THREE.Matrix4[] = [];
-    const tmpM = new THREE.Matrix4();
-    for (let i = 0; i < mats.length; i++) {
-      poles.setMatrixAt(i, mats[i]!);
-      if (colorsArr[i]) capsB.push(mats[i]!);
-      else capsA.push(mats[i]!);
-    }
-    poles.frustumCulled = false;
-    scene.add(poles);
-    if (capsA.length) {
-      const im = new THREE.InstancedMesh(capGeo, capMatA, capsA.length);
-      capsA.forEach((m, i) => im.setMatrixAt(i, m));
-      im.frustumCulled = false;
-      scene.add(im);
-    }
-    if (capsB.length) {
-      const im = new THREE.InstancedMesh(capGeo, capMatB, capsB.length);
-      capsB.forEach((m, i) => im.setMatrixAt(i, m));
-      im.frustumCulled = false;
-      scene.add(im);
-    }
-    void quats;
-    void tmpM;
+    addLampPart(new THREE.CylinderGeometry(0.42, 0.54, 0.28, 8), 0.14);
+    addLampPart(new THREE.CylinderGeometry(0.14, 0.19, 0.85, 8), 0.7);
+    addLampPart(new THREE.BoxGeometry(0.58, 0.1, 0.58), 1.17);
+    addLampPart(new THREE.ConeGeometry(0.58, 0.42, 4), 1.96, Math.PI / 4);
+    addLampPart(new THREE.SphereGeometry(0.1, 8, 6), 2.24);
+    const lampGeo = track(mergeGeometries(lampParts, false)!);
+    for (const g of lampParts) g.dispose();
+    const chamberGeo = track(new THREE.BoxGeometry(0.36, 0.44, 0.36));
+    chamberGeo.translate(0, 1.45, 0);
+    const chamberMat = track(new THREE.MeshBasicMaterial({ color: 0xffd98a, fog: true }));
+    const lampCount = LAMP_POSTS.length;
+    const bodies = new THREE.InstancedMesh(lampGeo, stoneMat, lampCount);
+    const chambers = new THREE.InstancedMesh(chamberGeo, chamberMat, lampCount);
+    const lampM = new THREE.Matrix4();
+    const lampQ = new THREE.Quaternion();
+    const lampUp = new THREE.Vector3(0, 1, 0);
+    const lampP = new THREE.Vector3();
+    const lampS = new THREE.Vector3(1, 1, 1);
+    LAMP_POSTS.forEach((lamp, i) => {
+      lampP.set(lamp.x, 0, lamp.z);
+      lampQ.setFromAxisAngle(lampUp, lamp.rotY);
+      lampM.compose(lampP, lampQ, lampS);
+      bodies.setMatrixAt(i, lampM);
+      chambers.setMatrixAt(i, lampM);
+    });
+    bodies.frustumCulled = false;
+    chambers.frustumCulled = false;
+    bodies.castShadow = true;
+    scene.add(bodies);
+    scene.add(chambers);
 
     // Two vermilion torii spanning the central avenue (pillars keep the original collision footprint).
     const gateMat = track(createWashMaterial({ baseColor: 0xc8402a }));
@@ -690,7 +687,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     }
   }
 
-  // ------------------------------------------------------------------ holo billboards
+  // ------------------------------------------------------------------ woodblock signboards
   const signs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; base: number; phase: number }> = [];
   {
     const defs: Array<{ variant: 'sector' | 'city' | 'warning'; pos: [number, number, number]; size: [number, number]; rotY: number }> = [
@@ -701,7 +698,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       { variant: 'sector', pos: [17, 11, 34], size: [11, 5.5], rotY: Math.PI },
       { variant: 'warning', pos: [17, 8.6, 17], size: [7.4, 3.7], rotY: 0 },
     ];
-    const frameMat = track(new THREE.MeshBasicMaterial({ color: 0xe2cfa9 })); // aged washi mount
+    const frameMat = track(new THREE.MeshBasicMaterial({ color: 0x3a2416 })); // lacquered timber mount
     defs.forEach((d, i) => {
       const tex = createSignTexture(d.variant);
       disposables.push(tex);
@@ -719,7 +716,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       mesh.rotation.y = d.rotY;
       mesh.renderOrder = 7;
       scene.add(mesh);
-      const frame = new THREE.Mesh(track(new THREE.PlaneGeometry(d.size[0] + 0.6, d.size[1] + 0.6)), frameMat);
+      const frame = new THREE.Mesh(track(new THREE.PlaneGeometry(d.size[0] + 0.8, d.size[1] + 0.8)), frameMat);
       frame.position.copy(mesh.position);
       frame.rotation.y = d.rotY;
       frame.translateZ(-0.08);
@@ -751,7 +748,33 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     const discGeo = track(new THREE.CircleGeometry(5.2, 40));
     const beamGeo = track(new THREE.CylinderGeometry(0.45, 0.72, 26, 24, 1, true));
     beamGeo.translate(0, 13, 0);
-    const crystalGeo = track(new THREE.OctahedronGeometry(0.55, 0));
+    // Seal lantern orb: paper lantern silhouette that carries the beacon state colour.
+    const orbParts: THREE.BufferGeometry[] = [];
+    const orbBody = new THREE.CylinderGeometry(0.4, 0.4, 0.8, 12);
+    orbParts.push(orbBody);
+    const orbTop = new THREE.CylinderGeometry(0.5, 0.5, 0.1, 12);
+    orbTop.translate(0, 0.45, 0);
+    orbParts.push(orbTop);
+    const orbBot = new THREE.CylinderGeometry(0.46, 0.46, 0.1, 12);
+    orbBot.translate(0, -0.45, 0);
+    orbParts.push(orbBot);
+    const crystalGeo = track(mergeGeometries(orbParts, false)!);
+    for (const g of orbParts) g.dispose();
+    // Shared timber shrine-seal pedestal (stone plinth, vermilion post, cross arm).
+    const pedParts: THREE.BufferGeometry[] = [];
+    const addPed = (g: THREE.BufferGeometry, y: number) => {
+      g.translate(0, y, 0);
+      pedParts.push(g);
+    };
+    addPed(new THREE.BoxGeometry(1.7, 0.36, 1.7), 0.18);
+    addPed(new THREE.BoxGeometry(1.3, 0.16, 1.3), 0.44);
+    addPed(new THREE.BoxGeometry(0.26, 2.66, 0.26), 1.85);
+    addPed(new THREE.BoxGeometry(1.5, 0.18, 0.26), 3.16);
+    addPed(new THREE.BoxGeometry(0.26, 0.2, 0.9), 3.16);
+    addPed(new THREE.BoxGeometry(0.4, 0.1, 0.4), 0.57);
+    const pedestalGeo = track(mergeGeometries(pedParts, false)!);
+    for (const g of pedParts) g.dispose();
+    const pedestalMat = track(createWashMaterial({ baseColor: 0x8f4a32 }));
     const beamVertex = /* glsl */ `
       varying vec2 vUv;
       void main() {
@@ -777,6 +800,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     DISTRICTS.forEach((d, i) => {
       const group = new THREE.Group();
       group.position.set(d.x, 0, d.z);
+      group.add(new THREE.Mesh(pedestalGeo, pedestalMat));
       const ringMat = track(
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(),
@@ -844,8 +868,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         }),
       );
       const crystal = new THREE.Mesh(crystalGeo, crystalMat);
-      crystal.position.y = 2.45;
-      crystal.scale.set(0.55, 0.95, 0.55);
+      crystal.position.y = 3.08;
       group.add(crystal);
 
       const haloMat = track(
@@ -859,8 +882,8 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         }),
       );
       const halo = new THREE.Sprite(haloMat);
-      halo.position.y = 2.45;
-      halo.scale.setScalar(4.8);
+      halo.position.y = 3.08;
+      halo.scale.setScalar(4.4);
       group.add(halo);
 
       scene.add(group);
@@ -1014,6 +1037,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       sun.position.set(playerPos.x + SUN_OFFSET.x, SUN_OFFSET.y, playerPos.z + SUN_OFFSET.z);
       sun.target.position.set(playerPos.x, 0, playerPos.z);
       sun.target.updateMatrixWorld();
+      landmarks.update(dt, elapsed);
       // Steady paper-lantern light (no flicker): gentle breathing only.
       centerLight.intensity = 12 * (0.94 + 0.06 * Math.sin(elapsed * 1.4));
       plazaLight.intensity = 12 * (0.94 + 0.06 * Math.sin(elapsed * 1.1 + 1.3));
@@ -1026,10 +1050,10 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
           b.cur += (b.target - b.cur) * Math.min(1, dt * 5);
           applyBeaconVisual(b, false);
         }
-        b.crystal.rotation.y = elapsed * 1.4 + b.phase;
-        b.crystal.position.y = 2.45 + Math.sin(elapsed * 2.1 + b.phase) * 0.2;
+        b.crystal.rotation.y = elapsed * 0.9 + b.phase;
+        b.crystal.position.y = 3.08 + Math.sin(elapsed * 2.1 + b.phase) * 0.12;
         b.halo.position.y = b.crystal.position.y;
-        const hs = 3.8 + Math.sin(elapsed * 3.2 + b.phase) * 0.3 + b.cur * 0.4;
+        const hs = 3.6 + Math.sin(elapsed * 3.2 + b.phase) * 0.3 + b.cur * 0.4;
         b.halo.scale.setScalar(hs);
         b.beamMat.uniforms.uTime!.value = elapsed + b.phase;
         b.beamMat.uniforms.uIntensity!.value = b.cur * (0.9 + pulse * 0.4);
@@ -1052,6 +1076,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     dispose() {
       for (const d of disposables) d.dispose();
       buildings.dispose();
+      landmarks.dispose();
     },
   };
 

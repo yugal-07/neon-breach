@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DISTRICTS, WORLD } from './constants';
+import { LANDMARK_OBSTACLES } from './landmarks';
 import { clamp, makeRng, TAU } from './utils';
 
 export type BuildingStyle = 'tower' | 'office' | 'apartment' | 'industrial' | 'shop' | 'deco' | 'civic' | 'loft';
@@ -67,6 +68,7 @@ export const CITY_OBSTACLES: CityObstacle[] = (() => {
     out.push({ x: -GATE_PILLAR_X, z: gz, r: GATE_PILLAR_RADIUS });
     out.push({ x: GATE_PILLAR_X, z: gz, r: GATE_PILLAR_RADIUS });
   }
+  for (const o of LANDMARK_OBSTACLES) out.push({ x: o.x, z: o.z, r: o.r });
   return out;
 })();
 
