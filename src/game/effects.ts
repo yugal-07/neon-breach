@@ -19,9 +19,48 @@ const MAX_RINGS = 14;
 const MAX_TRACERS = 16;
 const MAX_FLASHES = 14;
 
-// Cream-white / warm gold hot cores against cyan-teal accents.
-const HOT_WHITE = new THREE.Color(1.9, 1.72, 1.42);
-const HOT_GOLD = new THREE.Color(2.15, 1.36, 0.58);
+// Flat Ink Night pigments in linear RGB (washi cream and gold, never HDR white).
+const PAPER_CREAM = new THREE.Color().setRGB(0.88, 0.79, 0.6);
+const INK_GOLD = new THREE.Color().setRGB(0.58, 0.31, 0.05);
+
+/** Brushed ensō ring texture (white strokes + dry-brush gaps, tinted by material colour). */
+function createEnsoTexture(): THREE.CanvasTexture {
+  const S = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+  const c = S / 2;
+  let seed = 0x9e3779b9;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0xffffffff;
+  };
+  ctx.clearRect(0, 0, S, S);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineCap = 'round';
+  const segs = 48;
+  const sweep = Math.PI * 2 - 0.44;
+  for (let i = 0; i < segs; i++) {
+    const t = i / segs;
+    const a0 = -Math.PI / 2 + 0.22 + sweep * t;
+    const a1 = a0 + (sweep / segs) * 1.9;
+    if (t > 0.78 && Math.sin(i * 2.7) > 0.25) continue; // dry-brush tail gaps
+    const w = 4.5 + 6.5 * Math.sin(Math.PI * Math.min(1, t * 1.05)) + (rnd() - 0.5) * 1.4;
+    ctx.globalAlpha = 0.8 + 0.2 * Math.sin(Math.PI * t);
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.arc(c, c, 55 + (rnd() - 0.5) * 1.2, a0, a1);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(c, c, 51, -Math.PI / 2, Math.PI * 0.55);
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 /**
  * Pooled visual effects: sparks, shockwave rings, tracers, flashes and spawn portals.
@@ -111,7 +150,6 @@ export class Effects {
     this.pMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
       uniforms: { uScale: { value: 800 } },
       vertexShader: /* glsl */ `
         attribute vec3 aColor;
@@ -132,11 +170,12 @@ export class Effects {
         varying vec3 vColor;
         varying float vAlpha;
         void main() {
+          // Irregular ink dab / petal: wobbled radius with a dry, soft edge.
           vec2 c = gl_PointCoord - 0.5;
-          float d = length(c);
-          float a = smoothstep(0.5, 0.04, d);
-          a = a * a * 0.6 + a * 0.4;
-          gl_FragColor = vec4(vColor * (0.82 + a * 0.68), a * vAlpha);
+          float ang = atan(c.y, c.x);
+          float r = length(c) * (1.0 + 0.16 * sin(ang * 3.0 + 0.7) + 0.08 * sin(ang * 5.0 + 2.1));
+          float a = smoothstep(0.48, 0.3, r);
+          gl_FragColor = vec4(vColor, a * vAlpha);
         }
       `,
     });
@@ -147,15 +186,15 @@ export class Effects {
 
     // ---------------------------------------------------------------- rings
     const ringGeo = new THREE.RingGeometry(0.8, 1.0, 56, 1);
+    const ensoTex = createEnsoTexture();
     for (let i = 0; i < MAX_RINGS; i++) {
       const mat = new THREE.MeshBasicMaterial({
+        map: ensoTex,
         color: 0xffffff,
         transparent: true,
         opacity: 0,
-        blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
-        toneMapped: false,
       });
       const mesh = new THREE.Mesh(ringGeo, mat);
       mesh.visible = false;
@@ -165,15 +204,15 @@ export class Effects {
     }
 
     // ---------------------------------------------------------------- tracers
-    const tracerGeo = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
+    // Tapered brush streak: wide at the muzzle, narrowing toward the target.
+    const tracerGeo = new THREE.CylinderGeometry(0.35, 1, 1, 6, 1, true);
     for (let i = 0; i < MAX_TRACERS; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0.5, 1.7, 1.9),
+        color: 0xc8402a,
         transparent: true,
         opacity: 0,
-        blending: THREE.AdditiveBlending,
         depthWrite: false,
-        toneMapped: false,
+        side: THREE.DoubleSide,
       });
       const mesh = new THREE.Mesh(tracerGeo, mat);
       mesh.visible = false;
@@ -190,10 +229,8 @@ export class Effects {
         color: 0xffffff,
         transparent: true,
         opacity: 0,
-        blending: THREE.AdditiveBlending,
         depthWrite: false,
         depthTest: true,
-        toneMapped: false,
       });
       const sprite = new THREE.Sprite(mat);
       sprite.visible = false;
@@ -320,7 +357,7 @@ export class Effects {
       slot.mesh.quaternion.identity();
       if (face) slot.mesh.lookAt(face);
     } else {
-      slot.mesh.rotation.set(-Math.PI / 2, 0, 0);
+      slot.mesh.rotation.set(-Math.PI / 2, 0, rand(0, Math.PI * 2));
     }
     slot.mat.color.copy(color);
     slot.mesh.scale.setScalar(from);
@@ -381,12 +418,12 @@ export class Effects {
     const s = size;
     this.flash(pos, color, 2.6 * s, heavy ? 0.34 : 0.2);
     this.burst(pos, color, 26 * s, { speed: 8.5 * s, up: 0.4, life: 0.75, size: 0.17 * s, gravity: 12, drag: 2.2, radius: 0.2 * s });
-    this.burst(pos, HOT_WHITE, 10 * s, { speed: 12 * s, up: 0.25, life: 0.42, size: 0.1 * s, gravity: 6, drag: 3.2 });
+    this.burst(pos, PAPER_CREAM, 10 * s, { speed: 12 * s, up: 0.25, life: 0.42, size: 0.1 * s, gravity: 6, drag: 3.2 });
     this.ring(pos, color, { from: 0.4 * s, to: 4.6 * s, life: heavy ? 0.6 : 0.42, strength: 1.25 });
     if (heavy) {
       const floorPos = this.tmpB.set(pos.x, 0.1, pos.z);
       this.ring(floorPos, color, { from: 0.6, to: 11, life: 0.8, strength: 1.2 });
-      this.ring(floorPos, HOT_GOLD, { from: 0.3, to: 6.5, life: 0.55, strength: 1.0 });
+      this.ring(floorPos, INK_GOLD, { from: 0.3, to: 6.5, life: 0.55, strength: 1.0 });
       this.burst(pos, color, 30, { speed: 13, up: 0.55, life: 1.2, size: 0.2, gravity: 9, drag: 1.7, radius: 0.6 });
     }
   }
@@ -395,7 +432,7 @@ export class Effects {
   shockwave(pos: THREE.Vector3, color: THREE.Color, to = 8.5): void {
     const floorPos = this.tmpB.set(pos.x, 0.1, pos.z);
     this.ring(floorPos, color, { from: 0.5, to, life: 0.55, strength: 1.35 });
-    this.ring(floorPos, HOT_GOLD, { from: 0.3, to: to * 0.6, life: 0.4, strength: 1.0 });
+    this.ring(floorPos, INK_GOLD, { from: 0.3, to: to * 0.6, life: 0.4, strength: 1.0 });
     this.burst(this.tmpA.set(pos.x, 0.25, pos.z), color, 30, { speed: 9, up: 0.75, life: 0.6, size: 0.14, gravity: 8, drag: 2.2, radius: 1.2 });
   }
 
@@ -487,7 +524,7 @@ export class Effects {
         t.mesh.visible = false;
         continue;
       }
-      t.mat.opacity = t.life / t.maxLife;
+      t.mat.opacity = (t.life / t.maxLife) * 0.9;
     }
 
     // ------------------------------------------------------------ flashes

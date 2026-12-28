@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { AudioEngine } from './audio';
 import { pointBlocked, resolveCircle, sampleFlow, segmentBlocked, segmentSteer, spawnPointAround, updateFlowField } from './city';
-import { addInkOutline, createCelMaterial, createOutlineMaterial } from './cel';
+import { addInkOutline, createCelMaterial, createOutlineMaterial, createWashMaterial } from './cel';
 import { WORLD } from './constants';
 import type { Effects } from './effects';
 import { createBloodTexture } from './textures';
@@ -163,7 +163,7 @@ export class EnemyManager {
 
   // shared assets
   private readonly kinds: Record<EnemyKind, KindMats>;
-  private readonly dark: THREE.MeshStandardMaterial;
+  private readonly dark: THREE.ShaderMaterial;
   private readonly pants: THREE.ShaderMaterial;
   private readonly bone: THREE.ShaderMaterial;
   private readonly eye: THREE.ShaderMaterial;
@@ -171,7 +171,7 @@ export class EnemyManager {
   private readonly gore: THREE.ShaderMaterial;
   private readonly fungus: THREE.ShaderMaterial;
   private readonly slime: THREE.ShaderMaterial;
-  private readonly inkMat = createOutlineMaterial(0.0038);
+  private readonly inkMat = createOutlineMaterial(0.0055);
   private readonly geo: Record<string, THREE.BufferGeometry>;
   private readonly projGeo: THREE.BufferGeometry;
   private readonly projSpriteProto: THREE.SpriteMaterial;
@@ -186,12 +186,13 @@ export class EnemyManager {
   private readonly tmpC = new THREE.Vector3();
   private readonly fanOrigin = new THREE.Vector3();
   private readonly fanDir = new THREE.Vector3();
-  private readonly flashWarm = new THREE.Color(2.35, 1.2, 0.36);
-  private readonly flashBlood = new THREE.Color(2.2, 0.38, 0.28);
-  private readonly flashBlaze = new THREE.Color(2.65, 0.9, 0.28);
-  private readonly goreBoltColor = new THREE.Color(1.45, 0.2, 0.13);
-  private readonly bloodColor = new THREE.Color(0.62, 0.045, 0.035);
-  private readonly sporeColor = new THREE.Color(0.34, 0.44, 0.18);
+  // Flat woodblock pigments (linear RGB): gold, vermilion and moss instead of HDR glow.
+  private readonly flashWarm = new THREE.Color(0.58, 0.31, 0.05);
+  private readonly flashBlood = new THREE.Color(0.58, 0.05, 0.022);
+  private readonly flashBlaze = new THREE.Color(0.66, 0.34, 0.07);
+  private readonly goreBoltColor = new THREE.Color(0.58, 0.05, 0.022);
+  private readonly bloodColor = new THREE.Color(0.32, 0.035, 0.02);
+  private readonly sporeColor = new THREE.Color(0.11, 0.2, 0.05);
   private readonly sporeZones: Array<{ x: number; z: number; r: number; life: number; tick: number; puffT: number; color: THREE.Color }> = [];
 
   constructor(scene: THREE.Scene, effects: Effects, audio: AudioEngine, glowTex: THREE.Texture, host: EnemyHost) {
@@ -201,65 +202,62 @@ export class EnemyManager {
     this.glowTex = glowTex;
     this.host = host;
 
-    // Matte cel bodies (see cel.ts): flat two-tone fill, teal-mixed shadows,
-    // faint cold grey-blue rim, fine cross-hatch in shade. Shadow kept lifted
-    // (0.9+) so near-black bodies still read against the night pass.
-    const cel = (color: number, hatchStrength = 0.28, shadowDarken = 0.9) =>
-      createCelMaterial({ baseColor: color, hatchStrength, hatchScale: 6, rimStrength: 0.12, shadowDarken });
+    // Woodblock yokai bodies: flat two-tone pigment fill with indigo shade, no hatch.
+    const cel = (color: number, _hatchStrength = 0, shadowDarken = 0.86) =>
+      createCelMaterial({ baseColor: color, hatchStrength: 0, rimStrength: 0.05, shadowDarken, shadowMix: 0.4 });
     this.kinds = {
       shambler: {
-        skin: cel(0x6f6c60), // runner: dark grey corpse flesh
-        cloth: cel(0x3b3833, 0.22), // near-black torn clothes
-        accent: cel(0x8a7a5f, 0.24), // dull sores, not glowing
+        skin: cel(0xd9c9a8), // washi/bone corpse flesh
+        cloth: cel(0x2c4666), // indigo torn clothes
+        accent: cel(0xc8402a), // vermilion sores
       },
       crawler: {
-        skin: cel(0x5f6157), // stalker: dark grey-green
-        cloth: cel(0x36332f, 0.22), // near-black rags
-        accent: cel(0x837862, 0.24),
+        skin: cel(0x9aa877), // moss-grey stalker
+        cloth: cel(0x1f4e79), // Prussian rags
+        accent: cel(0xc8963e), // gold fungal flecks
       },
       spitter: {
-        skin: cel(0x766d57), // clicker: dark sallow flesh
-        cloth: cel(0x39362f, 0.22), // near-black torn cloth
-        accent: cel(0x9e8556, 0.24), // muted fungal growth
+        skin: cel(0xcdb98e), // aged washi flesh
+        cloth: cel(0x2c4666), // indigo cloth
+        accent: cel(0x2f8585), // teal spore sacs
       },
       bloater: {
-        skin: cel(0x5e5a38), // bloater: dark olive-rot
-        cloth: cel(0x35312a, 0.22), // near-black stained rags
-        accent: cel(0x9a8848, 0.24),
+        skin: cel(0x7d8f4c), // moss bloater
+        cloth: cel(0x33404f), // sumi-indigo rags
+        accent: cel(0xc8963e), // gold pustules
       },
       screamer: {
-        skin: cel(0x746c5c), // shambler: dark gaunt grey flesh
-        cloth: cel(0x3a362f, 0.22), // near-black rags
-        accent: cel(0x8b7d63, 0.24),
+        skin: cel(0xe2c3b0), // pale blossom skin
+        cloth: cel(0x7a2a20), // dark vermilion robe
+        accent: cel(0x2f8585), // teal wail marks
       },
       brute: {
-        skin: cel(0x4a2620, 0.28, 0.98), // rat king: near-black red-brown
-        cloth: cel(0x2e2420, 0.22, 0.95), // near-black cloth
-        accent: cel(0x8f5632, 0.26), // raw gore
+        skin: cel(0xb0412c), // vermilion rat king
+        cloth: cel(0x2a2420), // sumi cloth
+        accent: cel(0xc8963e), // gold armour plates
       },
     };
-    this.dark = new THREE.MeshStandardMaterial({ color: 0x1a1216, roughness: 0.92, metalness: 0, envMapIntensity: 0.2 });
-    this.pants = cel(0x4a413b, 0.22);
-    this.bone = cel(0xa89a80, 0.18);
-    this.eye = cel(0xa9a394, 0.2, 0.95);
-    this.face = cel(0x938a79, 0.22, 0.93); // pale dead face catching the light against near-black bodies
-    this.gore = cel(0x6e2f27, 0.5, 0.95);
-    this.fungus = cel(0xcaa95c, 0.24);
-    this.slime = cel(0x8e9f38, 0.3);
+    this.dark = createWashMaterial({ baseColor: 0x1a1714 });
+    this.pants = cel(0x2c4666);
+    this.bone = cel(0xf1e6cc);
+    this.eye = cel(0xc8963e, 0, 0.95);
+    this.face = cel(0xe8d9bc);
+    this.gore = cel(0xc8402a, 0, 0.92);
+    this.fungus = cel(0xc8963e);
+    this.slime = cel(0x5e7b3d);
 
     this.bloodTex = createBloodTexture();
     this.bloodGeo = new THREE.PlaneGeometry(1, 1);
     this.bloodGeo.rotateX(-Math.PI / 2);
     this.bloodMatProto = new THREE.MeshBasicMaterial({
       map: this.bloodTex,
-      color: new THREE.Color(1.15, 1.15, 1.15),
+      color: new THREE.Color(0xffffff),
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.94,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
-      toneMapped: false,
     });
 
     const sph = (r: number, w = 12, h = 9) => new THREE.SphereGeometry(r, w, h);
@@ -286,9 +284,9 @@ export class EnemyManager {
 
     // projectile pool
     this.projGeo = new THREE.IcosahedronGeometry(1, 1);
-    this.projSpriteProto = new THREE.SpriteMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    this.projSpriteProto = new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false });
     for (let i = 0; i < MAX_PROJECTILES; i++) {
-      const mat = new THREE.MeshBasicMaterial({ toneMapped: false });
+      const mat = new THREE.MeshBasicMaterial({});
       const mesh = new THREE.Mesh(this.projGeo, mat);
       mesh.visible = false;
       mesh.frustumCulled = false;
@@ -307,7 +305,7 @@ export class EnemyManager {
         life: 0,
         damage: 0,
         size: 0.12,
-        fxColor: new THREE.Color(2.4, 0.82, 0.34),
+        fxColor: new THREE.Color(0.58, 0.31, 0.05),
       });
     }
   }
@@ -390,8 +388,8 @@ export class EnemyManager {
     if (live >= MAX_ENEMIES) return null;
     const pos = at ? new THREE.Vector3(at.x, 0, at.z) : this.pickSpawnPoint(kind);
 
-    // No neon aura/eye glow: spawn/death effects read as dark crimson blood.
-    const fxRgb: [number, number, number] = kind === 'brute' ? [0.82, 0.09, 0.06] : kind === 'bloater' ? [0.58, 0.06, 0.04] : [0.66, 0.06, 0.05];
+    // Spawn/death effects read as vermilion ink or moss pigment, never neon glow.
+    const fxRgb: [number, number, number] = kind === 'brute' ? [0.58, 0.05, 0.022] : kind === 'bloater' ? [0.11, 0.2, 0.05] : [0.58, 0.05, 0.022];
     const fxColor = new THREE.Color(fxRgb[0], fxRgb[1], fxRgb[2]);
 
     const group = new THREE.Group();
@@ -401,10 +399,9 @@ export class EnemyManager {
     // Attack wind-up ember: faint dark red, never a green halo glued to the body.
     const chargeMat = new THREE.SpriteMaterial({
       map: this.glowTex,
-      color: new THREE.Color(0.7, 0.1, 0.08),
+      color: new THREE.Color(0xc8402a),
       transparent: true,
       opacity: 0,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const chargeSprite = new THREE.Sprite(chargeMat);
