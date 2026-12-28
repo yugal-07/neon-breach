@@ -639,26 +639,53 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     void quats;
     void tmpM;
 
-    // Two district gates spanning the central avenue
-    const gateMat = track(createWashMaterial({ baseColor: 0x2c4666 }));
-    const gateCapMat = track(new THREE.MeshBasicMaterial({ color: 0x1f4e79 }));
+    // Two vermilion torii spanning the central avenue (pillars keep the original collision footprint).
+    const gateMat = track(createWashMaterial({ baseColor: 0xc8402a }));
+    const gateInkMat = track(createWashMaterial({ baseColor: 0x1a1714 }));
+    const gateGoldMat = track(new THREE.MeshBasicMaterial({ color: 0xc8963e }));
+    const gatePaperMat = track(new THREE.MeshBasicMaterial({ color: 0xf1e6cc }));
+    const toriiPart = (parent: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rz = 0) => {
+      const m = new THREE.Mesh(track(geo), mat);
+      m.position.set(x, y, z);
+      if (rz) m.rotation.z = rz;
+      parent.add(m);
+      return m;
+    };
     for (const gz of GATE_Z) {
       const gate = new THREE.Group();
       gate.position.set(0, 0, gz);
       for (const side of [-1, 1]) {
-        const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(0.6, 8.8, 0.6)), gateMat);
-        pillar.position.set(side * GATE_PILLAR_X, 4.4, 0);
-        gate.add(pillar);
-        const strip = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 6.2, 0.09)), emissive(PENCIL.teal, { opacity: 1 }));
-        strip.position.set(side * (GATE_PILLAR_X - 0.3), 4.4, 0);
-        gate.add(strip);
+        toriiPart(gate, new THREE.BoxGeometry(0.6, 8.8, 0.6), gateMat, side * GATE_PILLAR_X, 4.4, 0);
+        toriiPart(gate, new THREE.CylinderGeometry(0.62, 0.72, 0.9, 10), gateInkMat, side * GATE_PILLAR_X, 0.45, 0);
+        toriiPart(gate, new THREE.CylinderGeometry(0.46, 0.52, 0.34, 10), gateInkMat, side * GATE_PILLAR_X, 8.45, 0);
       }
-      const beam = new THREE.Mesh(track(new THREE.BoxGeometry(11.2, 0.55, 0.7)), gateCapMat);
-      beam.position.set(0, 8.8, 0);
-      gate.add(beam);
-      const beamStrip = new THREE.Mesh(track(new THREE.BoxGeometry(10.4, 0.12, 0.12)), emissive(PENCIL.terracotta, { opacity: 1 }));
-      beamStrip.position.set(0, 8.5, 0);
-      gate.add(beamStrip);
+      // Nuki tie beam.
+      toriiPart(gate, new THREE.BoxGeometry(11.4, 0.46, 0.5), gateMat, 0, 6.6, 0);
+      // Shimaki + curved kasagi lintel with upturned ends.
+      toriiPart(gate, new THREE.BoxGeometry(12.0, 0.4, 0.78), gateMat, 0, 8.5, 0);
+      toriiPart(gate, new THREE.BoxGeometry(8.6, 0.48, 0.98), gateInkMat, 0, 8.95, 0);
+      for (const side of [-1, 1]) {
+        toriiPart(gate, new THREE.BoxGeometry(2.3, 0.48, 0.98), gateInkMat, side * 4.95, 9.16, 0, side * 0.2);
+        toriiPart(gate, new THREE.BoxGeometry(0.7, 0.36, 0.94), gateInkMat, side * 6.28, 9.46, 0, side * 0.34);
+      }
+      // Centre tablet (gakuzuka) with gold crest.
+      toriiPart(gate, new THREE.BoxGeometry(1.1, 1.2, 0.22), gateInkMat, 0, 7.55, 0);
+      toriiPart(gate, new THREE.BoxGeometry(0.8, 0.86, 0.26), gateGoldMat, 0, 7.55, 0);
+      // Shimenawa rope with hanging paper streamers under the nuki.
+      toriiPart(gate, new THREE.CylinderGeometry(0.11, 0.13, 8.2, 8), gatePaperMat, 0, 6.12, 0.05).rotation.z = Math.PI / 2;
+      for (let k = -2; k <= 2; k++) {
+        const sx = k * 1.5;
+        toriiPart(gate, new THREE.BoxGeometry(0.2, 0.42, 0.05), gatePaperMat, sx, 5.86, 0.1, 0.18);
+        toriiPart(gate, new THREE.BoxGeometry(0.2, 0.42, 0.05), gatePaperMat, sx + 0.1, 5.46, 0.1, -0.18);
+      }
+      // Hanging paper lanterns on the pillars.
+      for (const side of [-1, 1]) {
+        const lx = side * (GATE_PILLAR_X - 0.62);
+        toriiPart(gate, new THREE.BoxGeometry(0.5, 0.08, 0.08), gateInkMat, lx, 5.4, 0);
+        toriiPart(gate, new THREE.CylinderGeometry(0.24, 0.24, 0.62, 10), gateGoldMat, lx, 4.98, 0);
+        toriiPart(gate, new THREE.BoxGeometry(0.3, 0.07, 0.3), gateInkMat, lx, 5.3, 0);
+        toriiPart(gate, new THREE.BoxGeometry(0.26, 0.07, 0.26), gateInkMat, lx, 4.66, 0);
+      }
       scene.add(gate);
     }
   }
