@@ -88,14 +88,14 @@ const ANIME_FRAG = /* glsl */ `
 
     float l0 = dot(col, LUMA);
     float shade = 1.0 - smoothstep(0.02, 0.26, l0);
-    col = mix(col, col * 0.72 + INDIGO * 0.28, shade * 0.35);
+    col = mix(col, col * 0.80 + INDIGO * 0.20, shade * 0.24);
 
     // ---- washi substrate: mottled fibre field fixed to the screen
     vec3 paper = texture2D(tPaper, p * 1.32 + vec2(0.07, 0.03)).rgb;
     float fibre = dot(paper, vec3(0.333));
-    col *= 0.83 + 0.25 * fibre;
+    col *= 0.88 + 0.20 * fibre;
     float bright = smoothstep(0.48, 0.95, dot(col, LUMA));
-    col += (fibre - 0.72) * PAPER * 0.22 * bright;
+    col += (fibre - 0.72) * PAPER * 0.18 * bright;
 
     // ---- contour extraction: depth silhouettes + luminance/chroma steps
     float rel = (abs(dL - dC) + abs(dR - dC) + abs(dU - dC) + abs(dD - dC)) / (4.0 * max(dC, 0.3));
@@ -136,7 +136,7 @@ const ANIME_FRAG = /* glsl */ `
 
     // ---- aged-paper edge, warm rather than dark
     float vig = smoothstep(0.50, 1.06, length((vUv - 0.5) * vec2(1.06, 1.18)));
-    col *= mix(vec3(1.0), vec3(0.90, 0.85, 0.77), vig * 0.55);
+    col *= mix(vec3(1.0), vec3(0.93, 0.88, 0.80), vig * 0.40);
 
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   }

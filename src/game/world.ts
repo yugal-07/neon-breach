@@ -9,7 +9,6 @@ import {
   createGlowTexture,
   createSignTexture,
   createStreetTextures,
-  createWindowTexture,
 } from './textures';
 import { clamp, makeRng, TAU } from './utils';
 import { createWashMaterial } from './cel';
@@ -44,6 +43,76 @@ const MOSS = lin('#5E7B3D');
 const TEAL = lin('#2F8585');
 const INDIGO = lin('#2C4666');
 
+interface SkyPalette {
+  top: THREE.Color;
+  mid: THREE.Color;
+  horizon: THREE.Color;
+  paper: THREE.Color;
+  ink: THREE.Color;
+  gold: THREE.Color;
+  fog: THREE.Color;
+  sun: THREE.Color;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  sunIntensity: number;
+  hemiIntensity: number;
+  fogDensity: number;
+}
+
+const makePalette = (o: {
+  top: string; mid: string; horizon: string; paper: string; ink: string; gold: string;
+  fog: string; sun: string; hemiSky: string; hemiGround: string;
+  sunIntensity: number; hemiIntensity: number; fogDensity: number;
+}): SkyPalette => ({
+  top: new THREE.Color(o.top),
+  mid: new THREE.Color(o.mid),
+  horizon: new THREE.Color(o.horizon),
+  paper: new THREE.Color(o.paper),
+  ink: new THREE.Color(o.ink),
+  gold: new THREE.Color(o.gold),
+  fog: new THREE.Color(o.fog),
+  sun: new THREE.Color(o.sun),
+  hemiSky: new THREE.Color(o.hemiSky),
+  hemiGround: new THREE.Color(o.hemiGround),
+  sunIntensity: o.sunIntensity,
+  hemiIntensity: o.hemiIntensity,
+  fogDensity: o.fogDensity,
+});
+
+/** Sky, fog and light washes per district, matching DISTRICTS order. */
+const SKY_PALETTES: SkyPalette[] = [
+  // 0 Vermilion Bridge — golden hour
+  makePalette({
+    top: '#46749B', mid: '#E9B36A', horizon: '#F7D88C', paper: '#FFF1C9', ink: '#3B4E66', gold: '#D99A2B',
+    fog: '#EFD39B', sun: '#FFE3A8', hemiSky: '#FFEFC6', hemiGround: '#6B5A3A',
+    sunIntensity: 2.1, hemiIntensity: 1.15, fogDensity: 0.0098,
+  }),
+  // 1 Lantern Market — warm dusk
+  makePalette({
+    top: '#4A4A7A', mid: '#C9796A', horizon: '#F2C58C', paper: '#FFE9C4', ink: '#3A2F4A', gold: '#E0A23A',
+    fog: '#E3B58C', sun: '#FFD29A', hemiSky: '#FFE0B8', hemiGround: '#5A4050',
+    sunIntensity: 1.85, hemiIntensity: 1.05, fogDensity: 0.0105,
+  }),
+  // 2 Windmill Heights — bright blue day
+  makePalette({
+    top: '#2F6FA8', mid: '#7EBFE0', horizon: '#DFF2E6', paper: '#FFFFFF', ink: '#2A4E72', gold: '#E8B84A',
+    fog: '#CFE8E0', sun: '#FFF7E0', hemiSky: '#E6F4FF', hemiGround: '#5E7B3D',
+    sunIntensity: 2.25, hemiIntensity: 1.25, fogDensity: 0.0086,
+  }),
+  // 3 Moon Pagoda — indigo dusk
+  makePalette({
+    top: '#1B2A4A', mid: '#3D557F', horizon: '#8E9CC0', paper: '#F4EBCF', ink: '#16233E', gold: '#C8963E',
+    fog: '#7888A8', sun: '#BFD0F0', hemiSky: '#B8C6E4', hemiGround: '#2C3A5A',
+    sunIntensity: 1.5, hemiIntensity: 0.95, fogDensity: 0.0115,
+  }),
+  // 4 Grand Torii — vermilion sunset
+  makePalette({
+    top: '#3B2B4F', mid: '#B24A3C', horizon: '#F29A5B', paper: '#FFE1B0', ink: '#3A1F2E', gold: '#F2C14E',
+    fog: '#D98A62', sun: '#FFC48A', hemiSky: '#FFD0A8', hemiGround: '#4A2A2E',
+    sunIntensity: 1.9, hemiIntensity: 1.0, fogDensity: 0.0112,
+  }),
+];
+
 // Beacon states: locked indigo/sumi, available vermilion, active gold, cleared moss/teal.
 const BEACON_COLORS: Record<BeaconState, RGB> = {
   locked: lin('#4B5563'),
@@ -66,16 +135,17 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     return item;
   };
 
-  // Luminous paper haze: distance fades into warm washi, not night black.
-  scene.fog = new THREE.FogExp2(0xe4d5b4, 0.0105);
+  // Luminous paper haze: distance fades into the district's painted wash.
+  const initial = SKY_PALETTES[0]!;
+  scene.fog = new THREE.FogExp2(initial.fog.getHex(), initial.fogDensity);
   // ------------------------------------------------------------------ sky
   const skyUniforms = {
-    uTop: { value: new THREE.Color('#2C4666') }, // indigo zenith
-    uMid: { value: new THREE.Color('#7E8FA3') }, // pale blue wash
-    uHorizon: { value: new THREE.Color('#F1E6CC') }, // washi horizon
-    uPaper: { value: new THREE.Color('#F6EEDB') }, // paper moon / clouds
-    uInk: { value: new THREE.Color('#1F3552') }, // cloud keyline indigo
-    uGold: { value: new THREE.Color('#C8963E') },
+    uTop: { value: initial.top.clone() },
+    uMid: { value: initial.mid.clone() },
+    uHorizon: { value: initial.horizon.clone() },
+    uPaper: { value: initial.paper.clone() },
+    uInk: { value: initial.ink.clone() },
+    uGold: { value: initial.gold.clone() },
     uTime: { value: 0 },
   };
   const skyMat = new THREE.ShaderMaterial({
@@ -179,11 +249,11 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   disposables.push(glowTex);
 
   // ------------------------------------------------------------------ lights
-  const hemi = new THREE.HemisphereLight(0xf1e6cc, 0x2c4666, 1.05);
+  const hemi = new THREE.HemisphereLight(initial.hemiSky.getHex(), initial.hemiGround.getHex(), initial.hemiIntensity);
   scene.add(hemi);
 
   const SUN_OFFSET = new THREE.Vector3(-18, 24, -34);
-  const sun = new THREE.DirectionalLight(0xfff1d6, 1.9);
+  const sun = new THREE.DirectionalLight(initial.sun.getHex(), initial.sunIntensity);
   sun.position.copy(SUN_OFFSET);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -205,56 +275,126 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   plazaLight.position.set(17, 8, 17);
   scene.add(plazaLight);
 
-  // ------------------------------------------------------------------ distant skyline
-  const winTex = createWindowTexture();
-  winTex.wrapS = THREE.RepeatWrapping;
-  winTex.wrapT = THREE.RepeatWrapping;
-  disposables.push(winTex);
+  // ------------------------------------------------------------------ distant horizon
   {
-    const count = 112;
-    const geo = track(new THREE.BoxGeometry(1, 1, 1));
-    geo.translate(0, 0.5, 0);
-    const mat = track(
-      new THREE.MeshBasicMaterial({
-        map: winTex,
-        color: 0xffffff,
-        fog: true,
-      }),
-    );
-    const city = new THREE.InstancedMesh(geo, mat, count);
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const s = new THREE.Vector3();
-    const p = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0);
-    const tint = new THREE.Color();
-    for (let i = 0; i < count; i++) {
-      const ang = rng() * TAU;
-      const radius = 88 + rng() * 78;
-      const w = 7 + rng() * 10;
-      const d = 7 + rng() * 10;
-      const h = 34 + rng() * rng() * 118;
-      p.set(Math.sin(ang) * radius, -24, Math.cos(ang) * radius);
-      q.setFromAxisAngle(up, ang + (rng() - 0.5) * 0.8);
-      s.set(w, h, d);
-      m.compose(p, q, s);
-      city.setMatrixAt(i, m);
-      const tintV = 0.5 + rng() * 0.6;
-      // Indigo/Prussian distant silhouettes, lighter toward the horizon.
-      const c = new THREE.Color(tintV > 0.8 ? '#46627f' : '#2c4666');
-      c.multiplyScalar(0.55 + tintV * 0.55);
-      tint.copy(c);
-      city.setColorAt(i, tint);
-    }
-    city.instanceMatrix.needsUpdate = true;
-    if (city.instanceColor) city.instanceColor.needsUpdate = true;
-    city.frustumCulled = false;
-    scene.add(city);
+    const horizonY = -24;
+    const setInstances = (
+      mesh: THREE.InstancedMesh,
+      count: number,
+      rMin: number,
+      rMax: number,
+      wMin: number,
+      wMax: number,
+      hMin: number,
+      hMax: number,
+      colors: string[],
+    ) => {
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const p = new THREE.Vector3();
+      const sc = new THREE.Vector3();
+      const up = new THREE.Vector3(0, 1, 0);
+      const col = new THREE.Color();
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * TAU + (rng() - 0.5) * 0.28;
+        const radius = rMin + rng() * (rMax - rMin);
+        const w = wMin + rng() * (wMax - wMin);
+        const h = hMin + rng() * (hMax - hMin);
+        p.set(Math.sin(ang) * radius, horizonY, Math.cos(ang) * radius);
+        q.setFromAxisAngle(up, rng() * TAU);
+        sc.set(w, h, w * (0.72 + rng() * 0.36));
+        m.compose(p, q, sc);
+        mesh.setMatrixAt(i, m);
+        col.set(colors[Math.floor(rng() * colors.length)]!);
+        col.multiplyScalar(0.86 + rng() * 0.24);
+        mesh.setColorAt(i, col);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+    };
 
-    const groundMat = track(new THREE.MeshBasicMaterial({ color: 0x9c8f79, fog: true }));
+    const flatMat = (opts: Partial<THREE.MeshBasicMaterialParameters> = {}) =>
+      track(new THREE.MeshBasicMaterial({ color: 0xffffff, fog: true, ...opts }));
+
+    // Far indigo mountain ridges (low-poly cones).
+    const ridgeGeo = track(new THREE.ConeGeometry(1, 1, 4, 1, true));
+    ridgeGeo.translate(0, 0.5, 0);
+    setInstances(
+      new THREE.InstancedMesh(ridgeGeo, flatMat(), 44),
+      44, 148, 205, 34, 72, 78, 150,
+      ['#4A5E7A', '#566B86', '#3C506C', '#5F7189'],
+    );
+
+    // Mid-distance tan cliff mesas.
+    const cliffGeo = track(new THREE.CylinderGeometry(0.68, 1, 1, 6, 1, false));
+    cliffGeo.translate(0, 0.5, 0);
+    setInstances(
+      new THREE.InstancedMesh(cliffGeo, flatMat(), 26),
+      26, 96, 136, 12, 25, 38, 80,
+      ['#B89467', '#C9A97A', '#A9875E', '#D2B58A'],
+    );
+
+    // Rolling moss hills.
+    const hillGeo = track(new THREE.SphereGeometry(1, 8, 4, 0, TAU, 0, Math.PI * 0.5));
+    setInstances(
+      new THREE.InstancedMesh(hillGeo, flatMat(), 40),
+      40, 82, 122, 16, 34, 24, 58,
+      ['#5E7B3D', '#6E8550', '#4E6B3C', '#7C8F52'],
+    );
+
+    // Sparse pagoda silhouettes.
+    const pagodaParts: THREE.BufferGeometry[] = [];
+    {
+      let w = 6.4;
+      let y = 0;
+      for (let i = 0; i < 5; i++) {
+        const body = new THREE.BoxGeometry(w, 3.4, w);
+        body.translate(0, y + 1.7, 0);
+        pagodaParts.push(body);
+        const roof = new THREE.BoxGeometry(w * 1.45, 0.6, w * 1.45);
+        roof.translate(0, y + 0.5, 0);
+        pagodaParts.push(roof);
+        y += 3.4;
+        w *= 0.82;
+      }
+      const spire = new THREE.CylinderGeometry(0.12, 0.22, 5, 5);
+      spire.translate(0, y + 2.5, 0);
+      pagodaParts.push(spire);
+    }
+    const pagodaGeo = track(mergeGeometries(pagodaParts, false)!);
+    for (const g of pagodaParts) g.dispose();
+    setInstances(
+      new THREE.InstancedMesh(pagodaGeo, flatMat(), 8),
+      8, 86, 112, 2.1, 3.1, 2.1, 3.1,
+      ['#3E3450', '#4A3F5C', '#342C46'],
+    );
+
+    // Sparse pine silhouettes.
+    const pineParts: THREE.BufferGeometry[] = [];
+    {
+      const trunk = new THREE.CylinderGeometry(0.35, 0.55, 5, 5);
+      trunk.translate(0, 2.5, 0);
+      pineParts.push(trunk);
+      for (let i = 0; i < 3; i++) {
+        const cone = new THREE.ConeGeometry(3.6 - i * 0.75, 5.5, 6);
+        cone.translate(0, 5.2 + i * 3.1, 0);
+        pineParts.push(cone);
+      }
+    }
+    const pineGeo = track(mergeGeometries(pineParts, false)!);
+    for (const g of pineParts) g.dispose();
+    setInstances(
+      new THREE.InstancedMesh(pineGeo, flatMat(), 24),
+      24, 78, 100, 2.0, 3.0, 2.0, 3.0,
+      ['#3C5236', '#2F4A3A', '#4A6040'],
+    );
+
+    const groundMat = track(new THREE.MeshBasicMaterial({ color: 0xbfae86, fog: true }));
     const ground = new THREE.Mesh(track(new THREE.PlaneGeometry(1600, 1600)), groundMat);
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -24.05;
+    ground.position.y = horizonY - 0.05;
     scene.add(ground);
   }
 
@@ -305,11 +445,13 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     );
   };
 
-  // ---- road markings, crosswalks, block borders
+  // ---- earthen paths, stepping stones, moss washes and block borders
   {
     const ochre: THREE.BufferGeometry[] = [];
     const teal: THREE.BufferGeometry[] = [];
-    const cream: THREE.BufferGeometry[] = [];
+    const stone: THREE.BufferGeometry[] = [];
+    const earth: THREE.BufferGeometry[] = [];
+    const moss: THREE.BufferGeometry[] = [];
     const addFlat = (list: THREE.BufferGeometry[], w: number, h: number, x: number, y: number, z: number, rot = 0) => {
       const g = new THREE.PlaneGeometry(w, h);
       g.rotateX(-Math.PI / 2);
@@ -317,44 +459,51 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       g.translate(x, y, z);
       list.push(g);
     };
+    const addDisc = (list: THREE.BufferGeometry[], sx: number, sz: number, x: number, y: number, z: number) => {
+      const g = new THREE.CircleGeometry(1, 9);
+      g.scale(sx, sz, 1);
+      g.rotateX(-Math.PI / 2);
+      g.translate(x, y, z);
+      list.push(g);
+    };
     const streetCenters = [-34, 0, 34];
-    // Dashed avenue centre lines
-    for (const s of streetCenters) {
-      for (let t = -62; t <= 62; t += 4.6) {
+    // Packed-earth lanes down each street.
+    for (const s2 of streetCenters) {
+      addFlat(earth, 5.4, WORLD.HALF * 2 - 5, s2, 0.022, 0);
+      addFlat(earth, WORLD.HALF * 2 - 5, 5.4, 0, 0.022, s2);
+    }
+    // Worn stepping stones along the paths.
+    for (const s2 of streetCenters) {
+      let n = 0;
+      for (let t = -61; t <= 61; t += 3.8) {
         let skip = false;
-        for (const ix of streetCenters) if (Math.abs(t - ix) < 7.6) skip = true;
-        if (!skip) {
-          addFlat(ochre, 0.18, 2.3, s, 0.03, t);
-          addFlat(ochre, 2.3, 0.18, t, 0.03, s);
-        }
+        for (const ix of streetCenters) if (Math.abs(t - ix) < 8.2) skip = true;
+        if (skip) continue;
+        const off = (n % 2 === 0 ? -0.7 : 0.7) + (rng() - 0.5) * 0.35;
+        addDisc(stone, 0.55 + rng() * 0.25, 0.72 + rng() * 0.3, s2 + off, 0.034, t + (rng() - 0.5) * 0.5);
+        addDisc(stone, 0.72 + rng() * 0.3, 0.55 + rng() * 0.25, t + (rng() - 0.5) * 0.5, 0.034, s2 + off);
+        n++;
       }
     }
-    // Crosswalks at the 9 intersections
-    for (const ix of streetCenters) {
-      for (const iz of streetCenters) {
-        for (const side of [-1, 1]) {
-          for (let k = -2; k <= 2; k++) {
-            // crossings across the north/south arms
-            addFlat(cream, 0.55, 2.2, ix + k * 1.25, 0.032, iz + side * 7.2);
-            // crossings across the east/west arms
-            addFlat(cream, 2.2, 0.55, ix + side * 7.2, 0.032, iz + k * 1.25);
-          }
-        }
-      }
-    }
-    // Block curb outlines
+    // Block borders and moss/earth washes at the corners.
     const districtKeys = new Set(DISTRICTS.map((d) => `${d.x},${d.z}`));
     for (const zc of BLOCK_CENTERS) {
       for (const xc of BLOCK_CENTERS) {
         const list = districtKeys.has(`${xc},${zc}`) ? ochre : teal;
         const b = BLOCK_HALF;
-        addFlat(list, b * 2, 0.12, xc, 0.04, zc - b);
-        addFlat(list, b * 2, 0.12, xc, 0.04, zc + b);
-        addFlat(list, 0.12, b * 2, xc - b, 0.04, zc);
-        addFlat(list, 0.12, b * 2, xc + b, 0.04, zc);
+        addFlat(list, b * 2, 0.16, xc, 0.04, zc - b);
+        addFlat(list, b * 2, 0.16, xc, 0.04, zc + b);
+        addFlat(list, 0.16, b * 2, xc - b, 0.04, zc);
+        addFlat(list, 0.16, b * 2, xc + b, 0.04, zc);
+        for (let k = 0; k < 2; k++) {
+          const sx = rng() > 0.5 ? 1 : -1;
+          const sz = rng() > 0.5 ? 1 : -1;
+          addDisc(moss, 1.3 + rng() * 1.8, 1.0 + rng() * 1.6, xc + sx * (b - 0.6 + rng() * 1.2), 0.036, zc + sz * (b - 0.6 + rng() * 1.2));
+          addDisc(earth, 1.6 + rng() * 1.6, 1.2 + rng() * 1.4, xc - sx * (b - 1.2 + rng() * 1.4), 0.03, zc - sz * (b - 1.2 + rng() * 1.4));
+        }
       }
     }
-    // Platform edge rim
+    // Platform edge rim.
     for (const list of [ochre, teal]) {
       const H = WORLD.HALF - 0.45;
       addFlat(list, H * 2, 0.2, 0, 0.05, H);
@@ -371,9 +520,11 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       mesh.renderOrder = order;
       scene.add(mesh);
     };
-    addMerged(ochre, emissive(PENCIL.ochre, { opacity: 0.5 }), 2);
-    addMerged(teal, emissive(PENCIL.teal, { opacity: 0.55 }), 2);
-    addMerged(cream, emissive(PENCIL.cream, { opacity: 0.26 }), 2);
+    addMerged(earth, emissive(lin('#B5966B'), { opacity: 0.2 }), 2);
+    addMerged(moss, emissive(PENCIL.olive, { opacity: 0.16 }), 2);
+    addMerged(ochre, emissive(PENCIL.ochre, { opacity: 0.46 }), 2);
+    addMerged(teal, emissive(PENCIL.teal, { opacity: 0.42 }), 2);
+    addMerged(stone, emissive(WASHI_AGED, { opacity: 0.4 }), 2);
 
     // Centre emblem painted on the crossroads
     const tex = createEmblemTexture();
@@ -743,6 +894,66 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
 
   // ------------------------------------------------------------------ runtime
   const tmpColor = new THREE.Color();
+  const fog = scene.fog as THREE.FogExp2;
+  const curSky: SkyPalette = {
+    top: initial.top.clone(),
+    mid: initial.mid.clone(),
+    horizon: initial.horizon.clone(),
+    paper: initial.paper.clone(),
+    ink: initial.ink.clone(),
+    gold: initial.gold.clone(),
+    fog: initial.fog.clone(),
+    sun: initial.sun.clone(),
+    hemiSky: initial.hemiSky.clone(),
+    hemiGround: initial.hemiGround.clone(),
+    sunIntensity: initial.sunIntensity,
+    hemiIntensity: initial.hemiIntensity,
+    fogDensity: initial.fogDensity,
+  };
+  const lerpPalette = (dt: number, playerPos: THREE.Vector3) => {
+    let nearest = 0;
+    let best = Infinity;
+    for (let i = 0; i < DISTRICTS.length; i++) {
+      const d = DISTRICTS[i]!;
+      const dx = playerPos.x - d.x;
+      const dz = playerPos.z - d.z;
+      // Slight bias keeps the spawn/menu in Vermilion Bridge's golden hour.
+      const dist = (dx * dx + dz * dz) * (d.boss ? 1.25 : 1);
+      if (dist < best) {
+        best = dist;
+        nearest = i;
+      }
+    }
+    const pal = SKY_PALETTES[nearest]!;
+    const k = 1 - Math.exp(-dt * 2.2);
+    curSky.top.lerp(pal.top, k);
+    curSky.mid.lerp(pal.mid, k);
+    curSky.horizon.lerp(pal.horizon, k);
+    curSky.paper.lerp(pal.paper, k);
+    curSky.ink.lerp(pal.ink, k);
+    curSky.gold.lerp(pal.gold, k);
+    curSky.fog.lerp(pal.fog, k);
+    curSky.sun.lerp(pal.sun, k);
+    curSky.hemiSky.lerp(pal.hemiSky, k);
+    curSky.hemiGround.lerp(pal.hemiGround, k);
+    curSky.sunIntensity += (pal.sunIntensity - curSky.sunIntensity) * k;
+    curSky.hemiIntensity += (pal.hemiIntensity - curSky.hemiIntensity) * k;
+    curSky.fogDensity += (pal.fogDensity - curSky.fogDensity) * k;
+
+    skyUniforms.uTop.value.copy(curSky.top);
+    skyUniforms.uMid.value.copy(curSky.mid);
+    skyUniforms.uHorizon.value.copy(curSky.horizon);
+    skyUniforms.uPaper.value.copy(curSky.paper);
+    skyUniforms.uInk.value.copy(curSky.ink);
+    skyUniforms.uGold.value.copy(curSky.gold);
+    fog.color.copy(curSky.fog);
+    fog.density = curSky.fogDensity;
+    sun.color.copy(curSky.sun);
+    sun.intensity = curSky.sunIntensity;
+    hemi.color.copy(curSky.hemiSky);
+    hemi.groundColor.copy(curSky.hemiGround);
+    hemi.intensity = curSky.hemiIntensity;
+  };
 
   const applyBeaconVisual = (b: (typeof beacons)[number], immediate: boolean) => {
     b.target = BEACON_INTENSITY[b.state];
@@ -772,6 +983,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     update(dt, elapsed, playerPos, pulse) {
       sky.position.set(playerPos.x, 0, playerPos.z);
       skyUniforms.uTime.value = elapsed;
+      lerpPalette(dt, playerPos);
       sun.position.set(playerPos.x + SUN_OFFSET.x, SUN_OFFSET.y, playerPos.z + SUN_OFFSET.z);
       sun.target.position.set(playerPos.x, 0, playerPos.z);
       sun.target.updateMatrixWorld();
