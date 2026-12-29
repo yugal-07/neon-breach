@@ -3,6 +3,7 @@ import type { AudioEngine } from './audio';
 import { pointBlocked, resolveCircle, sampleFlow, segmentBlocked, segmentSteer, spawnPointAround, updateFlowField } from './city';
 import { addInkOutline, createCelMaterial, createOutlineMaterial, createWashMaterial } from './cel';
 import { WORLD } from './constants';
+import { terrainHeight } from './terrain';
 import type { Effects } from './effects';
 import { createBloodTexture } from './textures';
 import { clamp, damp, easeOutCubic, rand, randBell, raySphere, TAU } from './utils';
@@ -186,13 +187,13 @@ export class EnemyManager {
   private readonly tmpC = new THREE.Vector3();
   private readonly fanOrigin = new THREE.Vector3();
   private readonly fanDir = new THREE.Vector3();
-  // Flat woodblock pigments (linear RGB): gold, vermilion and moss instead of HDR glow.
+  // Flat woodblock pigments (linear RGB): gold, vermilion and ink instead of HDR glow.
   private readonly flashWarm = new THREE.Color(0.58, 0.31, 0.05);
   private readonly flashBlood = new THREE.Color(0.58, 0.05, 0.022);
   private readonly flashBlaze = new THREE.Color(0.66, 0.34, 0.07);
   private readonly goreBoltColor = new THREE.Color(0.58, 0.05, 0.022);
   private readonly bloodColor = new THREE.Color(0.32, 0.035, 0.02);
-  private readonly sporeColor = new THREE.Color(0.11, 0.2, 0.05);
+  private readonly sporeColor = new THREE.Color(0.05, 0.24, 0.2);
   private readonly sporeZones: Array<{ x: number; z: number; r: number; life: number; tick: number; puffT: number; color: THREE.Color }> = [];
 
   constructor(scene: THREE.Scene, effects: Effects, audio: AudioEngine, glowTex: THREE.Texture, host: EnemyHost) {
@@ -204,37 +205,37 @@ export class EnemyManager {
 
     // Woodblock yokai bodies: flat two-tone pigment fill with indigo shade, no hatch.
     const cel = (color: number, _hatchStrength = 0, shadowDarken = 0.86) =>
-      createCelMaterial({ baseColor: color, hatchStrength: 0, rimStrength: 0.05, shadowDarken, shadowMix: 0.4 });
+      createCelMaterial({ baseColor: color, rimStrength: 0.05, shadowDarken, shadowMix: 0.4 });
     this.kinds = {
       shambler: {
-        skin: cel(0xd9c9a8), // washi/bone corpse flesh
-        cloth: cel(0x2c4666), // indigo torn clothes
-        accent: cel(0xc8402a), // vermilion sores
+        skin: cel(0xe4d3a8), // chochin-obake washi paper
+        cloth: cel(0xb23a28), // vermilion torn lantern wrapper
+        accent: cel(0xe0a23c), // gold ember glow
       },
       crawler: {
-        skin: cel(0x9aa877), // moss-grey stalker
-        cloth: cel(0x1f4e79), // Prussian rags
-        accent: cel(0xc8963e), // gold fungal flecks
+        skin: cel(0x7a5636), // tsuchigumo earth-brown carapace
+        cloth: cel(0x2a3f5c), // indigo webbing
+        accent: cel(0xc8402a), // vermilion spider markings
       },
       spitter: {
-        skin: cel(0xcdb98e), // aged washi flesh
-        cloth: cel(0x2c4666), // indigo cloth
-        accent: cel(0x2f8585), // teal spore sacs
+        skin: cel(0xc9d2b4), // nure-onna pale wet skin
+        cloth: cel(0x1e3a4a), // dark wet hair
+        accent: cel(0x2f8f85), // teal serpent scales
       },
       bloater: {
-        skin: cel(0x7d8f4c), // moss bloater
+        skin: cel(0x8a5a36), // bake-danuki warm fur
         cloth: cel(0x33404f), // sumi-indigo rags
-        accent: cel(0xc8963e), // gold pustules
+        accent: cel(0xc8963e), // gold tanuki charms
       },
       screamer: {
-        skin: cel(0xe2c3b0), // pale blossom skin
+        skin: cel(0x2b3140), // karasu-tengu dark feathers
         cloth: cel(0x7a2a20), // dark vermilion robe
-        accent: cel(0x2f8585), // teal wail marks
+        accent: cel(0xc8963e), // gold beak and talons
       },
       brute: {
-        skin: cel(0xb0412c), // vermilion rat king
+        skin: cel(0xa63224), // shuten-oni crimson skin
         cloth: cel(0x2a2420), // sumi cloth
-        accent: cel(0xc8963e), // gold armour plates
+        accent: cel(0xc8963e), // gold oni ornaments
       },
     };
     this.dark = createWashMaterial({ baseColor: 0x1a1714 });
@@ -244,7 +245,7 @@ export class EnemyManager {
     this.face = cel(0xe8d9bc);
     this.gore = cel(0xc8402a, 0, 0.92);
     this.fungus = cel(0xc8963e);
-    this.slime = cel(0x5e7b3d);
+    this.slime = cel(0x2b5f5a);
 
     this.bloodTex = createBloodTexture();
     this.bloodGeo = new THREE.PlaneGeometry(1, 1);
@@ -280,6 +281,8 @@ export class EnemyManager {
       gill: coneG(0.05, 0.22, 5),
       drip: cap(0.018, 0.16, 6),
       knob: sph(0.04, 8, 6),
+      legSeg: cap(0.028, 0.34, 6),
+      cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
     };
 
     // projectile pool
@@ -379,7 +382,7 @@ export class EnemyManager {
     const minR = kind === 'brute' ? 9.5 : 11.5;
     const maxR = kind === 'brute' ? 15 : 24;
     const p = spawnPointAround(this.playerPos.x, this.playerPos.z, minR, maxR, kind === 'brute' ? 1.15 : 0.85);
-    return new THREE.Vector3(p.x, 0, p.z);
+    return new THREE.Vector3(p.x, terrainHeight(p.x, p.z), p.z);
   }
 
   spawn(kind: EnemyKind, hp: number, speedMul: number, dmgMul: number, at?: THREE.Vector3): Enemy | null {
@@ -387,10 +390,18 @@ export class EnemyManager {
     for (const e of this.enemies) if (e.state !== 'dying') live++;
     if (live >= MAX_ENEMIES) return null;
     const pos = at ? new THREE.Vector3(at.x, 0, at.z) : this.pickSpawnPoint(kind);
+    if (at) pos.y = terrainHeight(pos.x, pos.z);
 
-    // Spawn/death effects read as vermilion ink or moss pigment, never neon glow.
-    const fxRgb: [number, number, number] = kind === 'brute' ? [0.58, 0.05, 0.022] : kind === 'bloater' ? [0.11, 0.2, 0.05] : [0.58, 0.05, 0.022];
-    const fxColor = new THREE.Color(fxRgb[0], fxRgb[1], fxRgb[2]);
+    // Spawn/death effects read as yokai pigment (lantern gold, ink, vermilion, teal), never neon glow.
+    const fxRgb: Record<EnemyKind, [number, number, number]> = {
+      shambler: [0.58, 0.31, 0.05],
+      crawler: [0.45, 0.12, 0.06],
+      spitter: [0.05, 0.3, 0.27],
+      bloater: [0.42, 0.24, 0.06],
+      screamer: [0.1, 0.14, 0.32],
+      brute: [0.58, 0.05, 0.022],
+    };
+    const fxColor = new THREE.Color(fxRgb[kind][0], fxRgb[kind][1], fxRgb[kind][2]);
 
     const group = new THREE.Group();
     group.position.copy(pos);
@@ -501,7 +512,7 @@ export class EnemyManager {
     this.enemies.push(e);
 
     // portal effect
-    const portalPos = this.tmpA.set(pos.x, 0, pos.z);
+    const portalPos = this.tmpA.set(pos.x, terrainHeight(pos.x, pos.z), pos.z);
     this.effects.portal(portalPos, fxColor, kind === 'brute');
     this.audio.spawnPortal();
     return e;
@@ -823,11 +834,36 @@ export class EnemyManager {
 
     e.chargeSprite.position.set(0, 0.48, 0.68);
     e.chargeSprite.scale.setScalar(1.05);
-    // Pale dead face catching the light against the near-black body.
-    head.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh && m.material === skin) m.material = this.face;
-    });
+
+    // Tsuchigumo: swollen banded abdomen slung behind the hips, two extra pairs of spindly legs,
+    // clustered pinprick eyes and hooked mandibles. Keeps the earth-brown carapace (no pale face swap).
+    const cAbdomen = put(model, 'ball', skin, 0, 0.47, -0.54, -0.18, 0, 0, 0.22, 0.2, 0.25);
+    put(model, 'ball', dark, 0, 0.52, -0.64, 0, 0, 0, 0.29, 0.22, 0.16, false);
+    put(model, 'ball', boil, 0, 0.645, -0.56, -0.1, 0, 0, 0.1, 0.035, 0.13, false);
+    put(model, 'ball', boil, 0, 0.56, -0.74, 0.25, 0, 0, 0.075, 0.06, 0.035, false);
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 2; i++) {
+        const hipP = new THREE.Vector3(side * (0.2 + i * 0.04), 0.54 - i * 0.04, -0.34 - i * 0.09);
+        const kneeP = new THREE.Vector3(side * (0.5 + i * 0.14), 0.74 - i * 0.08, -0.42 - i * 0.14);
+        const footP = new THREE.Vector3(side * (0.68 + i * 0.14), 0.03, -0.5 - i * 0.16);
+        for (const [a, b, mat, th] of [
+          [hipP, kneeP, dark, 1],
+          [kneeP, footP, skin, 0.85],
+        ] as Array<[THREE.Vector3, THREE.Vector3, THREE.Material, number]>) {
+          const dir = new THREE.Vector3().subVectors(b, a);
+          const len = dir.length();
+          const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+          const seg = put(model, 'legSeg', mat, mid.x, mid.y, mid.z, 0, 0, 0, th, len / 0.396, th, false);
+          seg.quaternion.setFromUnitVectors(up, dir.normalize());
+        }
+        put(model, 'knob', dark, kneeP.x, kneeP.y, kneeP.z, 0, 0, 0, 1.5, 1.5, 1.5, false);
+        put(model, 'claw', bone, footP.x, footP.y, footP.z, Math.PI / 2, 0, side * 0.3, 0.8, 0.9, 0.8, false);
+      }
+      put(skull, 'ball', this.eye, side * 0.12, 0.085, 0.228, 0, 0, side * 0.2, 0.014, 0.011, 0.009, false);
+      put(skull, 'ball', this.eye, side * 0.045, 0.105, 0.252, 0, 0, 0, 0.011, 0.009, 0.008, false);
+      put(jaw, 'claw', bone, side * 0.062, -0.002, 0.15, Math.PI / 2 - 0.15, 0, -side * 0.35, 0.75, 1.15, 0.75, false);
+    }
 
     // Ink outlines on the main body masses only (limbs/details stay clean to save draw calls).
     addInkOutline(cBody, undefined, this.inkMat);
@@ -835,6 +871,7 @@ export class EnemyManager {
     addInkOutline(cWaist, undefined, this.inkMat);
     addInkOutline(cHaunch, undefined, this.inkMat);
     addInkOutline(cShorts, undefined, this.inkMat);
+    addInkOutline(cAbdomen, undefined, this.inkMat);
     this.addMassOutlines(head);
 
     g.updateMatrixWorld(true);
@@ -858,6 +895,7 @@ export class EnemyManager {
     const bloater = variant === 'bloater';
     const screamer = variant === 'screamer';
     const K = this.kinds[variant];
+    const fungus = spitter ? K.accent : this.fungus; // nure-onna gets a teal scaled hood instead of gold fungus
     const skin = K.skin;
     const cloth = K.cloth;
     const pants = this.pants;
@@ -1033,18 +1071,18 @@ export class EnemyManager {
       for (const side of [-1, 1]) {
         put(torso, 'ball', boil, side * 0.385, 0.08, 0.02, 0, 0, 0, 0.05, 0.05, 0.04, false);
         put(torso, 'ball', gore, side * 0.36, 0.3, -0.09, 0, 0, 0, 0.05, 0.048, 0.04, false);
-        put(torso, 'ball', this.fungus, side * 0.41, 0.25, 0.19, 0, 0, 0, 0.062, 0.058, 0.046, false);
+        put(torso, 'ball', fungus, side * 0.41, 0.25, 0.19, 0, 0, 0, 0.062, 0.058, 0.046, false);
       }
       // growths across the belly front: big fungal-tan boils, skin lumps, gore cysts and a few glowing pustules
       const bellyZ = (x: number, y: number) =>
         0.24 + 0.42 * Math.sqrt(Math.max(0.05, 1 - (x / 0.44) ** 2 - ((y - 0.12) / 0.4) ** 2));
       const bellyGrowths: Array<[number, number, number, THREE.Material]> = [
-        [-0.14, 0.05, 0.095, this.fungus],
-        [0.15, 0.17, 0.1, this.fungus],
-        [0.02, 0.32, 0.072, this.fungus],
+        [-0.14, 0.05, 0.095, fungus],
+        [0.15, 0.17, 0.1, fungus],
+        [0.02, 0.32, 0.072, fungus],
         [-0.25, 0.2, 0.06, gore],
-        [0.28, 0.05, 0.054, this.fungus],
-        [-0.05, -0.09, 0.072, this.fungus],
+        [0.28, 0.05, 0.054, fungus],
+        [-0.05, -0.09, 0.072, fungus],
         [0.21, -0.12, 0.052, skin],
         [-0.27, -0.02, 0.046, boil],
         [0.07, 0.44, 0.046, skin],
@@ -1053,17 +1091,17 @@ export class EnemyManager {
         [-0.33, 0.13, 0.036, skin],
         [0.09, -0.2, 0.04, boil],
         [-0.13, -0.17, 0.034, gore],
-        [-0.3, 0.3, 0.036, this.fungus],
+        [-0.3, 0.3, 0.036, fungus],
         [0.25, 0.33, 0.032, skin],
         [-0.22, 0.36, 0.026, boil],
         [0.16, 0.36, 0.026, gore],
-        [0.34, -0.02, 0.03, this.fungus],
+        [0.34, -0.02, 0.03, fungus],
       ];
       for (const [gx, gy, gr, gmat] of bellyGrowths) {
         put(torso, 'ball', gmat, gx, gy, bellyZ(gx, gy) - gr * 0.15, 0, 0, 0, gr, gr * 0.92, gr * 0.68, false);
       }
       // pec and back growths
-      put(torso, 'ball', this.fungus, -0.15, 0.53, 0.375, 0, 0, 0, 0.05, 0.046, 0.036, false);
+      put(torso, 'ball', fungus, -0.15, 0.53, 0.375, 0, 0, 0, 0.05, 0.046, 0.036, false);
       put(torso, 'ball', boil, 0.17, 0.5, 0.365, 0, 0, 0, 0.036, 0.034, 0.028, false);
       put(torso, 'ball', gore, 0.02, 0.57, 0.285, 0, 0, 0, 0.028, 0.028, 0.022, false);
       const backZ = (x: number, y: number) => {
@@ -1077,16 +1115,16 @@ export class EnemyManager {
         return z;
       };
       const backGrowths: Array<[number, number, number, THREE.Material]> = [
-        [-0.16, 0.56, 0.08, this.fungus],
+        [-0.16, 0.56, 0.08, fungus],
         [0.17, 0.48, 0.07, gore],
         [0.02, 0.66, 0.055, boil],
-        [0.22, 0.62, 0.045, this.fungus],
+        [0.22, 0.62, 0.045, fungus],
         [-0.24, 0.42, 0.06, boil],
         [-0.05, 0.38, 0.05, gore],
-        [0.1, 0.3, 0.06, this.fungus],
+        [0.1, 0.3, 0.06, fungus],
         [-0.19, 0.26, 0.045, gore],
         [0.28, 0.2, 0.04, boil],
-        [-0.3, 0.16, 0.04, this.fungus],
+        [-0.3, 0.16, 0.04, fungus],
       ];
       for (const [gx, gy, gr, gmat] of backGrowths) {
         put(torso, 'ball', gmat, gx, gy, backZ(gx, gy) + gr * 0.15, 0, 0, 0, gr, gr * 0.9, gr * 0.68, false);
@@ -1223,12 +1261,12 @@ export class EnemyManager {
       put(torso, 'ball', gore, armRx + 0.06, armRy + 0.08, 0.05, 0, 0, 0, 0.05, 0.055, 0.04, false);
       put(torso, 'ball', boil, armRx - 0.02, armRy + 0.12, -0.06, 0, 0, 0, 0.04, 0.04, 0.035, false);
       // big clustered growths over the shoulder humps and neck base
-      put(torso, 'ball', this.fungus, armLx - 0.03, armLy + 0.12, 0.05, 0, 0, 0, 0.085, 0.075, 0.06, false);
-      put(torso, 'ball', this.fungus, armRx + 0.04, armRy + 0.12, 0.03, 0, 0, 0, 0.095, 0.085, 0.065, false);
+      put(torso, 'ball', fungus, armLx - 0.03, armLy + 0.12, 0.05, 0, 0, 0, 0.085, 0.075, 0.06, false);
+      put(torso, 'ball', fungus, armRx + 0.04, armRy + 0.12, 0.03, 0, 0, 0, 0.095, 0.085, 0.065, false);
       put(torso, 'ball', gore, armLx + 0.02, armLy + 0.02, 0.12, 0, 0, 0, 0.05, 0.05, 0.04, false);
       put(torso, 'ball', boil, armRx + 0.1, armRy + 0.02, -0.02, 0, 0, 0, 0.045, 0.045, 0.035, false);
       put(torso, 'ball', boil, armLx - 0.09, armLy - 0.02, -0.02, 0, 0, 0, 0.04, 0.04, 0.035, false);
-      put(torso, 'ball', this.fungus, -0.18, 0.7, -0.06, 0, 0, 0, 0.06, 0.055, 0.05, false);
+      put(torso, 'ball', fungus, -0.18, 0.7, -0.06, 0, 0, 0, 0.06, 0.055, 0.05, false);
       put(torso, 'ball', boil, 0.17, 0.72, -0.02, 0, 0, 0, 0.045, 0.042, 0.036, false);
       put(torso, 'ball', gore, 0.02, 0.78, -0.16, 0, 0, 0, 0.05, 0.045, 0.04, false);
     }
@@ -1262,11 +1300,11 @@ export class EnemyManager {
         // arm pustules: bare flesh crowded with boiled growths
         put(arm, 'ball', boil, side * 0.05, -0.2, 0.07, 0, 0, 0, 0.045, 0.04, 0.03, false);
         put(arm, 'ball', gore, -side * 0.04, -0.3, 0.065, 0, 0, 0, 0.035, 0.035, 0.028, false);
-        put(arm, 'ball', this.fungus, side * 0.08, -0.14, 0.03, 0, 0, 0, 0.06, 0.055, 0.045, false);
-        put(arm, 'ball', this.fungus, -side * 0.075, -0.25, 0.02, 0, 0, 0, 0.05, 0.05, 0.04, false);
+        put(arm, 'ball', fungus, side * 0.08, -0.14, 0.03, 0, 0, 0, 0.06, 0.055, 0.045, false);
+        put(arm, 'ball', fungus, -side * 0.075, -0.25, 0.02, 0, 0, 0, 0.05, 0.05, 0.04, false);
         put(arm, 'ball', boil, side * 0.02, -0.12, 0.085, 0, 0, 0, 0.035, 0.033, 0.026, false);
         put(arm, 'ball', gore, -side * 0.02, -0.32, 0.08, 0, 0, 0, 0.038, 0.036, 0.028, false);
-        put(arm, 'ball', this.fungus, side * 0.03, -0.24, -0.075, 0, 0, 0, 0.055, 0.05, 0.04, false);
+        put(arm, 'ball', fungus, side * 0.03, -0.24, -0.075, 0, 0, 0, 0.055, 0.05, 0.04, false);
       }
       if (heavy) {
         // exposed gore muscle patches on the upper arm
@@ -1520,8 +1558,8 @@ export class EnemyManager {
       put(jaw, 'ball', gore, 0.115, -0.04, 0.13, 0, -0.3, -0.2, 0.045, 0.085, 0.07, false);
       // cap overhang: gore hood rim above the maw + gill cones hanging under the wide cap edge
       put(skull, 'ball', gore, 0, 0.158, 0.215, 0.3, 0, 0, 0.21, 0.032, 0.075, false);
-      put(skull, 'gill', this.fungus, -0.31, 0.13, 0.14, 0.15, 0, Math.PI - 0.22, 1.1, 0.85, 1.1, false);
-      put(skull, 'gill', this.fungus, 0.31, 0.13, 0.14, 0.15, 0, Math.PI + 0.22, 1.1, 0.85, 1.1, false);
+      put(skull, 'gill', fungus, -0.31, 0.13, 0.14, 0.15, 0, Math.PI - 0.22, 1.1, 0.85, 1.1, false);
+      put(skull, 'gill', fungus, 0.31, 0.13, 0.14, 0.15, 0, Math.PI + 0.22, 1.1, 0.85, 1.1, false);
       const mouth = new THREE.Object3D();
       mouth.position.set(0, 0.02, 0.29);
       skull.add(mouth);
@@ -1632,21 +1670,21 @@ export class EnemyManager {
       // brain/coral fungal bloom swallowing the whole head: two lumpy hemispheres (cream cores,
       // warm ochre rim lobes) over the cap base, split by a gore centre crease. The head group is
       // scaled wider than the shoulders so the overhanging cap swallows the face; maw hangs below.
-      put(skull, 'capDome', this.fungus, 0, 0.25, 0.045, 0.12, 0, 0, 0.34, 0.22, 0.3);
+      put(skull, 'capDome', fungus, 0, 0.25, 0.045, 0.12, 0, 0, 0.34, 0.22, 0.3);
       put(skull, 'ball', gore, 0, 0.16, 0.11, 0, 0, 0, 0.21, 0.045, 0.16, false);
       for (const side of [-1, 1]) {
         const o = side < 0 ? 0.012 : 0; // lopsided growth
-        put(skull, 'ball', this.fungus, side * 0.155, 0.3 + o, 0.06, 0, 0, side * 0.12, 0.155, 0.165, 0.15);
+        put(skull, 'ball', fungus, side * 0.155, 0.3 + o, 0.06, 0, 0, side * 0.12, 0.155, 0.165, 0.15);
         put(skull, 'ball', bone, side * 0.105, 0.28, 0.19, 0, 0, side * 0.1, 0.085, 0.115, 0.06, false);
-        put(skull, 'ball', this.fungus, side * 0.18, 0.41 + o, 0.15, 0, 0, 0, 0.09, 0.1, 0.08);
+        put(skull, 'ball', fungus, side * 0.18, 0.41 + o, 0.15, 0, 0, 0, 0.09, 0.1, 0.08);
         put(skull, 'ball', bone, side * 0.135, 0.47 + o, 0.055, 0, 0, 0, 0.095, 0.105, 0.085);
-        put(skull, 'ball', this.fungus, side * 0.26, 0.425 + o, 0.045, 0, 0, 0, 0.09, 0.095, 0.08);
-        put(skull, 'ball', this.fungus, side * 0.36, 0.32 + o, 0.03, 0, 0, 0, 0.085, 0.09, 0.08);
+        put(skull, 'ball', fungus, side * 0.26, 0.425 + o, 0.045, 0, 0, 0, 0.09, 0.095, 0.08);
+        put(skull, 'ball', fungus, side * 0.36, 0.32 + o, 0.03, 0, 0, 0, 0.085, 0.09, 0.08);
         put(skull, 'ball', bone, side * 0.345, 0.215 + o, 0.07, 0, 0, 0, 0.072, 0.07, 0.072);
-        put(skull, 'ball', this.fungus, side * 0.24, 0.17 + o, 0.145, 0, 0, 0, 0.08, 0.068, 0.072);
+        put(skull, 'ball', fungus, side * 0.24, 0.17 + o, 0.145, 0, 0, 0, 0.08, 0.068, 0.072);
         put(skull, 'ball', bone, side * 0.135, 0.56 + o, 0.035, 0, 0, 0, 0.06, 0.07, 0.06);
-        put(skull, 'ball', this.fungus, side * 0.28, 0.27 + o, -0.07, 0, 0, 0, 0.085, 0.09, 0.075);
-        put(skull, 'ball', this.fungus, side * 0.115, 0.3 + o, -0.095, 0, 0, 0, 0.13, 0.15, 0.11);
+        put(skull, 'ball', fungus, side * 0.28, 0.27 + o, -0.07, 0, 0, 0, 0.085, 0.09, 0.075);
+        put(skull, 'ball', fungus, side * 0.115, 0.3 + o, -0.095, 0, 0, 0, 0.13, 0.15, 0.11);
         put(skull, 'ball', bone, side * 0.17, 0.44 + o, -0.07, 0, 0, 0, 0.09, 0.1, 0.08);
       }
       // narrow gore folds splitting the hemispheres front and back + dull nodules in the folds
@@ -1672,22 +1710,30 @@ export class EnemyManager {
       // prominent fungal pustules clustered on both shoulders and upper back
       for (const side of [-1, 1]) {
         const o = side < 0 ? 0.02 : 0;
-        put(torso, 'ball', this.fungus, side * 0.325, 0.645 + o, 0.01, 0, 0, side * 0.2, 0.075, 0.07, 0.072, false);
-        put(torso, 'ball', this.fungus, side * 0.39, 0.57 + o, 0.02, 0, 0, side * 0.35, 0.052, 0.055, 0.052, false);
+        put(torso, 'ball', fungus, side * 0.325, 0.645 + o, 0.01, 0, 0, side * 0.2, 0.075, 0.07, 0.072, false);
+        put(torso, 'ball', fungus, side * 0.39, 0.57 + o, 0.02, 0, 0, side * 0.35, 0.052, 0.055, 0.052, false);
         put(torso, 'ball', skin, side * 0.27, 0.665 + o, -0.05, 0, 0, 0, 0.052, 0.05, 0.055, false);
         put(torso, 'ball', skin, side * 0.28, 0.62 + o, -0.135, 0, 0, 0, 0.055, 0.058, 0.055, false);
         put(torso, 'ball', boil, side * 0.36, 0.59 + o, 0.075, 0, 0, 0, 0.036, 0.034, 0.032, false);
         put(torso, 'ball', boil, side * 0.3, 0.69 + o, 0.03, 0, 0, 0, 0.028, 0.026, 0.026, false);
         put(torso, 'ball', boil, side * 0.2, 0.665 + o, -0.16, 0, 0, 0, 0.03, 0.028, 0.028, false);
       }
-      put(torso, 'ball', this.fungus, 0, 0.67, -0.12, 0, 0, 0, 0.065, 0.06, 0.06, false);
+      put(torso, 'ball', fungus, 0, 0.67, -0.12, 0, 0, 0, 0.065, 0.06, 0.06, false);
       put(torso, 'ball', skin, -0.06, 0.6, -0.185, 0, 0, 0, 0.05, 0.055, 0.045, false);
-      put(torso, 'ball', this.fungus, 0.08, 0.57, -0.185, 0, 0, 0, 0.052, 0.05, 0.048, false);
+      put(torso, 'ball', fungus, 0.08, 0.57, -0.185, 0, 0, 0, 0.052, 0.05, 0.048, false);
       put(torso, 'ball', boil, 0.02, 0.61, -0.195, 0, 0, 0, 0.035, 0.033, 0.03, false);
       put(torso, 'ball', boil, -0.1, 0.555, -0.19, 0, 0, 0, 0.028, 0.027, 0.026, false);
       // bile beading off the shoulder growths
       put(torso, 'drip', this.slime, 0.3, 0.6, 0.09, 0.1, 0, 0.18, 1.1, 1.2, 1.1, false);
       put(torso, 'ball', this.slime, 0.285, 0.52, 0.13, 0, 0, 0, 0.04, 0.05, 0.032, false);
+      // Nure-onna: long dark wet hair spilling down the back and hanging beside the pale face
+      put(skull, 'ball', cloth, 0, 0.08, -0.17, 0.12, 0, 0, 0.31, 0.4, 0.15, false);
+      put(torso, 'ball', cloth, 0, 0.6, -0.17, 0.1, 0, 0, 0.25, 0.3, 0.11, false);
+      for (const side of [-1, 1]) {
+        put(skull, 'drip', cloth, side * 0.3, -0.08, -0.02, 0.1, 0, side * -0.16, 2.3, 2.4, 2.3, false);
+        put(skull, 'drip', cloth, side * 0.25, -0.02, 0.12, 0.1, 0, side * -0.1, 1.7, 1.6, 1.7, false);
+        put(skull, 'drip', cloth, side * 0.13, -0.06, -0.2, -0.12, 0, side * -0.06, 1.9, 2.8, 1.9, false);
+      }
     } else if (screamer) {
       // blind skull face: hollow black sockets with no eyes, gaping void, full uneven bared teeth
       put(skull, 'ball', dark, -0.076, 0.176, 0.222, 0, 0, 0.12, 0.074, 0.064, 0.048, false);
@@ -1741,6 +1787,26 @@ export class EnemyManager {
       // two small raw shoulder growths (no bone fans)
       put(torso, 'spike', gore, -0.27, 0.665, -0.03, -0.25, 0.1, -0.35, 0.34, 0.62, 0.3, false);
       put(torso, 'spike', gore, 0.275, 0.66, -0.04, -0.3, -0.1, 0.42, 0.3, 0.56, 0.28, false);
+      // Karasu-tengu: long gold beak, vermilion brow mask and layered crow wings fanning off the shoulders
+      put(skull, 'claw', boil, 0, 0.115, 0.225, Math.PI / 2 + 0.12, 0, 0, 2.1, 2.7, 2.1, false);
+      put(skull, 'ball', cloth, 0, 0.228, 0.195, 0.3, 0, 0, 0.135, 0.034, 0.055, false);
+      put(skull, 'ball', cloth, -0.082, 0.2, 0.208, 0.25, 0, 0.32, 0.06, 0.026, 0.04, false);
+      put(skull, 'ball', cloth, 0.086, 0.196, 0.2, 0.25, 0, -0.32, 0.056, 0.024, 0.038, false);
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          const ang = 0.5 + i * 0.26;
+          const len = 0.34 * (1.7 - i * 0.14);
+          const rx = -0.3;
+          const ry = side * 0.2;
+          const rz = -side * ang;
+          const bx = side * (0.27 + i * 0.03);
+          const by = 0.62 - i * 0.06;
+          const bz = -0.2 - i * 0.015;
+          put(torso, 'spike', cloth, bx, by, bz, rx, ry, rz, 0.62, 1.7 - i * 0.14, 0.24, false);
+          const tip = new THREE.Vector3(0, len * 0.82, 0).applyEuler(new THREE.Euler(rx, ry, rz));
+          put(torso, 'ball', boil, bx + tip.x, by + tip.y, bz + tip.z, 0, 0, 0, 0.03, 0.045, 0.028, false);
+        }
+      }
     } else if (bloater) {
       // tiny head buried in fat: heavy overhanging brow, neck rolls, shrunken eyes in deep dark sockets
       put(skull, 'ball', skin, -0.085, 0.212, 0.232, 0, 0, -0.34, 0.088, 0.038, 0.052, false);
@@ -1748,16 +1814,16 @@ export class EnemyManager {
       put(skull, 'ball', skin, 0, -0.04, 0.03, 0, 0, 0, 0.15, 0.09, 0.14, false);
       // boil clusters over scalp, temples and jaw sides (+ a few bony nodules), face kept readable
       const headGrowths: Array<[number, number, number, number, number, THREE.Material]> = [
-        [0.03, 0.34, 0.02, 0.062, 0.8, this.fungus],
+        [0.03, 0.34, 0.02, 0.062, 0.8, fungus],
         [-0.11, 0.31, 0.01, 0.045, 0.85, gore],
         [0.12, 0.285, -0.06, 0.05, 0.8, gore],
-        [-0.05, 0.25, -0.13, 0.068, 0.75, this.fungus],
-        [0.08, 0.2, -0.14, 0.05, 0.8, this.fungus],
-        [-0.17, 0.245, 0.075, 0.042, 0.85, this.fungus],
-        [0.168, 0.265, 0.06, 0.055, 0.8, this.fungus],
+        [-0.05, 0.25, -0.13, 0.068, 0.75, fungus],
+        [0.08, 0.2, -0.14, 0.05, 0.8, fungus],
+        [-0.17, 0.245, 0.075, 0.042, 0.85, fungus],
+        [0.168, 0.265, 0.06, 0.055, 0.8, fungus],
         [-0.145, 0.07, 0.155, 0.036, 0.85, gore],
-        [0.148, 0.085, 0.15, 0.038, 0.85, this.fungus],
-        [-0.08, 0.34, 0.05, 0.036, 0.85, this.fungus],
+        [0.148, 0.085, 0.15, 0.038, 0.85, fungus],
+        [-0.08, 0.34, 0.05, 0.036, 0.85, fungus],
       ];
       for (const [gx, gy, gz, gs, sq, gmat] of headGrowths) {
         put(skull, 'ball', gmat, gx, gy, gz, 0, 0, 0, gs, gs * sq, gs * 0.8, false);
@@ -1793,13 +1859,24 @@ export class EnemyManager {
       ] as Array<[THREE.Group, number]>) {
         put(fore, 'ball', boil, side * 0.05, -0.14, 0.055, 0, 0, 0, 0.04, 0.038, 0.03, false);
         put(fore, 'ball', gore, -side * 0.03, -0.26, 0.05, 0, 0, 0, 0.032, 0.032, 0.026, false);
-        put(fore, 'ball', this.fungus, side * 0.065, -0.08, 0.02, 0, 0, 0, 0.05, 0.048, 0.038, false);
-        put(fore, 'ball', this.fungus, -side * 0.06, -0.2, 0.03, 0, 0, 0, 0.045, 0.042, 0.034, false);
+        put(fore, 'ball', fungus, side * 0.065, -0.08, 0.02, 0, 0, 0, 0.05, 0.048, 0.038, false);
+        put(fore, 'ball', fungus, -side * 0.06, -0.2, 0.03, 0, 0, 0, 0.045, 0.042, 0.034, false);
         put(fore, 'ball', boil, side * 0.01, -0.1, 0.07, 0, 0, 0, 0.032, 0.03, 0.024, false);
         put(fore, 'ball', gore, -side * 0.04, -0.22, 0.065, 0, 0, 0, 0.03, 0.03, 0.024, false);
         put(fore, 'drip', this.slime, side * 0.06, -0.34, 0.04, 0, 0, 0, 1.3, 0.85, 1.3, false);
         put(fore, 'drip', this.slime, -side * 0.04, -0.31, 0.02, 0, 0, 0, 1, 0.55, 1, false);
       }
+      // Bake-danuki: rounded ears, dark eye mask and a fat banded tail curled up behind the belly
+      for (const side of [-1, 1]) {
+        put(skull, 'ball', skin, side * 0.135, 0.365, 0.02, 0, 0, side * -0.28, 0.062, 0.075, 0.05);
+        put(skull, 'ball', dark, side * 0.138, 0.372, 0.042, 0, 0, side * -0.28, 0.036, 0.045, 0.028, false);
+        put(skull, 'ball', dark, side * 0.092, 0.168, 0.232, 0, 0, side * 0.28, 0.108, 0.073, 0.03, false);
+      }
+      put(torso, 'ball', skin, 0, 0.12, -0.44, -0.25, 0, 0, 0.15, 0.16, 0.22);
+      put(torso, 'ball', dark, 0, 0.2, -0.58, -0.35, 0, 0, 0.145, 0.13, 0.11, false);
+      put(torso, 'ball', skin, 0, 0.27, -0.68, -0.4, 0, 0, 0.14, 0.125, 0.12, false);
+      put(torso, 'ball', dark, 0, 0.34, -0.78, -0.45, 0, 0, 0.135, 0.115, 0.1, false);
+      put(torso, 'ball', boil, 0, 0.4, -0.87, -0.5, 0, 0, 0.12, 0.11, 0.13, false);
     } else if (heavy) {
       // rat king: small crowded roaring skull head framed by a jagged bone crown and spiked shoulders
       head.scale.setScalar(1.16);
@@ -1913,6 +1990,34 @@ export class EnemyManager {
         put(fore, 'spike', gore, side * 0.14, -0.2 * armLen, -0.03, -0.4, 0, -side * 1.25, 0.7, 1.32, 0.44, false);
         put(fore, 'spike', gore, side * 0.11, -0.32 * armLen, -0.01, -0.25, 0, -side * 1.1, 0.6, 1.08, 0.38, false);
       }
+      // Shuten-oni: huge gold prayer-bead necklace across the chest and a studded kanabo slung on the back
+      for (let i = 0; i < 9; i++) {
+        const t = i / 8;
+        const bx = (t - 0.5) * 1.02;
+        put(torso, 'ball', boil, bx, 0.62 - Math.sin(t * Math.PI) * 0.34, 0.44 - bx * bx * 0.24, 0, 0, 0, 0.062, 0.062, 0.062, false);
+      }
+      put(torso, 'cyl', dark, 0.12, 0.52, -0.62, 0, 0, 0.5, 0.085, 1.75, 0.085);
+      put(torso, 'ball', boil, -0.3, 1.29, -0.62, 0, 0, 0, 0.1, 0.075, 0.1, false);
+      for (let i = 0; i < 4; i++) {
+        const t = -0.6 + i * 0.4;
+        for (const side of [-1, 1]) {
+          put(
+            torso,
+            'ball',
+            boil,
+            0.12 - 0.479 * t + side * 0.061,
+            0.52 + 0.878 * t + side * 0.034,
+            -0.7,
+            0,
+            0,
+            0,
+            0.038,
+            0.038,
+            0.03,
+            false,
+          );
+        }
+      }
     } else if (shambler) {
       // runner: no fungal growths — bald skull, clean shoulders; ragged torn shirt sleeve hems only
       for (const [arm, side] of [
@@ -1922,13 +2027,26 @@ export class EnemyManager {
         put(arm, 'rag', cloth, side * 0.055, -0.26, 0.02, 0.12, 0.25, side * 0.55, 0.6, 0.46, 0.85, false);
         put(arm, 'rag', cloth, -side * 0.01, -0.31, -0.035, -0.1, 0.4, side * 0.2, 0.55, 0.36, 0.8, false);
       }
+      // Chochin-obake: lacquered lantern caps top and bottom, vertical ribs, a gold ember in the maw and a hanging tassel
+      put(skull, 'cyl', dark, 0, 0.378, 0.07, 0, 0, 0, 0.205, 0.04, 0.205);
+      put(skull, 'cyl', dark, 0, -0.06, 0.07, 0, 0, 0, 0.185, 0.035, 0.185);
+      put(skull, 'ball', boil, 0, 0.41, 0.07, 0, 0, 0, 0.045, 0.03, 0.045, false);
+      for (const side of [-1, 1]) {
+        put(skull, 'cyl', dark, side * 0.197, 0.16, 0.07, 0, 0, 0, 0.011, 0.4, 0.011, false);
+        put(skull, 'cyl', dark, side * 0.14, 0.16, -0.055, 0, 0, 0, 0.011, 0.4, 0.011, false);
+      }
+      put(skull, 'ball', boil, 0, 0.035, 0.245, 0, 0, 0, 0.045, 0.036, 0.02, false);
+      put(skull, 'cyl', boil, 0, -0.17, -0.02, 0, 0, 0, 0.01, 0.16, 0.01, false);
+      put(skull, 'ball', boil, 0, -0.26, -0.02, 0, 0, 0, 0.03, 0.05, 0.03, false);
     }
 
-    // Pale dead faces catching the light against the near-black bodies.
-    head.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh && m.material === skin) m.material = this.face;
-    });
+    // Pale dead faces catching the light (lantern spirits and nure-onna only; other yokai keep species colour).
+    if (!screamer && !bloater && !heavy) {
+      head.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && m.material === skin) m.material = this.face;
+      });
+    }
 
     // hit spheres (base units * scale)
     e.bodyY = (bloater ? 1.06 : 1.08) * s;
@@ -1961,7 +2079,7 @@ export class EnemyManager {
     for (const e of this.enemies) {
       if (e.state === 'dying' || e.state === 'spawning') continue;
       if (exclude && exclude.has(e)) continue;
-      const baseY = e.hitBaseY;
+      const baseY = e.hitBaseY + terrainHeight(e.pos.x, e.pos.z);
       const body = this.tmpA.set(e.pos.x, baseY + e.bodyY, e.pos.z);
       const tb = raySphere(origin, dir, body, e.bodyR);
       const crit = this.tmpB.set(
@@ -2011,7 +2129,7 @@ export class EnemyManager {
     e.hp -= amount;
     e.flash = 1;
     // red blood spray on every hit (and a sickly puff for the bloater)
-    const hitY = e.hitBaseY + (crit ? e.critY : e.bodyY);
+    const hitY = e.hitBaseY + terrainHeight(e.pos.x, e.pos.z) + (crit ? e.critY : e.bodyY);
     this.effects.burst(this.tmpA.set(e.pos.x, hitY, e.pos.z), this.bloodColor, crit ? 14 : 8, {
       speed: crit ? 4.2 : 3.0,
       up: 0.45,
@@ -2023,7 +2141,7 @@ export class EnemyManager {
     });
     if (e.kind === 'bloater') {
       // small sickly spore puff on every hit (visual only)
-      this.effects.explode(this.tmpA.set(e.pos.x, 1.05 * e.modelScale, e.pos.z), 0.24, this.sporeColor, false);
+      this.effects.explode(this.tmpA.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 1.05 * e.modelScale, e.pos.z), 0.24, this.sporeColor, false);
     }
     // small knockback from the hit
     if (e.kind !== 'brute') {
@@ -2105,15 +2223,16 @@ export class EnemyManager {
     e.scaleRoot.scale.setScalar(e.modelScale);
     e.scaleRoot.rotation.set(0, 0, 0);
     e.scaleRoot.position.set(0, 0, 0);
+    const gyD0 = terrainHeight(e.pos.x, e.pos.z);
     e.group.rotation.set(0, e.yaw, 0);
-    e.group.position.set(e.pos.x, 0, e.pos.z);
+    e.group.position.set(e.pos.x, gyD0, e.pos.z);
 
     const isBrute = e.kind === 'brute';
     const isBloater = e.kind === 'bloater';
-    const baseY = e.hitBaseY;
+    const baseY = e.hitBaseY + gyD0;
     const fxPos = this.tmpC.set(e.pos.x, baseY + (isBrute ? 2.2 : e.kind === 'crawler' ? 0.5 : 1.2), e.pos.z);
     // blood splat on the floor
-    this.effects.ring(this.tmpB.set(e.pos.x, 0.06, e.pos.z), this.bloodColor, {
+    this.effects.ring(this.tmpB.set(e.pos.x, gyD0 + 0.06, e.pos.z), this.bloodColor, {
       from: 0.3,
       to: isBrute ? 3.4 : 1.7,
       life: isBrute ? 0.6 : 0.45,
@@ -2121,7 +2240,7 @@ export class EnemyManager {
     });
     // persistent crimson pool under the corpse, grown over the next few seconds
     const pool = new THREE.Mesh(this.bloodGeo, this.bloodMatProto.clone());
-    pool.position.set(e.pos.x, 0.058, e.pos.z);
+    pool.position.set(e.pos.x, gyD0 + 0.058, e.pos.z);
     pool.rotation.y = rand(0, TAU);
     pool.scale.setScalar(this.bloodPoolScale(e.kind) * 0.22);
     pool.renderOrder = 2;
@@ -2139,13 +2258,13 @@ export class EnemyManager {
     });
     if (isBrute) {
       this.effects.explode(fxPos, 2.4, e.fxColor, true);
-      this.effects.shockwave(this.tmpA.set(e.pos.x, 0, e.pos.z), e.fxColor, 12);
+      this.effects.shockwave(this.tmpA.set(e.pos.x, gyD0, e.pos.z), e.fxColor, 12);
       this.audio.kill(true);
       this.host.shake(1.1);
     } else if (isBloater) {
       // toxic rupture: the lingering spore cloud is handled by sporeZones in update()
       this.effects.explode(fxPos, 1.9, this.sporeColor, false);
-      this.effects.shockwave(this.tmpA.set(e.pos.x, 0, e.pos.z), this.sporeColor, 4.5);
+      this.effects.shockwave(this.tmpA.set(e.pos.x, gyD0, e.pos.z), this.sporeColor, 4.5);
       this.audio.kill(false);
       this.host.shake(0.35);
       this.sporeZones.push({
@@ -2216,7 +2335,8 @@ export class EnemyManager {
 
     const px = playerFeet.x;
     const pz = playerFeet.z;
-    const chestY = playerFeet.y + 1.15;
+    const playerGroundY = terrainHeight(px, pz);
+    const chestY = playerGroundY + playerFeet.y + 1.15;
     // critically-damped joint easing so pose transitions and gait speed changes never pop
     const setR = (o: THREE.Object3D | undefined | null, axis: 'x' | 'y' | 'z', target: number, rate = 18): void => {
       if (!o) return;
@@ -2236,6 +2356,7 @@ export class EnemyManager {
 
       // ------------------------------------------------------------ dying
       if (e.state === 'dying') {
+        const gyD = terrainHeight(e.pos.x, e.pos.z);
         e.dyingT += dt;
         const FALL = 0.9;
         const LINGER = e.kind === 'brute' ? 16 : 11;
@@ -2251,7 +2372,7 @@ export class EnemyManager {
           const bounce = t > 0.72 ? Math.sin(((t - 0.72) / 0.28) * Math.PI) * 0.045 : 0;
           if (crawling) e.group.rotation.set(0, e.yaw, e.fallDir * (Math.PI / 2) * (ease + bounce));
           else e.group.rotation.set(e.fallDir * (Math.PI / 2) * (ease + bounce), e.yaw, 0);
-          e.group.position.y = restY * ease;
+          e.group.position.y = gyD + restY * ease;
           if (pool) pool.scale.setScalar(this.bloodPoolScale(e.kind) * (0.22 + 0.18 * ease));
         } else if (e.dyingT < LINGER) {
           // hold the final lying pose even if a long frame skipped the fall,
@@ -2262,7 +2383,7 @@ export class EnemyManager {
           const jx = Math.sin(tw * 38 + e.phase * 3.1) * 0.07 * twEnv;
           const jz = Math.cos(tw * 53 + e.phase * 5.3) * 0.09 * twEnv;
           const lift = Math.max(0, Math.sin(tw * 47 + e.phase * 7.7)) * 0.04 * twEnv;
-          e.group.position.y = restY + lift;
+          e.group.position.y = gyD + restY + lift;
           if (crawling) e.group.rotation.set(jx, e.yaw, e.fallDir * (Math.PI / 2) + jz);
           else e.group.rotation.set(e.fallDir * (Math.PI / 2) + jx, e.yaw, jz);
           // lie on the deck while the crimson pool spreads and drips
@@ -2273,7 +2394,7 @@ export class EnemyManager {
             e.nextBleedT = rand(0.22, 0.5);
             const wx = e.pos.x + rand(-0.35, 0.35) * e.radius;
             const wz = e.pos.z + rand(-0.35, 0.35) * e.radius;
-            this.effects.burst(this.tmpA.set(wx, rand(0.08, 0.28), wz), this.bloodColor, e.kind === 'brute' ? 5 : 3, {
+            this.effects.burst(this.tmpA.set(wx, gyD + rand(0.08, 0.28), wz), this.bloodColor, e.kind === 'brute' ? 5 : 3, {
               speed: 1.0,
               up: 0.15,
               life: 0.65,
@@ -2286,7 +2407,7 @@ export class EnemyManager {
         } else if (e.dyingT < LINGER + SINK) {
           // sink into the deck and fade the pool
           const t = clamp((e.dyingT - LINGER) / SINK, 0, 1);
-          e.group.position.y = restY - (restY + 1.7) * t * t;
+          e.group.position.y = gyD + restY - (restY + 1.7) * t * t;
           if (poolMat) poolMat.opacity = 0.96 * (1 - t);
         } else {
           this.removeEnemy(e);
@@ -2300,13 +2421,14 @@ export class EnemyManager {
         const t = clamp(e.stateT / 0.72, 0, 1);
         const k = easeOutCubic(t);
         e.hitBaseY = 0;
+        const gyS = terrainHeight(e.pos.x, e.pos.z);
         // ground-rise: claw up out of the floor
-        e.group.position.set(e.pos.x, -1.9 * e.modelScale * (1 - k), e.pos.z);
+        e.group.position.set(e.pos.x, gyS - 1.9 * e.modelScale * (1 - k), e.pos.z);
         if (e.stateT >= 0.72) {
           e.state = 'active';
           e.stateT = 0;
           e.scaleRoot.scale.setScalar(e.modelScale);
-          e.group.position.y = 0;
+          e.group.position.y = gyS;
           e.scaleRoot.rotation.x = 0;
         }
         continue;
@@ -2325,7 +2447,7 @@ export class EnemyManager {
         e.echoT -= dt;
         if (e.echoT <= 0) {
           e.echoT = rand(2.5, 4.5);
-          this.effects.ring(this.tmpA.set(e.pos.x, 1.9 * e.modelScale, e.pos.z), e.fxColor, {
+          this.effects.ring(this.tmpA.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 1.9 * e.modelScale, e.pos.z), e.fxColor, {
             from: 0.35,
             to: 20,
             life: 1.1,
@@ -2427,7 +2549,7 @@ export class EnemyManager {
           e.pos.x += e.vel.x * dt;
           e.pos.z += e.vel.z * dt;
           resolveCircle(e.pos, e.radius);
-          e.group.position.set(e.pos.x, e.group.position.y, e.pos.z);
+          e.group.position.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z), e.pos.z);
           e.group.rotation.y = e.yaw;
           e.telegraph = 0;
           e.chargeT = 0;
@@ -2479,7 +2601,7 @@ export class EnemyManager {
             e.attackCd = 0.6;
             this.host.hurtPlayer(15 * e.dmgMul, e.pos);
             this.audio.zap();
-            const fx = this.tmpA.set(e.pos.x + nx * 0.6, 0.55, e.pos.z + nz * 0.6);
+            const fx = this.tmpA.set(e.pos.x + nx * 0.6, terrainHeight(e.pos.x, e.pos.z) + 0.55, e.pos.z + nz * 0.6);
             this.effects.flash(fx, this.flashBlood, 1.3, 0.12);
             e.vel.x = -nx * 6;
             e.vel.z = -nz * 6;
@@ -2519,7 +2641,7 @@ export class EnemyManager {
         const crawl = clamp(Math.hypot(e.vel.x, e.vel.z) / (5.4 * Math.max(0.8, speedMul)), 0, 1);
         const cyc = elapsed * 11 + e.phase;
         const sw = Math.sin(cyc);
-        e.group.position.set(e.pos.x, Math.sin(cyc * 2 + 0.5) * 0.022 * crawl + Math.sin(elapsed * 2.6 + e.phase) * 0.008 - (stalking ? 0.13 : 0) - e.telegraph * 0.04, e.pos.z);
+        e.group.position.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + Math.sin(cyc * 2 + 0.5) * 0.022 * crawl + Math.sin(elapsed * 2.6 + e.phase) * 0.008 - (stalking ? 0.13 : 0) - e.telegraph * 0.04, e.pos.z);
         const roll = Math.sin(elapsed * 3.1 + e.phase) * 0.05 + sw * 0.15 * (0.35 + 0.65 * crawl) + (e.slamT > 0 || stalking || staring ? 0 : e.strafeDir * 0.2);
         setR(e.group, 'x', e.slamT > 0 ? -0.18 : stalking ? 0.08 : 0.02 + Math.sin(cyc * 2) * 0.025 * crawl, 10);
         setR(e.group, 'y', e.yaw + sw * 0.05 * crawl, 14);
@@ -2683,13 +2805,14 @@ export class EnemyManager {
         e.dashCd = rand(4.2, 6.0) / Math.max(0.85, e.speedMul);
         this.host.shake(0.5);
         this.effects.impact(
-          this.tmpA.set(e.pos.x - e.dashDirX * 0.6, 1.2 * e.modelScale, e.pos.z - e.dashDirZ * 0.6),
+          this.tmpA.set(e.pos.x - e.dashDirX * 0.6, terrainHeight(e.pos.x, e.pos.z) + 1.2 * e.modelScale, e.pos.z - e.dashDirZ * 0.6),
           e.fxColor,
           true,
         );
       }
       e.hitBaseY = 0;
-      e.group.position.set(e.pos.x, 0, e.pos.z);
+      const gyW = terrainHeight(e.pos.x, e.pos.z);
+      e.group.position.set(e.pos.x, gyW, e.pos.z);
 
       // gait + parts: smooth speed blend and gait rate so stride never snaps
       const spd = Math.hypot(e.vel.x, e.vel.z);
@@ -2872,7 +2995,7 @@ export class EnemyManager {
       // head aims at the player; the blind clicker sweeps its head to listen instead
       const head = e.parts.head!;
       let headX =
-        clamp(-Math.atan2(chestY - (bloater ? 1.68 : 1.95) * e.modelScale, dist), -0.5, 0.5) * 0.7 -
+        clamp(-Math.atan2(chestY - terrainHeight(e.pos.x, e.pos.z) - (bloater ? 1.68 : 1.95) * e.modelScale, dist), -0.5, 0.5) * 0.7 -
         (screamer ? e.telegraph * 0.7 : 0) +
         (shambler || bloater ? 0.08 : spitter ? 0.06 : 0) +
         (heavy ? Math.sin(e.gait * 2 + 0.2) * 0.05 * gaitAmt : 0);
@@ -2945,7 +3068,7 @@ export class EnemyManager {
               if (shambler) this.audio.screech();
               else this.audio.zap();
               this.effects.flash(
-                this.tmpA.set(e.pos.x + nx * 1.0, 1.3 * e.modelScale, e.pos.z + nz * 1.0),
+                this.tmpA.set(e.pos.x + nx * 1.0, terrainHeight(e.pos.x, e.pos.z) + 1.3 * e.modelScale, e.pos.z + nz * 1.0),
                 this.flashWarm,
                 1.1,
                 0.12,
@@ -2971,7 +3094,7 @@ export class EnemyManager {
         if (shambler) this.audio.screech();
         else this.audio.zap();
         this.effects.flash(
-          this.tmpA.set(e.pos.x + nx * 1.0, 1.3 * e.modelScale, e.pos.z + nz * 1.0),
+          this.tmpA.set(e.pos.x + nx * 1.0, terrainHeight(e.pos.x, e.pos.z) + 1.3 * e.modelScale, e.pos.z + nz * 1.0),
           heavy ? this.flashBlaze : spitter ? this.flashBlood : this.flashWarm,
           heavy ? 2.2 : spitter ? 1.5 : 1.1,
           0.12,
@@ -3043,7 +3166,7 @@ export class EnemyManager {
               e.telegraph = 0;
               e.slamCd = 3.4;
               e.armKick = 1;
-              const fxFloor = this.tmpA.set(e.pos.x, 0.15, e.pos.z);
+              const fxFloor = this.tmpA.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 0.15, e.pos.z);
               this.effects.shockwave(fxFloor, e.fxColor, 9.5);
               this.audio.kill(true);
               this.host.shake(0.85);
@@ -3099,14 +3222,15 @@ export class EnemyManager {
             e.armKick = 1;
             e.shootCd = rand(5.0, 7.0) / Math.max(0.8, speedMul);
             this.hearNoise(e.pos.x, e.pos.z, 28);
-            this.effects.explode(this.tmpA.set(e.pos.x, 1.1 * e.modelScale, e.pos.z), 0.55, this.sporeColor, false);
-            this.effects.ring(this.tmpA.set(e.pos.x, 1.0, e.pos.z), e.fxColor, {
+            const gys = terrainHeight(e.pos.x, e.pos.z);
+            this.effects.explode(this.tmpA.set(e.pos.x, gys + 1.1 * e.modelScale, e.pos.z), 0.55, this.sporeColor, false);
+            this.effects.ring(this.tmpA.set(e.pos.x, gys + 1.0, e.pos.z), e.fxColor, {
               from: 0.4,
               to: 4.5,
               life: 0.5,
               strength: 1.1,
               vertical: true,
-              face: this.tmpB.set(px, 1.0, pz),
+              face: this.tmpB.set(px, playerGroundY + 1.0, pz),
             });
           }
         } else if (e.grabT <= 0 && e.shootCd <= 0 && e.slamT <= 0) {
@@ -3140,7 +3264,7 @@ export class EnemyManager {
       if (z.puffT <= 0) {
         z.puffT = 0.8;
         this.effects.explode(
-          this.tmpA.set(z.x + rand(-1, 1) * z.r * 0.45, 0.45 + rand(0, 0.4), z.z + rand(-1, 1) * z.r * 0.45),
+          this.tmpA.set(z.x + rand(-1, 1) * z.r * 0.45, terrainHeight(z.x, z.z) + 0.45 + rand(0, 0.4), z.z + rand(-1, 1) * z.r * 0.45),
           0.32,
           z.color,
           false,
@@ -3148,7 +3272,7 @@ export class EnemyManager {
       }
       if (z.tick <= 0) {
         if (Math.hypot(playerFeet.x - z.x, playerFeet.z - z.z) <= z.r && playerFeet.y < 2.2) {
-          this.host.hurtPlayer(3, this.tmpA.set(z.x, 0.4, z.z));
+          this.host.hurtPlayer(3, this.tmpA.set(z.x, terrainHeight(z.x, z.z) + 0.4, z.z));
         }
         z.tick = 0.5;
       }
@@ -3204,9 +3328,10 @@ export class EnemyManager {
       m.y += p.vel.y * dt;
       m.z += p.vel.z * dt;
       p.sprite.position.copy(m);
-      // floor / building / boundary hit
-      if (m.y <= 0.1 || pointBlocked(m.x, m.y, m.z)) {
-        this.effects.impact(m.y <= 0.1 ? this.tmpA.set(m.x, 0.08, m.z) : m, p.fxColor, false);
+      // floor / building / boundary hit (terrain height at projectile)
+      const mgy = terrainHeight(m.x, m.z);
+      if (m.y <= mgy + 0.1 || pointBlocked(m.x, m.y, m.z)) {
+        this.effects.impact(m.y <= mgy + 0.1 ? this.tmpA.set(m.x, mgy + 0.08, m.z) : m, p.fxColor, false);
         p.active = false;
         p.mesh.visible = false;
         p.sprite.visible = false;
@@ -3216,7 +3341,8 @@ export class EnemyManager {
       const hitR = 0.42 + p.size;
       const dx = m.x - px;
       const dz = m.z - pz;
-      if (dx * dx + dz * dz < hitR * hitR && m.y > py + 0.05 && m.y < py + 1.85) {
+      const pgy = terrainHeight(px, pz) + py;
+      if (dx * dx + dz * dz < hitR * hitR && m.y > pgy + 0.05 && m.y < pgy + 1.85) {
         this.host.hurtPlayer(p.damage, m);
         this.effects.impact(m, p.fxColor, true);
         p.active = false;

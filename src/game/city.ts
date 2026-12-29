@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { DISTRICTS, WORLD } from './constants';
+import { LANDMARK_OBSTACLES } from './landmarks';
+import { terrainHeight } from './terrain';
 import { clamp, makeRng, TAU } from './utils';
 
 export type BuildingStyle = 'tower' | 'office' | 'apartment' | 'industrial' | 'shop' | 'deco' | 'civic' | 'loft';
@@ -24,8 +26,6 @@ export const BLOCK_HALF = 11;
 
 export const GATE_Z = [-34, 34] as const;
 export const GATE_PILLAR_X = 5.3;
-const LAMP_RADIUS = 0.2;
-const GATE_PILLAR_RADIUS = 0.38;
 
 export interface LampPost {
   x: number;
@@ -34,24 +34,40 @@ export interface LampPost {
   alt: boolean;
 }
 
-/** Street lamp positions shared by world rendering and collision. */
+/** Street lamp positions shared by world rendering and collision (48 lamps, ~17 m spacing). */
 export const LAMP_POSTS: LampPost[] = (() => {
   const out: LampPost[] = [];
+  const ts = [-51, -17, 17, 51];
   for (const s of [-34, 0, 34]) {
-    for (let t = -61; t <= 61; t += 9.5) {
-      let skip = false;
-      for (const iz of [-34, 0, 34]) if (Math.abs(t - iz) < 7.4) skip = true;
-      if (skip) continue;
-      // avenue along Z at x=s, lamps on both curbs
-      out.push({ x: s - 5.45, z: t, rotY: 0, alt: Math.round(t) % 2 === 0 });
-      out.push({ x: s + 5.45, z: t, rotY: Math.PI, alt: Math.round(t) % 2 !== 0 });
-      // street along X at z=s
-      out.push({ x: t, z: s - 5.45, rotY: Math.PI / 2, alt: Math.round(t) % 2 === 0 });
-      out.push({ x: t, z: s + 5.45, rotY: -Math.PI / 2, alt: Math.round(t) % 2 !== 0 });
+    for (const t of ts) {
+      const alt = Math.round((Math.abs(t) + Math.abs(s)) / 17) % 2 === 0;
+      out.push({ x: s - 5.45, z: t, rotY: 0, alt });
+      out.push({ x: s + 5.45, z: t, rotY: Math.PI, alt: !alt });
+      // The lamp at (-17, 28.55) would stand mid-approach to Vermilion Bridge; set it beside the exit.
+      const hx = s === 34 && t === -17 ? -22.2 : t;
+      out.push({ x: hx, z: s - 5.45, rotY: Math.PI / 2, alt });
+      out.push({ x: t, z: s + 5.45, rotY: -Math.PI / 2, alt: !alt });
     }
   }
   return out;
 })();
+
+export interface SignPost {
+  x: number;
+  z: number;
+  rotY: number;
+  variant: 'sector' | 'city' | 'warning';
+}
+
+/** Grounded wooden cartouches on lane shoulders. */
+export const SIGN_POSTS: SignPost[] = [
+  { x: 5.9, z: 8.6, rotY: -Math.PI / 2, variant: 'city' },
+  { x: -5.9, z: 8.6, rotY: Math.PI / 2, variant: 'warning' },
+  { x: 5.9, z: -8.6, rotY: -Math.PI / 2, variant: 'sector' },
+  { x: -5.9, z: -8.6, rotY: Math.PI / 2, variant: 'city' },
+  { x: 5.9, z: 25, rotY: -Math.PI / 2, variant: 'warning' },
+  { x: -5.9, z: -25, rotY: Math.PI / 2, variant: 'sector' },
+];
 
 export interface CityObstacle {
   x: number;
@@ -59,21 +75,65 @@ export interface CityObstacle {
   r: number;
 }
 
-/** Solid street furniture: lamp poles and the pillars of the avenue gates. */
-export const CITY_OBSTACLES: CityObstacle[] = (() => {
-  const out: CityObstacle[] = [];
-  for (const lamp of LAMP_POSTS) out.push({ x: lamp.x, z: lamp.z, r: LAMP_RADIUS });
-  for (const gz of GATE_Z) {
-    out.push({ x: -GATE_PILLAR_X, z: gz, r: GATE_PILLAR_RADIUS });
-    out.push({ x: GATE_PILLAR_X, z: gz, r: GATE_PILLAR_RADIUS });
-  }
-  return out;
-})();
+export interface VillagePine {
+  x: number;
+  z: number;
+  h: number;
+  seed: number;
+}
+export interface VillageShrub {
+  x: number;
+  z: number;
+  s: number;
+  seed: number;
+}
+export interface VillageFence {
+  x: number;
+  z: number;
+  rotY: number;
+  len: number;
+}
+export interface VillageField {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  rotY: number;
+  crop: number;
+}
 
-const ALL_STYLES: readonly BuildingStyle[] = ['tower', 'office', 'apartment', 'industrial', 'shop', 'deco', 'civic', 'loft'];
+const LAMP_RADIUS = 0.2;
+const GATE_PILLAR_RADIUS = 0.38;
+const SIGN_RADIUS = 0.28;
+
+const LANE_AXES = [-34, 0, 34] as const;
+const laneDist = (x: number, z: number): number => {
+  let best = Infinity;
+  for (const s of LANE_AXES) {
+    const dx = Math.abs(x - s);
+    const dz = Math.abs(z - s);
+    if (dx < best) best = dx;
+    if (dz < best) best = dz;
+  }
+  return best;
+};
+const nearDistrict = (x: number, z: number, r: number): boolean => {
+  for (const d of DISTRICTS) {
+    if (Math.hypot(x - d.x, z - d.z) < r) return true;
+  }
+  return false;
+};
+
+const ALL_STYLES: readonly BuildingStyle[] = ['office', 'apartment', 'industrial', 'shop', 'civic', 'loft'];
 const DISTRICT_STYLES: readonly BuildingStyle[] = ['shop', 'civic', 'apartment', 'loft', 'office'];
 const BOSS_SMALL_STYLES: readonly BuildingStyle[] = ['shop', 'civic', 'apartment'];
-const SPIRE_STYLES: readonly BuildingStyle[] = ['deco', 'tower'];
+const SPIRE_STYLES: readonly BuildingStyle[] = ['tower'];
+/** Three fixed 3F village landmarks: one pagoda and two watchtowers. */
+const FIXED_LANDMARKS: Record<string, BuildingStyle> = {
+  '51,51': 'tower',
+  '-17,51': 'deco',
+  '-17,-51': 'deco',
+};
 
 interface StyleSpec {
   /** storey range [min, max] */
@@ -87,14 +147,14 @@ interface StyleSpec {
 }
 
 const STYLE_SPECS: Record<BuildingStyle, StyleSpec> = {
-  tower: { floors: [9, 13], floorH: [3.18, 3.3], bay: [2.4, 2.6], size: [5.8, 7.4] },
-  office: { floors: [5, 8], floorH: [3.12, 3.3], bay: [2.55, 2.8], size: [6.4, 8.4] },
-  apartment: { floors: [3, 6], floorH: [3.1, 3.24], bay: [2.7, 3.0], size: [6.2, 8.0] },
-  industrial: { floors: [2, 3], floorH: [3.2, 3.3], bay: [2.9, 3.0], size: [7.2, 8.6] },
-  shop: { floors: [2, 3], floorH: [3.1, 3.25], bay: [2.5, 2.8], size: [5.6, 7.2] },
-  deco: { floors: [6, 9], floorH: [3.15, 3.3], bay: [2.4, 2.6], size: [6.0, 7.6] },
-  civic: { floors: [3, 5], floorH: [3.15, 3.3], bay: [2.7, 3.0], size: [6.8, 8.6] },
-  loft: { floors: [3, 5], floorH: [3.1, 3.26], bay: [2.6, 2.85], size: [6.2, 7.8] },
+  tower: { floors: [3, 3], floorH: [3.1, 3.2], bay: [2.4, 2.6], size: [5.4, 6.2] },
+  office: { floors: [1, 2], floorH: [3.1, 3.25], bay: [2.55, 2.8], size: [5.4, 6.8] },
+  apartment: { floors: [1, 2], floorH: [3.1, 3.25], bay: [2.7, 3.0], size: [5.8, 7.0] },
+  industrial: { floors: [1, 2], floorH: [3.1, 3.25], bay: [2.9, 3.0], size: [6.2, 7.6] },
+  shop: { floors: [1, 2], floorH: [3.1, 3.25], bay: [2.5, 2.8], size: [4.8, 6.2] },
+  deco: { floors: [3, 3], floorH: [3.1, 3.2], bay: [2.4, 2.6], size: [4.6, 5.4] },
+  civic: { floors: [1, 2], floorH: [3.1, 3.25], bay: [2.7, 3.0], size: [5.6, 7.2] },
+  loft: { floors: [1, 2], floorH: [3.1, 3.25], bay: [2.6, 2.85], size: [4.4, 5.6] },
 };
 
 /** Deterministic open-city building layout (collision + world rendering). */
@@ -154,7 +214,7 @@ export const BUILDINGS: CityBuilding[] = (() => {
       hi = Math.min(hi, maxFloors);
       lo = Math.min(lo, hi);
     }
-    const storeys = Math.round(lo + rng() * (hi - lo));
+    const storeys = hi > lo ? (rng() < 0.6 ? lo : hi) : lo;
     const h = storeys * (spec.floorH[0] + rng() * (spec.floorH[1] - spec.floorH[0]));
     const bay = spec.bay[0] + rng() * (spec.bay[1] - spec.bay[0]);
     out.push({
@@ -166,7 +226,7 @@ export const BUILDINGS: CityBuilding[] = (() => {
       tone: rng(),
       landmark: h > 22,
       style,
-      floors: Math.max(2, Math.round(h / 3.2)),
+      floors: Math.max(1, Math.round(h / 3.2)),
       baysW: clamp(Math.round(w / bay), 2, 6),
       baysD: clamp(Math.round(d / bay), 2, 6),
       variant: rng(),
@@ -194,43 +254,171 @@ export const BUILDINGS: CityBuilding[] = (() => {
         }
         if (district.boss) {
           // Landmark spire + one low corner block; beacon plaza stays open.
+          // Boss keep: a 5-storey pagoda-style tenshu, not a modern high-rise.
           const spireStyle = pickStyle(used, SPIRE_STYLES, Infinity);
-          add(xc + corners[0]![0] * 7.2, zc + corners[0]![1] * 7.2, 6.2, 6.2, spireStyle, undefined, [13, 14]);
+          add(xc + corners[0]![0] * 7.2, zc + corners[0]![1] * 7.2, 7.2, 7.2, spireStyle, undefined, [5, 5]);
           const smallStyle = pickStyle(used, BOSS_SMALL_STYLES, 0);
-          add(xc + corners[1]![0] * 7.7, zc + corners[1]![1] * 7.7, 4.6, 4.6, smallStyle, 3);
+          add(xc + corners[1]![0] * 7.7, zc + corners[1]![1] * 7.7, 4.6, 4.6, smallStyle, 2);
         } else {
           const count = rng() < 0.55 ? 2 : 1;
           for (let k = 0; k < count; k++) {
             const s = 4.6 + rng() * 0.9;
             const d = s * (0.85 + rng() * 0.3);
             const style = pickStyle(used, DISTRICT_STYLES, 0);
-            add(xc + corners[k]![0] * 7.6, zc + corners[k]![1] * 7.6, s, d, style, 5);
+            add(xc + corners[k]![0] * 7.6, zc + corners[k]![1] * 7.6, s, d, style, 2);
           }
         }
         continue;
       }
-      // Regular block: fill 2-4 quadrant lots with mixed-use buildings sized by style.
+      // Regular block: 2-3 detached village houses on jittered quadrant lots, one yard left open.
       const lots: Array<[number, number]> = [
         [-5.0, -5.0],
         [5.0, -5.0],
         [-5.0, 5.0],
         [5.0, 5.0],
       ];
-      let placed = 0;
-      for (let i = 0; i < lots.length; i++) {
-        const take = rng() < 0.78 || (placed < 2 && i === lots.length - 1);
-        if (!take) continue;
-        const style = pickStyle(used, ALL_STYLES, 3);
+      for (let i = lots.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tmp = lots[i]!;
+        lots[i] = lots[j]!;
+        lots[j] = tmp;
+      }
+      const fixed = FIXED_LANDMARKS[`${xc},${zc}`];
+      const want = rng() < 0.65 ? 2 : 3;
+      for (let k = 0; k < want; k++) {
+        const lot = lots[k]!;
+        const jx = (rng() - 0.5) * 0.8;
+        const jz = (rng() - 0.5) * 0.8;
+        const style = k === 0 && fixed ? fixed : pickStyle(used, ALL_STYLES, 0);
+        if (k === 0 && fixed) used.add(fixed);
         const spec = STYLE_SPECS[style];
-        const w = spec.size[0] + rng() * (spec.size[1] - spec.size[0]);
-        const d = spec.size[0] + rng() * (spec.size[1] - spec.size[0]);
-        add(xc + lots[i]![0], zc + lots[i]![1], w, d, style);
-        placed++;
+        let w = spec.size[0] + rng() * (spec.size[1] - spec.size[0]);
+        let d = spec.size[0] + rng() * (spec.size[1] - spec.size[0]);
+        if (style === 'tower' || style === 'deco') {
+          w = Math.min(w, 5.6);
+          d = Math.min(d, 5.6);
+        }
+        add(xc + lot[0] + jx, zc + lot[1] + jz, w, d, style);
       }
     }
   }
   return out;
 })();
+
+const baseObstacles: CityObstacle[] = (() => {
+  const out: CityObstacle[] = [];
+  for (const lamp of LAMP_POSTS) out.push({ x: lamp.x, z: lamp.z, r: LAMP_RADIUS });
+  for (const gz of GATE_Z) {
+    out.push({ x: -GATE_PILLAR_X, z: gz, r: GATE_PILLAR_RADIUS });
+    out.push({ x: GATE_PILLAR_X, z: gz, r: GATE_PILLAR_RADIUS });
+  }
+  for (const s of SIGN_POSTS) out.push({ x: s.x, z: s.z, r: SIGN_RADIUS });
+  for (const o of LANDMARK_OBSTACLES) out.push({ x: o.x, z: o.z, r: o.r });
+  return out;
+})();
+
+/** Base collision test used while placing village props (building + static obstacle circles). */
+function propSpotFree(x: number, z: number, r: number, extra: CityObstacle[]): boolean {
+  if (Math.abs(x) > WORLD.HALF - 1.5 || Math.abs(z) > WORLD.HALF - 1.5) return false;
+  if (laneDist(x, z) < 5.8 + r) return false;
+  if (nearDistrict(x, z, 9.5)) return false;
+  if (Math.hypot(x - WORLD.SPAWN_X, z - WORLD.SPAWN_Z) < 6) return false;
+  for (const b of BUILDINGS) {
+    if (
+      x > b.x - b.w / 2 - r - 0.9 &&
+      x < b.x + b.w / 2 + r + 0.9 &&
+      z > b.z - b.d / 2 - r - 0.9 &&
+      z < b.z + b.d / 2 + r + 0.9
+    ) {
+      return false;
+    }
+  }
+  for (const o of baseObstacles) {
+    const dx = x - o.x;
+    const dz = z - o.z;
+    const rr = o.r + r + 0.8;
+    if (dx * dx + dz * dz < rr * rr) return false;
+  }
+  for (const o of extra) {
+    const dx = x - o.x;
+    const dz = z - o.z;
+    const rr = o.r + r + 0.7;
+    if (dx * dx + dz * dz < rr * rr) return false;
+  }
+  return true;
+}
+
+/** Deterministic village greenery, fields and fences with collision for solid props. */
+const villageLayout = (() => {
+  const rng = makeRng(0x71a9e);
+  const extra: CityObstacle[] = [];
+  const pines: VillagePine[] = [];
+  const shrubs: VillageShrub[] = [];
+  const fences: VillageFence[] = [];
+  const fields: VillageField[] = [];
+
+  const sample = (r: number, maxTries = 260): [number, number] | null => {
+    for (let i = 0; i < maxTries; i++) {
+      const x = (rng() * 2 - 1) * (WORLD.HALF - 3);
+      const z = (rng() * 2 - 1) * (WORLD.HALF - 3);
+      if (propSpotFree(x, z, r, extra)) return [x, z];
+    }
+    return null;
+  };
+
+  for (let i = 0; i < 15; i++) {
+    const rotY = rng() < 0.5 ? 0 : Math.PI / 2;
+    const w = 4.6 + rng() * 1.8;
+    const d = 3.8 + rng() * 1.8;
+    const r = Math.max(w, d) * 0.5 + 0.6;
+    const spot = sample(r, 360);
+    if (!spot) continue;
+    fields.push({ x: spot[0], z: spot[1], w, d, rotY, crop: Math.floor(rng() * 3) });
+    extra.push({ x: spot[0], z: spot[1], r: Math.min(w, d) * 0.42 });
+  }
+  for (let i = 0; i < 15; i++) {
+    const rotY = Math.floor(rng() * 4) * (Math.PI / 2);
+    const len = 3.4 + rng() * 2.0;
+    const spot = sample(len * 0.5, 320);
+    if (!spot) continue;
+    const c = Math.cos(rotY);
+    const s = Math.sin(rotY);
+    let ok = true;
+    for (const u of [-0.5, 0, 0.5]) {
+      if (!propSpotFree(spot[0] + u * len * c, spot[1] - u * len * s, 0.3, extra)) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    fences.push({ x: spot[0], z: spot[1], rotY, len });
+    for (const u of [-0.5, 0, 0.5]) {
+      extra.push({ x: spot[0] + u * len * c, z: spot[1] - u * len * s, r: 0.24 });
+    }
+  }
+  for (let i = 0; i < 48; i++) {
+    const spot = sample(0.55, 320);
+    if (!spot) continue;
+    const h = 4.0 + rng() * 2.6;
+    pines.push({ x: spot[0], z: spot[1], h, seed: 100 + i });
+    extra.push({ x: spot[0], z: spot[1], r: 0.45 });
+  }
+  for (let i = 0; i < 30; i++) {
+    const spot = sample(0.2, 320);
+    if (!spot) continue;
+    shrubs.push({ x: spot[0], z: spot[1], s: 0.75 + rng() * 0.65, seed: 300 + i });
+  }
+  return { extra, pines, shrubs, fences, fields };
+})();
+
+export const VILLAGE_PINES = villageLayout.pines;
+export const VILLAGE_SHRUBS = villageLayout.shrubs;
+export const VILLAGE_FENCES = villageLayout.fences;
+export const VILLAGE_FIELDS = villageLayout.fields;
+
+/** Solid street furniture + village props: lamp poles, gate pillars, landmarks, pines/fences. */
+export const STATIC_OBSTACLES: CityObstacle[] = [...baseObstacles, ...villageLayout.extra];
+export const CITY_OBSTACLES: CityObstacle[] = STATIC_OBSTACLES;
 
 /** True if a circle centered at (x,z) does not overlap any building, obstacle or leave the city. */
 export function isFree(x: number, z: number, radius: number): boolean {
@@ -328,11 +516,12 @@ export function spawnPointAround(cx: number, cz: number, minR: number, maxR: num
   return { x: 0, z: WORLD.SPAWN_Z };
 }
 
-/** True if a point is inside a building or outside the city (used by projectiles). */
+/** True if a point is inside a building, below terrain or outside the city (used by projectiles). */
 export function pointBlocked(x: number, y: number, z: number): boolean {
-  if (Math.abs(x) > WORLD.HALF || Math.abs(z) > WORLD.HALF || y <= 0.02) return true;
+  if (Math.abs(x) > WORLD.HALF || Math.abs(z) > WORLD.HALF || y <= terrainHeight(x, z) + 0.02) return true;
   for (const b of BUILDINGS) {
-    if (y <= b.h && x > b.x - b.w / 2 && x < b.x + b.w / 2 && z > b.z - b.d / 2 && z < b.z + b.d / 2) return true;
+    const gy = terrainHeight(b.x, b.z);
+    if (y <= gy + b.h + 0.8 && x > b.x - b.w / 2 && x < b.x + b.w / 2 && z > b.z - b.d / 2 && z < b.z + b.d / 2) return true;
   }
   return false;
 }
@@ -454,18 +643,26 @@ function rayBox(
   return tmin > 0.001 ? tmin : 0.001;
 }
 
-/** Hitscan ray against the ground plane and all buildings. */
+/** Hitscan ray against the terrain and all buildings. */
 export function raycastCity(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): CityRayHit | null {
   let bestT = maxDist;
   let kind: 'floor' | 'building' | null = null;
   if (dir.y < -0.0001) {
-    const t = -(origin.y - 0.04) / dir.y;
+    // Fixed-point solve for ray vs terrainHeight (converges quickly on gentle slopes).
+    let t = -(origin.y - terrainHeight(origin.x, origin.z)) / dir.y;
+    for (let i = 0; i < 4; i++) {
+      if (t <= 0 || t > maxDist * 1.5) break;
+      const gx = origin.x + dir.x * t;
+      const gz = origin.z + dir.z * t;
+      t = (origin.y - (terrainHeight(gx, gz) + 0.03)) / -dir.y;
+    }
     if (t > 0.001 && t < bestT) {
       bestT = t;
       kind = 'floor';
     }
   }
   for (const b of BUILDINGS) {
+    const gy = terrainHeight(b.x, b.z);
     const t = rayBox(
       origin.x,
       origin.y,
@@ -474,10 +671,10 @@ export function raycastCity(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: 
       dir.y,
       dir.z,
       b.x - b.w / 2,
-      0,
+      gy - 0.8,
       b.z - b.d / 2,
       b.x + b.w / 2,
-      b.h,
+      gy + b.h + 0.9,
       b.z + b.d / 2,
     );
     if (t > 0 && t < bestT) {

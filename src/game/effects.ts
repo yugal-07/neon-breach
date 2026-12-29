@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { terrainHeight } from './terrain';
 import { clamp, easeOutCubic, rand, randBell } from './utils';
 
 interface ParticleOpts {
@@ -19,44 +20,74 @@ const MAX_RINGS = 14;
 const MAX_TRACERS = 16;
 const MAX_FLASHES = 14;
 
-// Flat Ink Night pigments in linear RGB (washi cream and gold, never HDR white).
-const PAPER_CREAM = new THREE.Color().setRGB(0.88, 0.79, 0.6);
-const INK_GOLD = new THREE.Color().setRGB(0.58, 0.31, 0.05);
+// HDR linear pigments (peak 1.7–2.7) so sparks, rings and flashes clear the 1.0 bloom threshold.
+const PAPER_CREAM = new THREE.Color().setRGB(1.85, 1.58, 1.12);
+const INK_GOLD = new THREE.Color().setRGB(2.2, 1.05, 0.2);
+const FLASH_PEAK = 2.7;
+const RING_PEAK = 2.0;
+const TRACER_PEAK = 2.4;
+const PARTICLE_PEAK = 1.7;
 
-/** Brushed ensō ring texture (white strokes + dry-brush gaps, tinted by material colour). */
+/** Write `src` into `out` scaled so its brightest channel equals `peak` (hue preserved). */
+function setHdrColor(out: THREE.Color, src: THREE.Color, peak: number): void {
+  const m = Math.max(src.r, src.g, src.b, 1e-4);
+  const s = peak / m;
+  out.setRGB(src.r * s, src.g * s, src.b * s);
+}
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Clean ring texture (tinted by material colour). */
 function createEnsoTexture(): THREE.CanvasTexture {
   const S = 128;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = S;
   const ctx = canvas.getContext('2d')!;
   const c = S / 2;
-  let seed = 0x9e3779b9;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 0xffffffff;
-  };
   ctx.clearRect(0, 0, S, S);
   ctx.strokeStyle = '#ffffff';
-  ctx.lineCap = 'round';
-  const segs = 48;
-  const sweep = Math.PI * 2 - 0.44;
-  for (let i = 0; i < segs; i++) {
-    const t = i / segs;
-    const a0 = -Math.PI / 2 + 0.22 + sweep * t;
-    const a1 = a0 + (sweep / segs) * 1.9;
-    if (t > 0.78 && Math.sin(i * 2.7) > 0.25) continue; // dry-brush tail gaps
-    const w = 4.5 + 6.5 * Math.sin(Math.PI * Math.min(1, t * 1.05)) + (rnd() - 0.5) * 1.4;
-    ctx.globalAlpha = 0.8 + 0.2 * Math.sin(Math.PI * t);
-    ctx.lineWidth = w;
-    ctx.beginPath();
-    ctx.arc(c, c, 55 + (rnd() - 0.5) * 1.2, a0, a1);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 0.5;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 9;
   ctx.beginPath();
-  ctx.arc(c, c, 51, -Math.PI / 2, Math.PI * 0.55);
+  ctx.arc(c, c, 55, 0, Math.PI * 2);
   ctx.stroke();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Clean soft star-burst: bright core, smooth halo and short tapered rays (white, tinted by material colour). */
+function createFlashTexture(): THREE.CanvasTexture {
+  const S = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(S, S);
+  const data = img.data;
+  const half = S / 2;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = (x + 0.5 - half) / half;
+      const dy = (y + 0.5 - half) / half;
+      const r = Math.min(1, Math.hypot(dx, dy));
+      const ang = Math.atan2(dy, dx);
+      const core = Math.exp(-r * r * 26);
+      const halo = Math.pow(1 - r, 3.2) * 0.34;
+      // 4 long cardinal rays + 4 shorter diagonal rays, both tapering smoothly to zero.
+      const rayA = Math.pow(Math.abs(Math.cos(ang * 2)), 26) * Math.pow(1 - r, 2.8) * 0.95;
+      const rayB = Math.pow(Math.abs(Math.sin(ang * 2)), 40) * Math.pow(1 - r, 3.6) * 0.68;
+      let a = 1 - Math.exp(-(core * 1.1 + halo + rayA + rayB) * 2.4);
+      a *= 1 - smoothstep(0.82, 1, r);
+      const i = (y * S + x) * 4;
+      data[i] = 255;
+      data[i + 1] = 255;
+      data[i + 2] = 255;
+      data[i + 3] = Math.round(Math.min(1, Math.max(0, a)) * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -170,10 +201,9 @@ export class Effects {
         varying vec3 vColor;
         varying float vAlpha;
         void main() {
-          // Irregular ink dab / petal: wobbled radius with a dry, soft edge.
+          // Clean soft round particle.
           vec2 c = gl_PointCoord - 0.5;
-          float ang = atan(c.y, c.x);
-          float r = length(c) * (1.0 + 0.16 * sin(ang * 3.0 + 0.7) + 0.08 * sin(ang * 5.0 + 2.1));
+          float r = length(c);
           float a = smoothstep(0.48, 0.3, r);
           gl_FragColor = vec4(vColor, a * vAlpha);
         }
@@ -223,9 +253,10 @@ export class Effects {
     }
 
     // ---------------------------------------------------------------- flashes
+    const flashTex = createFlashTexture();
     for (let i = 0; i < MAX_FLASHES; i++) {
       const mat = new THREE.SpriteMaterial({
-        map: glowTex,
+        map: flashTex,
         color: 0xffffff,
         transparent: true,
         opacity: 0,
@@ -302,6 +333,11 @@ export class Effects {
       radius = 0,
     } = opts;
     const n = Math.max(1, Math.round(count * this.particleScale));
+    const m = Math.max(color.r, color.g, color.b, 1e-4);
+    const peak = PARTICLE_PEAK / m;
+    const cr = color.r * peak;
+    const cg = color.g * peak;
+    const cb = color.b * peak;
     for (let i = 0; i < n; i++) {
       let dx = randBell();
       let dy = randBell();
@@ -326,9 +362,9 @@ export class Effects {
         (dx / len) * sp * spread + randBell() * 0.6,
         (dy / len) * sp * spread + up * speed * rand(0.2, 1.0),
         (dz / len) * sp * spread + randBell() * 0.6,
-        color.r * k,
-        color.g * k,
-        color.b * k,
+        cr * k,
+        cg * k,
+        cb * k,
         life * rand(0.6, 1.25),
         size * rand(0.7, 1.3),
         size * 0.15,
@@ -359,7 +395,7 @@ export class Effects {
     } else {
       slot.mesh.rotation.set(-Math.PI / 2, 0, rand(0, Math.PI * 2));
     }
-    slot.mat.color.copy(color);
+    setHdrColor(slot.mat.color, color, RING_PEAK);
     slot.mesh.scale.setScalar(from);
     slot.mat.opacity = strength;
     slot.mesh.visible = true;
@@ -373,7 +409,7 @@ export class Effects {
     slot.from = size * 0.55;
     slot.to = size;
     slot.sprite.position.copy(pos);
-    slot.mat.color.copy(color);
+    setHdrColor(slot.mat.color, color, FLASH_PEAK);
     slot.mat.rotation = rand(0, Math.PI * 2);
     slot.mat.opacity = 1;
     slot.sprite.scale.setScalar(slot.from);
@@ -390,7 +426,7 @@ export class Effects {
     slot.mesh.position.copy(from).addScaledVector(dir, len * 0.5);
     slot.mesh.quaternion.copy(this.tmpQ);
     slot.mesh.scale.set(width, len, width);
-    slot.mat.color.copy(color);
+    setHdrColor(slot.mat.color, color, TRACER_PEAK);
     slot.mat.opacity = 1;
     slot.life = slot.maxLife;
     slot.active = true;
@@ -421,7 +457,7 @@ export class Effects {
     this.burst(pos, PAPER_CREAM, 10 * s, { speed: 12 * s, up: 0.25, life: 0.42, size: 0.1 * s, gravity: 6, drag: 3.2 });
     this.ring(pos, color, { from: 0.4 * s, to: 4.6 * s, life: heavy ? 0.6 : 0.42, strength: 1.25 });
     if (heavy) {
-      const floorPos = this.tmpB.set(pos.x, 0.1, pos.z);
+      const floorPos = this.tmpB.set(pos.x, terrainHeight(pos.x, pos.z) + 0.1, pos.z);
       this.ring(floorPos, color, { from: 0.6, to: 11, life: 0.8, strength: 1.2 });
       this.ring(floorPos, INK_GOLD, { from: 0.3, to: 6.5, life: 0.55, strength: 1.0 });
       this.burst(pos, color, 30, { speed: 13, up: 0.55, life: 1.2, size: 0.2, gravity: 9, drag: 1.7, radius: 0.6 });
@@ -430,10 +466,11 @@ export class Effects {
 
   /** Boss ground slam shockwave on the deck. */
   shockwave(pos: THREE.Vector3, color: THREE.Color, to = 8.5): void {
-    const floorPos = this.tmpB.set(pos.x, 0.1, pos.z);
+    const gy = terrainHeight(pos.x, pos.z);
+    const floorPos = this.tmpB.set(pos.x, gy + 0.1, pos.z);
     this.ring(floorPos, color, { from: 0.5, to, life: 0.55, strength: 1.35 });
     this.ring(floorPos, INK_GOLD, { from: 0.3, to: to * 0.6, life: 0.4, strength: 1.0 });
-    this.burst(this.tmpA.set(pos.x, 0.25, pos.z), color, 30, { speed: 9, up: 0.75, life: 0.6, size: 0.14, gravity: 8, drag: 2.2, radius: 1.2 });
+    this.burst(this.tmpA.set(pos.x, gy + 0.25, pos.z), color, 30, { speed: 9, up: 0.75, life: 0.6, size: 0.14, gravity: 8, drag: 2.2, radius: 1.2 });
   }
 
   clear(): void {

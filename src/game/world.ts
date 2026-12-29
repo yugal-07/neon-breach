@@ -1,18 +1,32 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBuildings } from './buildings';
-import { BLOCK_CENTERS, BLOCK_HALF, GATE_PILLAR_X, GATE_Z, LAMP_POSTS } from './city';
+import {
+  BLOCK_CENTERS,
+  BLOCK_HALF,
+  GATE_PILLAR_X,
+  GATE_Z,
+  LAMP_POSTS,
+  SIGN_POSTS,
+  VILLAGE_FENCES,
+  VILLAGE_FIELDS,
+  VILLAGE_PINES,
+  VILLAGE_SHRUBS,
+} from './city';
+import { createInkToonMaterial, createWashMaterial, setCelLightDir } from './cel';
 import { DISTRICTS, WORLD, type BeaconState, type QualitySettings } from './constants';
+import { createHorizon } from './horizon';
+import { createLandmarks } from './landmarks';
+import { buildShrub, buildTree, villageTreeKind } from './foliage';
+import { TERRAIN, terrainBiome, terrainHeight, terrainNormal } from './terrain';
 import {
   createCreepTexture,
   createEmblemTexture,
   createGlowTexture,
   createSignTexture,
-  createStreetTextures,
-  createWindowTexture,
+  createTerrainTextures,
 } from './textures';
 import { clamp, makeRng, TAU } from './utils';
-import { createWashMaterial } from './cel';
 
 export interface World {
   update(dt: number, elapsed: number, playerPos: THREE.Vector3, pulse: number): void;
@@ -44,6 +58,25 @@ const MOSS = lin('#5E7B3D');
 const TEAL = lin('#2F8585');
 const INDIGO = lin('#2C4666');
 
+/** Locked "Moonlit Ink Night" palette (Moon Pagoda), shared by every district. */
+const NIGHT_PALETTE = {
+  top: new THREE.Color('#1B2A4A'),
+  mid: new THREE.Color('#3D557F'),
+  horizon: new THREE.Color('#8E9CC0'),
+  paper: new THREE.Color('#F4EBCF'),
+  ink: new THREE.Color('#16233E'),
+  gold: new THREE.Color('#C8963E'),
+  fog: new THREE.Color('#7888A8'),
+  sun: new THREE.Color('#BFD0F0'),
+  hemiSky: new THREE.Color('#B8C6E4'),
+  hemiGround: new THREE.Color('#2C3A5A'),
+  sunOffset: new THREE.Vector3(-18, 30, -26),
+  sunIntensity: 1.7,
+  hemiIntensity: 0.9,
+  fogDensity: 0.0115,
+  lanternGlow: 1.15,
+} as const;
+
 // Beacon states: locked indigo/sumi, available vermilion, active gold, cleared moss/teal.
 const BEACON_COLORS: Record<BeaconState, RGB> = {
   locked: lin('#4B5563'),
@@ -66,16 +99,16 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     return item;
   };
 
-  // Luminous paper haze: distance fades into warm washi, not night black.
-  scene.fog = new THREE.FogExp2(0xe4d5b4, 0.0105);
+  // Luminous night haze: distance fades into the locked indigo wash.
+  scene.fog = new THREE.FogExp2(NIGHT_PALETTE.fog.getHex(), NIGHT_PALETTE.fogDensity);
   // ------------------------------------------------------------------ sky
   const skyUniforms = {
-    uTop: { value: new THREE.Color('#2C4666') }, // indigo zenith
-    uMid: { value: new THREE.Color('#7E8FA3') }, // pale blue wash
-    uHorizon: { value: new THREE.Color('#F1E6CC') }, // washi horizon
-    uPaper: { value: new THREE.Color('#F6EEDB') }, // paper moon / clouds
-    uInk: { value: new THREE.Color('#1F3552') }, // cloud keyline indigo
-    uGold: { value: new THREE.Color('#C8963E') },
+    uTop: { value: NIGHT_PALETTE.top.clone() },
+    uMid: { value: NIGHT_PALETTE.mid.clone() },
+    uHorizon: { value: NIGHT_PALETTE.horizon.clone() },
+    uPaper: { value: NIGHT_PALETTE.paper.clone() },
+    uInk: { value: NIGHT_PALETTE.ink.clone() },
+    uGold: { value: NIGHT_PALETTE.gold.clone() },
     uTime: { value: 0 },
   };
   const skyMat = new THREE.ShaderMaterial({
@@ -126,46 +159,79 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         return v;
       }
 
+      // Deterministic faint star layer: soft round points with gentle twinkle.
+      float starLayer(vec2 uv, float density, float sizeScale) {
+        vec2 g = uv * 34.0;
+        vec2 id = floor(g);
+        vec2 f = fract(g) - 0.5;
+        float rnd = hash21(id);
+        if (rnd < density) return 0.0;
+        float s = (rnd - density) / max(1.0 - density, 0.001);
+        vec2 off = (vec2(hash21(id + 3.7), hash21(id + 9.1)) - 0.5) * 0.52;
+        float size = mix(0.032, 0.082, s) * sizeScale;
+        float d = length(f - off);
+        float core = 1.0 - smoothstep(0.0, size, d);
+        float twinkle = 0.72 + 0.28 * sin(uTime * (1.1 + s * 2.3) + rnd * 41.3);
+        return core * twinkle * (0.30 + 0.55 * s);
+      }
+
       void main() {
         vec3 d = normalize(vDir);
         float h = d.y;
 
-        // Indigo zenith down to a pale washi horizon, woodblock-stepped into washes.
+        // Smooth indigo zenith down to a pale moonlit horizon, no terrace banding.
         float t = clamp(h * 1.35 + 0.12, 0.0, 1.0);
         vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.42, t));
         col = mix(col, uTop, smoothstep(0.32, 0.92, t));
-        // subtle horizontal banding (bokashi gradient)
-        float band = floor(t * 11.0) / 11.0;
-        col = mix(col, mix(uHorizon, mix(uMid, uTop, smoothstep(0.32, 0.92, band)), smoothstep(0.0, 0.42, band)), 0.32);
 
-        // Flat paper moon with a fine gold ring and a pale wash halo.
+        // Moon setup early so stars and clouds fade around it.
         vec3 moonDir = normalize(vec3(-0.4, 0.34, -0.85));
         float ang = acos(clamp(dot(d, moonDir), -1.0, 1.0));
-        float disc = smoothstep(0.077, 0.073, ang);
-        float ring = smoothstep(0.093, 0.089, ang) * (1.0 - smoothstep(0.085, 0.081, ang));
-        float halo = smoothstep(0.36, 0.078, ang);
-        col = mix(col, mix(col, uHorizon, 0.55), halo * 0.45);
-        col = mix(col, uGold, ring * 0.7);
-        float mottle = 0.94 + 0.06 * fbm(d.xy * 22.0 + 4.0);
-        col = mix(col, uPaper * mottle, disc);
 
-        // Stylised cloud bands: flat paper strips with indigo keylines.
-        vec2 cp = vec2(d.x / max(d.y + 0.42, 0.2), d.z / max(d.y + 0.42, 0.2));
-        vec2 drift = vec2(uTime * 0.008, uTime * 0.0025);
-        float c1 = fbm(cp * 1.35 + drift + vec2(1.7, 0.3));
-        float c2 = fbm(cp * 2.6 + drift * 1.6 + vec2(5.1, 2.4));
-        float cloud = c1 * 0.72 + c2 * 0.28;
-        float bandMask = smoothstep(0.01, 0.22, h) * (1.0 - smoothstep(0.55, 0.92, h));
-        float fill = smoothstep(0.56, 0.585, cloud) * bandMask;
-        float keyline = smoothstep(0.535, 0.56, cloud) * (1.0 - smoothstep(0.56, 0.59, cloud)) * bandMask;
-        col = mix(col, uInk, keyline * 0.55);
-        vec3 cloudCol = mix(uHorizon, uPaper, 0.45 + 0.25 * smoothstep(0.58, 0.8, cloud));
-        col = mix(col, cloudCol, fill * 0.72);
+        // Deterministic faint stars in the upper sky, fading near the horizon and moon.
+        vec2 starUv = vec2(atan(d.z, d.x) / 3.14159265, asin(clamp(d.y, -1.0, 1.0)) / 1.5707963);
+        float starMask = smoothstep(0.06, 0.30, h) * smoothstep(0.12, 0.34, ang);
+        float stars = starLayer(starUv, 0.84, 1.0) + starLayer(starUv + vec2(0.37, 0.61), 0.94, 1.35) * 0.85;
+        col += mix(uPaper, vec3(0.86, 0.92, 1.0), 0.45) * stars * starMask * 0.85;
+
+        // Layered soft moonlit cloud bands near the horizon (smooth fbm, no outlines).
+        vec2 cp = d.xz / max(d.y + 0.38, 0.12);
+        vec2 drift = vec2(uTime * 0.0065, uTime * 0.0022);
+        float c1 = fbm(cp * 0.9 + drift + vec2(1.7, 0.3));
+        float c2 = fbm(cp * 1.9 - drift * 1.5 + vec2(5.1, 2.4));
+        float c3 = fbm(cp * 3.6 + drift * 0.8 + vec2(8.3, 6.1));
+        float cloud = c1 * 0.55 + c2 * 0.30 + c3 * 0.15;
+        float lowBand = smoothstep(0.015, 0.12, h) * (1.0 - smoothstep(0.24, 0.42, h));
+        float highBand = smoothstep(0.16, 0.30, h) * (1.0 - smoothstep(0.48, 0.72, h));
+        float covLow = smoothstep(0.44, 0.66, cloud) * lowBand;
+        float covHigh = smoothstep(0.56, 0.74, cloud) * highBand;
+        vec3 cloudShade = mix(uMid, uHorizon, 0.55);
+        vec3 cloudLight = mix(uHorizon, uPaper, 0.52);
+        vec3 cloudCol = mix(cloudShade, cloudLight, smoothstep(0.46, 0.74, cloud));
+        col = mix(col, cloudCol, covLow * 0.72);
+        col = mix(col, mix(cloudCol, uMid, 0.35), covHigh * 0.45);
+
+        // Large pale moon: stacked soft halo washes, thin gold ring, subtle maria, HDR core.
+        float haloWide = 1.0 - smoothstep(0.12, 0.42, ang);
+        float haloMid = 1.0 - smoothstep(0.09, 0.26, ang);
+        float haloCore = 1.0 - smoothstep(0.075, 0.15, ang);
+        col += uHorizon * (haloWide * haloWide * 0.24 + haloMid * haloMid * 0.30);
+        col += mix(uHorizon, uPaper, 0.6) * haloCore * haloCore * 0.34;
+
+        float ring = smoothstep(0.104, 0.110, ang) * (1.0 - smoothstep(0.116, 0.122, ang));
+        col = mix(col, uGold * 1.55, ring * 0.8);
+
+        float disc = 1.0 - smoothstep(0.094, 0.101, ang);
+        float maria = fbm(d.xy * 17.0 + 4.0);
+        float mariaShade = mix(0.86, 1.0, smoothstep(0.40, 0.66, maria));
+        vec3 moonCol = uPaper * (1.7 * mariaShade);
+        moonCol += uPaper * 0.22 * (1.0 - smoothstep(0.0, 0.06, ang));
+        col = mix(col, moonCol, disc);
 
         // Below horizon: paper field.
         col = mix(uHorizon, col, smoothstep(-0.12, 0.02, h));
 
-        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+        gl_FragColor = vec4(max(col, 0.0), 1.0);
       }
     `,
   });
@@ -179,22 +245,25 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   disposables.push(glowTex);
 
   // ------------------------------------------------------------------ lights
-  const hemi = new THREE.HemisphereLight(0xf1e6cc, 0x2c4666, 1.05);
+  const hemi = new THREE.HemisphereLight(
+    NIGHT_PALETTE.hemiSky.getHex(),
+    NIGHT_PALETTE.hemiGround.getHex(),
+    NIGHT_PALETTE.hemiIntensity,
+  );
   scene.add(hemi);
 
-  const SUN_OFFSET = new THREE.Vector3(-18, 24, -34);
-  const sun = new THREE.DirectionalLight(0xfff1d6, 1.9);
-  sun.position.copy(SUN_OFFSET);
+  const sun = new THREE.DirectionalLight(NIGHT_PALETTE.sun.getHex(), NIGHT_PALETTE.sunIntensity);
+  sun.position.copy(NIGHT_PALETTE.sunOffset);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.camera.left = -30;
-  sun.shadow.camera.right = 30;
-  sun.shadow.camera.top = 30;
-  sun.shadow.camera.bottom = -30;
+  sun.shadow.camera.left = -42;
+  sun.shadow.camera.right = 42;
+  sun.shadow.camera.top = 42;
+  sun.shadow.camera.bottom = -42;
   sun.shadow.camera.near = 2;
-  sun.shadow.camera.far = 110;
-  sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.04;
+  sun.shadow.camera.far = 150;
+  sun.shadow.bias = -0.0008;
+  sun.shadow.normalBias = 0.14;
   scene.add(sun);
   scene.add(sun.target);
 
@@ -205,177 +274,86 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   plazaLight.position.set(17, 8, 17);
   scene.add(plazaLight);
 
-  // ------------------------------------------------------------------ distant skyline
-  const winTex = createWindowTexture();
-  winTex.wrapS = THREE.RepeatWrapping;
-  winTex.wrapT = THREE.RepeatWrapping;
-  disposables.push(winTex);
+  // ------------------------------------------------------------------ layered mountains + horizon village
+  const horizon = createHorizon(scene);
+  setCelLightDir(NIGHT_PALETTE.sunOffset.x, NIGHT_PALETTE.sunOffset.y, NIGHT_PALETTE.sunOffset.z);
+  horizon.setPalette(NIGHT_PALETTE.ink, NIGHT_PALETTE.horizon, NIGHT_PALETTE.gold);
+
+  // ------------------------------------------------------------------ uneven terrain mesh + apron
+  const terrainTex = createTerrainTextures();
+  disposables.push(terrainTex);
+  const terrainMat = track(createInkToonMaterial({ map: terrainTex }));
   {
-    const count = 112;
-    const geo = track(new THREE.BoxGeometry(1, 1, 1));
-    geo.translate(0, 0.5, 0);
-    const mat = track(
-      new THREE.MeshBasicMaterial({
-        map: winTex,
-        color: 0xffffff,
-        fog: true,
-      }),
-    );
-    const city = new THREE.InstancedMesh(geo, mat, count);
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const s = new THREE.Vector3();
-    const p = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0);
-    const tint = new THREE.Color();
-    for (let i = 0; i < count; i++) {
-      const ang = rng() * TAU;
-      const radius = 88 + rng() * 78;
-      const w = 7 + rng() * 10;
-      const d = 7 + rng() * 10;
-      const h = 34 + rng() * rng() * 118;
-      p.set(Math.sin(ang) * radius, -24, Math.cos(ang) * radius);
-      q.setFromAxisAngle(up, ang + (rng() - 0.5) * 0.8);
-      s.set(w, h, d);
-      m.compose(p, q, s);
-      city.setMatrixAt(i, m);
-      const tintV = 0.5 + rng() * 0.6;
-      // Indigo/Prussian distant silhouettes, lighter toward the horizon.
-      const c = new THREE.Color(tintV > 0.8 ? '#46627f' : '#2c4666');
-      c.multiplyScalar(0.55 + tintV * 0.55);
-      tint.copy(c);
-      city.setColorAt(i, tint);
+    const seg = 92;
+    const half = WORLD.HALF;
+    const geo = track(new THREE.PlaneGeometry(half * 2, half * 2, seg, seg));
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      pos.setY(i, terrainHeight(x, z));
+      const b = terrainBiome(x, z);
+      colors[i * 3] = 0.86 + b.earth * 0.12 + b.stone * 0.1;
+      colors[i * 3 + 1] = 0.9 + b.grass * 0.08 + b.stone * 0.04;
+      colors[i * 3 + 2] = 0.82 + b.stone * 0.14 + b.earth * 0.02;
     }
-    city.instanceMatrix.needsUpdate = true;
-    if (city.instanceColor) city.instanceColor.needsUpdate = true;
-    city.frustumCulled = false;
-    scene.add(city);
-
-    const groundMat = track(new THREE.MeshBasicMaterial({ color: 0x9c8f79, fog: true }));
-    const ground = new THREE.Mesh(track(new THREE.PlaneGeometry(1600, 1600)), groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -24.05;
-    scene.add(ground);
-  }
-
-  // ------------------------------------------------------------------ streets + open city
-  const streetTex = createStreetTextures();
-  disposables.push(streetTex.map, streetTex.roughnessMap);
-  streetTex.map.repeat.set(12, 12);
-  streetTex.roughnessMap.repeat.set(12, 12);
-  {
-    const geo = track(new THREE.PlaneGeometry(WORLD.HALF * 2, WORLD.HALF * 2));
-    const mat = track(
-      new THREE.MeshBasicMaterial({
-        map: streetTex.map,
-        color: 0xffffff,
-        fog: true,
-      }),
-    );
-    const floor = new THREE.Mesh(geo, mat);
-    floor.rotation.x = -Math.PI / 2;
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const floor = new THREE.Mesh(geo, terrainMat);
     floor.receiveShadow = true;
     scene.add(floor);
 
-    // Platform underside skirt: flat indigo block.
-    const skirtMat = track(new THREE.MeshBasicMaterial({ color: 0x2c4666 }));
-    const sideGeo = track(new THREE.BoxGeometry(WORLD.HALF * 2 + 1.2, 5.5, 0.8));
-    for (const [x, z, ry] of [
-      [0, WORLD.HALF + 0.4, 0],
-      [0, -WORLD.HALF - 0.4, 0],
-      [WORLD.HALF + 0.4, 0, Math.PI / 2],
-      [-WORLD.HALF - 0.4, 0, Math.PI / 2],
-    ] as Array<[number, number, number]>) {
-      const side = new THREE.Mesh(sideGeo, skirtMat);
-      side.position.set(x, -2.75, z);
-      side.rotation.y = ry;
-      scene.add(side);
+    // Outer apron: radial skirt from the square boundary out to r = 260.
+    const around = 128;
+    const rings = 22;
+    const apos: number[] = [];
+    const acol: number[] = [];
+    const auv: number[] = [];
+    const aidx: number[] = [];
+    for (let r = 0; r <= rings; r++) {
+      const t = r / rings;
+      for (let a = 0; a <= around; a++) {
+        const ang = (a / around) * TAU;
+        const sx = Math.sin(ang);
+        const cz = Math.cos(ang);
+        const inner = WORLD.HALF / Math.max(Math.abs(sx), Math.abs(cz));
+        const rad = r === 0 ? inner : inner + (TERRAIN.APRON - inner) * t * t;
+        const x = sx * rad;
+        const z = cz * rad;
+        const y = terrainHeight(x, z) - (r === 0 ? 0.04 : 0);
+        apos.push(x, y, z);
+        auv.push(x * 0.08, z * 0.08);
+        const far = clamp((rad - WORLD.HALF) / 140, 0, 1);
+        const b = terrainBiome(x, z);
+        const gcol = 0.3 + b.grass * 0.16;
+        acol.push(gcol * (1 - far * 0.3) + 0.13 * far, gcol * 1.12 * (1 - far * 0.25) + 0.12 * far, gcol * 0.58 + 0.18 * far);
+      }
     }
+    const stride = around + 1;
+    for (let r = 0; r < rings; r++) {
+      for (let a = 0; a < around; a++) {
+        const i0 = r * stride + a;
+        const i1 = i0 + 1;
+        const i2 = i0 + stride;
+        const i3 = i2 + 1;
+        aidx.push(i0, i2, i1, i1, i2, i3);
+      }
+    }
+    const ag = new THREE.BufferGeometry();
+    ag.setAttribute('position', new THREE.Float32BufferAttribute(apos, 3));
+    ag.setAttribute('color', new THREE.Float32BufferAttribute(acol, 3));
+    ag.setAttribute('uv', new THREE.Float32BufferAttribute(auv, 2));
+    ag.setIndex(aidx);
+    ag.computeVertexNormals();
+    const apron = new THREE.Mesh(track(ag), track(createInkToonMaterial({ vertexColors: true })));
+    apron.receiveShadow = true;
+    scene.add(apron);
   }
 
-  const emissive = (rgb: [number, number, number], opts: Partial<THREE.MeshBasicMaterialParameters> = {}) => {
-    const c = new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2]);
-    return track(
-      new THREE.MeshBasicMaterial({
-        color: c,
-        transparent: true,
-        depthWrite: false,
-        ...opts,
-      }),
-    );
-  };
-
-  // ---- road markings, crosswalks, block borders
+  // ------------------------------------------------------------------ terrain-conforming ground decals
   {
-    const ochre: THREE.BufferGeometry[] = [];
-    const teal: THREE.BufferGeometry[] = [];
-    const cream: THREE.BufferGeometry[] = [];
-    const addFlat = (list: THREE.BufferGeometry[], w: number, h: number, x: number, y: number, z: number, rot = 0) => {
-      const g = new THREE.PlaneGeometry(w, h);
-      g.rotateX(-Math.PI / 2);
-      if (rot) g.rotateY(rot);
-      g.translate(x, y, z);
-      list.push(g);
-    };
-    const streetCenters = [-34, 0, 34];
-    // Dashed avenue centre lines
-    for (const s of streetCenters) {
-      for (let t = -62; t <= 62; t += 4.6) {
-        let skip = false;
-        for (const ix of streetCenters) if (Math.abs(t - ix) < 7.6) skip = true;
-        if (!skip) {
-          addFlat(ochre, 0.18, 2.3, s, 0.03, t);
-          addFlat(ochre, 2.3, 0.18, t, 0.03, s);
-        }
-      }
-    }
-    // Crosswalks at the 9 intersections
-    for (const ix of streetCenters) {
-      for (const iz of streetCenters) {
-        for (const side of [-1, 1]) {
-          for (let k = -2; k <= 2; k++) {
-            // crossings across the north/south arms
-            addFlat(cream, 0.55, 2.2, ix + k * 1.25, 0.032, iz + side * 7.2);
-            // crossings across the east/west arms
-            addFlat(cream, 2.2, 0.55, ix + side * 7.2, 0.032, iz + k * 1.25);
-          }
-        }
-      }
-    }
-    // Block curb outlines
-    const districtKeys = new Set(DISTRICTS.map((d) => `${d.x},${d.z}`));
-    for (const zc of BLOCK_CENTERS) {
-      for (const xc of BLOCK_CENTERS) {
-        const list = districtKeys.has(`${xc},${zc}`) ? ochre : teal;
-        const b = BLOCK_HALF;
-        addFlat(list, b * 2, 0.12, xc, 0.04, zc - b);
-        addFlat(list, b * 2, 0.12, xc, 0.04, zc + b);
-        addFlat(list, 0.12, b * 2, xc - b, 0.04, zc);
-        addFlat(list, 0.12, b * 2, xc + b, 0.04, zc);
-      }
-    }
-    // Platform edge rim
-    for (const list of [ochre, teal]) {
-      const H = WORLD.HALF - 0.45;
-      addFlat(list, H * 2, 0.2, 0, 0.05, H);
-      addFlat(list, H * 2, 0.2, 0, 0.05, -H);
-      addFlat(list, 0.2, H * 2, H, 0.05, 0);
-      addFlat(list, 0.2, H * 2, -H, 0.05, 0);
-    }
-    const addMerged = (list: THREE.BufferGeometry[], mat: THREE.Material, order: number) => {
-      if (!list.length) return;
-      const merged = mergeGeometries(list, false);
-      for (const g of list) g.dispose();
-      if (!merged) return;
-      const mesh = new THREE.Mesh(track(merged), mat);
-      mesh.renderOrder = order;
-      scene.add(mesh);
-    };
-    addMerged(ochre, emissive(PENCIL.ochre, { opacity: 0.5 }), 2);
-    addMerged(teal, emissive(PENCIL.teal, { opacity: 0.55 }), 2);
-    addMerged(cream, emissive(PENCIL.cream, { opacity: 0.26 }), 2);
-
-    // Centre emblem painted on the crossroads
     const tex = createEmblemTexture();
     disposables.push(tex);
     const mat = track(
@@ -384,21 +362,26 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         transparent: true,
         opacity: 0.9,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       }),
     );
-    const emblem = new THREE.Mesh(track(new THREE.PlaneGeometry(11.4, 11.4)), mat);
-    emblem.rotation.x = -Math.PI / 2;
-    emblem.position.y = 0.045;
+    const eg = new THREE.PlaneGeometry(11.4, 11.4, 10, 10);
+    eg.rotateX(-Math.PI / 2);
+    const ep = eg.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < ep.count; i++) {
+      const x = ep.getX(i);
+      const z = ep.getZ(i);
+      ep.setY(i, terrainHeight(x, z) + 0.04);
+    }
+    eg.computeVertexNormals();
+    const emblem = new THREE.Mesh(track(eg), mat);
     emblem.renderOrder = 3;
     scene.add(emblem);
-  }
 
-  // ------------------------------------------------------------------ cordyceps creep decals
-  {
     const creepTex = createCreepTexture();
     disposables.push(creepTex);
-    const creepGeo = track(new THREE.PlaneGeometry(1, 1));
-    creepGeo.rotateX(-Math.PI / 2);
     const creepMat = track(
       new THREE.MeshBasicMaterial({
         map: creepTex,
@@ -417,114 +400,198 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       const j = Math.floor(decalRng() * (i + 1));
       [blocks[i], blocks[j]] = [blocks[j]!, blocks[i]!];
     }
+    const decalGeos: THREE.BufferGeometry[] = [];
     const placeDecal = (xc: number, zc: number, corner: number): void => {
       const sx = corner % 2 === 0 ? -1 : 1;
       const sz = corner < 2 ? -1 : 1;
       const size = 2.4 + decalRng() * 1.8;
-      const mesh = new THREE.Mesh(creepGeo, creepMat);
-      mesh.position.set(
-        xc + sx * (BLOCK_HALF + 0.5 + decalRng() * 1.4),
-        0.046 + decalRng() * 0.014,
-        zc + sz * (BLOCK_HALF + 0.5 + decalRng() * 1.4),
-      );
-      mesh.rotation.y = decalRng() * TAU;
-      mesh.scale.set(size, 1, size * (0.82 + decalRng() * 0.36));
-      mesh.renderOrder = 1;
-      scene.add(mesh);
+      const size2 = size * (0.82 + decalRng() * 0.36);
+      const x = xc + sx * (BLOCK_HALF + 0.5 + decalRng() * 1.4);
+      const z = zc + sz * (BLOCK_HALF + 0.5 + decalRng() * 1.4);
+      const rot = decalRng() * TAU;
+      const g = new THREE.PlaneGeometry(1, 1, 4, 4);
+      g.rotateX(-Math.PI / 2);
+      g.scale(size, 1, size2);
+      g.rotateY(rot);
+      g.translate(x, 0, z);
+      const gp = g.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < gp.count; i++) {
+        gp.setY(i, terrainHeight(gp.getX(i), gp.getZ(i)) + 0.045);
+      }
+      g.computeVertexNormals();
+      decalGeos.push(g);
     };
-    // One decal per block corner zone (16), plus a second on 8 shuffled blocks = 24.
     blocks.forEach(([xc, zc], bi) => {
       const c1 = Math.floor(decalRng() * 4);
       placeDecal(xc, zc, c1);
       if (bi < 8) placeDecal(xc, zc, (c1 + 1 + Math.floor(decalRng() * 3)) % 4);
     });
+    if (decalGeos.length) {
+      const mergedDecals = mergeGeometries(decalGeos, false);
+      for (const g of decalGeos) g.dispose();
+      if (mergedDecals) {
+        disposables.push(mergedDecals);
+        const mesh = new THREE.Mesh(mergedDecals, creepMat);
+        mesh.renderOrder = 1;
+        scene.add(mesh);
+      }
+    }
   }
 
-  // ------------------------------------------------------------------ buildings
+  // ------------------------------------------------------------------ buildings + landmarks
   const buildings = createBuildings(scene);
+  const landmarks = createLandmarks(scene);
 
-  // ------------------------------------------------------------------ street lamps, gates
+  // ------------------------------------------------------------------ stone street lanterns, gates, cartouches
+  const lampGlowQuads: THREE.BufferGeometry[] = [];
+  const addGlowQuad = (x: number, z: number, size: number): void => {
+    const g = new THREE.PlaneGeometry(size, size);
+    g.rotateX(-Math.PI / 2);
+    g.translate(x, terrainHeight(x, z) + 0.05, z);
+    lampGlowQuads.push(g);
+  };
+  const paintGeo = (g: THREE.BufferGeometry, c: RGB): THREE.BufferGeometry => {
+    const pa = g.attributes.position!;
+    const arr = new Float32Array(pa.count * 3);
+    for (let i = 0; i < pa.count; i++) {
+      arr[i * 3] = c[0];
+      arr[i * 3 + 1] = c[1];
+      arr[i * 3 + 2] = c[2];
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    return g;
+  };
   {
-    const lampMat = track(createWashMaterial({ baseColor: 0x2c4666 }));
-    const poleGeo = track(new THREE.BoxGeometry(0.14, 6.4, 0.14));
-    poleGeo.translate(0, 3.2, 0);
-    const capGeo = track(new THREE.BoxGeometry(1.6, 0.1, 0.24));
-    capGeo.translate(0.66, 6.42, 0);
-    const capMatA = emissive(PENCIL.teal, { opacity: 1 });
-    const capMatB = emissive(PENCIL.ochre, { opacity: 1 });
-    const mats: THREE.Matrix4[] = [];
-    const quats: THREE.Quaternion[] = [];
-    const colorsArr: number[] = [];
-    const up = new THREE.Vector3(0, 1, 0);
-    const addLamp = (x: number, z: number, rotY: number, alt: boolean) => {
-      mats.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(up, rotY), new THREE.Vector3(1, 1, 1)));
-      quats.push(new THREE.Quaternion());
-      colorsArr.push(alt ? 1 : 0);
+    const stoneMat = track(createInkToonMaterial({ color: 0x8f8268 }));
+    const lampParts: THREE.BufferGeometry[] = [];
+    const addLampPart = (g: THREE.BufferGeometry, y: number, ry = 0) => {
+      if (ry) g.rotateY(ry);
+      g.translate(0, y, 0);
+      lampParts.push(g);
     };
-    for (const lamp of LAMP_POSTS) addLamp(lamp.x, lamp.z, lamp.rotY, lamp.alt);
-    const poles = new THREE.InstancedMesh(poleGeo, lampMat, mats.length);
-    const capsA: THREE.Matrix4[] = [];
-    const capsB: THREE.Matrix4[] = [];
-    const tmpM = new THREE.Matrix4();
-    for (let i = 0; i < mats.length; i++) {
-      poles.setMatrixAt(i, mats[i]!);
-      if (colorsArr[i]) capsB.push(mats[i]!);
-      else capsA.push(mats[i]!);
-    }
-    poles.frustumCulled = false;
-    scene.add(poles);
-    if (capsA.length) {
-      const im = new THREE.InstancedMesh(capGeo, capMatA, capsA.length);
-      capsA.forEach((m, i) => im.setMatrixAt(i, m));
-      im.frustumCulled = false;
-      scene.add(im);
-    }
-    if (capsB.length) {
-      const im = new THREE.InstancedMesh(capGeo, capMatB, capsB.length);
-      capsB.forEach((m, i) => im.setMatrixAt(i, m));
-      im.frustumCulled = false;
-      scene.add(im);
-    }
-    void quats;
-    void tmpM;
+    addLampPart(new THREE.CylinderGeometry(0.42, 0.54, 0.28, 8), 0.14);
+    addLampPart(new THREE.CylinderGeometry(0.14, 0.19, 0.85, 8), 0.7);
+    addLampPart(new THREE.BoxGeometry(0.58, 0.1, 0.58), 1.17);
+    // Cap slab bridging the lit chamber (top 1.67) to the roof cone base (1.75).
+    addLampPart(new THREE.BoxGeometry(0.58, 0.08, 0.58), 1.71);
+    addLampPart(new THREE.ConeGeometry(0.58, 0.42, 4), 1.96, Math.PI / 4);
+    addLampPart(new THREE.SphereGeometry(0.1, 8, 6), 2.24);
+    const lampGeo = track(mergeGeometries(lampParts, false)!);
+    for (const g of lampParts) g.dispose();
+    const chamberGeo = track(new THREE.BoxGeometry(0.36, 0.44, 0.36));
+    chamberGeo.translate(0, 1.45, 0);
+    // HDR warm paper chamber so the bloom pass lifts every street lamp.
+    const chamberMat = track(new THREE.MeshBasicMaterial({ color: 0xffd98a, fog: true }));
+    chamberMat.color.setRGB(2.3, 1.38, 0.52);
+    const lampCount = LAMP_POSTS.length;
+    const bodies = new THREE.InstancedMesh(lampGeo, stoneMat, lampCount);
+    const chambers = new THREE.InstancedMesh(chamberGeo, chamberMat, lampCount);
+    const lampM = new THREE.Matrix4();
+    const lampQ = new THREE.Quaternion();
+    const lampUp = new THREE.Vector3(0, 1, 0);
+    const lampP = new THREE.Vector3();
+    const lampS = new THREE.Vector3(1, 1, 1);
+    LAMP_POSTS.forEach((lamp, i) => {
+      const gy = terrainHeight(lamp.x, lamp.z);
+      lampP.set(lamp.x, gy, lamp.z);
+      lampQ.setFromAxisAngle(lampUp, lamp.rotY);
+      lampM.compose(lampP, lampQ, lampS);
+      bodies.setMatrixAt(i, lampM);
+      chambers.setMatrixAt(i, lampM);
+      addGlowQuad(lamp.x, lamp.z, 3.4);
+    });
+    bodies.frustumCulled = false;
+    chambers.frustumCulled = false;
+    bodies.castShadow = true;
+    bodies.receiveShadow = true;
+    scene.add(bodies);
+    scene.add(chambers);
 
-    // Two district gates spanning the central avenue
-    const gateMat = track(createWashMaterial({ baseColor: 0x2c4666 }));
-    const gateCapMat = track(new THREE.MeshBasicMaterial({ color: 0x1f4e79 }));
+    // Two vermilion torii spanning the central avenue (pillars keep the original collision footprint).
+    const gateMat = track(createInkToonMaterial({ color: 0xc8402a }));
+    const gateInkMat = track(createInkToonMaterial({ color: 0x1a1714 }));
+    const gateGoldMat = track(new THREE.MeshBasicMaterial({ color: 0xc8963e }));
+    gateGoldMat.color.setRGB(1.4, 0.82, 0.26);
+    const gatePaperMat = track(new THREE.MeshBasicMaterial({ color: 0xf1e6cc }));
+    const gateLanternMat = track(new THREE.MeshBasicMaterial({ color: 0xffd58a, fog: true }));
+    gateLanternMat.color.setRGB(2.4, 1.4, 0.55);
+    const toriiPart = (parent: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rz = 0) => {
+      const m = new THREE.Mesh(track(geo), mat);
+      m.position.set(x, y, z);
+      if (rz) m.rotation.z = rz;
+      m.castShadow = mat === gateMat || mat === gateInkMat;
+      m.receiveShadow = m.castShadow;
+      parent.add(m);
+      return m;
+    };
     for (const gz of GATE_Z) {
       const gate = new THREE.Group();
-      gate.position.set(0, 0, gz);
+      gate.position.set(0, terrainHeight(0, gz), gz);
       for (const side of [-1, 1]) {
-        const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(0.6, 8.8, 0.6)), gateMat);
-        pillar.position.set(side * GATE_PILLAR_X, 4.4, 0);
-        gate.add(pillar);
-        const strip = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 6.2, 0.09)), emissive(PENCIL.teal, { opacity: 1 }));
-        strip.position.set(side * (GATE_PILLAR_X - 0.3), 4.4, 0);
-        gate.add(strip);
+        toriiPart(gate, new THREE.BoxGeometry(0.6, 8.8, 0.6), gateMat, side * GATE_PILLAR_X, 4.4, 0);
+        toriiPart(gate, new THREE.CylinderGeometry(0.62, 0.72, 0.9, 10), gateInkMat, side * GATE_PILLAR_X, 0.45, 0);
+        toriiPart(gate, new THREE.CylinderGeometry(0.46, 0.52, 0.34, 10), gateInkMat, side * GATE_PILLAR_X, 8.45, 0);
       }
-      const beam = new THREE.Mesh(track(new THREE.BoxGeometry(11.2, 0.55, 0.7)), gateCapMat);
-      beam.position.set(0, 8.8, 0);
-      gate.add(beam);
-      const beamStrip = new THREE.Mesh(track(new THREE.BoxGeometry(10.4, 0.12, 0.12)), emissive(PENCIL.terracotta, { opacity: 1 }));
-      beamStrip.position.set(0, 8.5, 0);
-      gate.add(beamStrip);
+      // Nuki tie beam.
+      toriiPart(gate, new THREE.BoxGeometry(11.4, 0.46, 0.5), gateMat, 0, 6.6, 0);
+      // Shimaki + curved kasagi lintel with upturned ends.
+      toriiPart(gate, new THREE.BoxGeometry(12.0, 0.4, 0.78), gateMat, 0, 8.5, 0);
+      toriiPart(gate, new THREE.BoxGeometry(8.6, 0.48, 0.98), gateInkMat, 0, 8.95, 0);
+      for (const side of [-1, 1]) {
+        toriiPart(gate, new THREE.BoxGeometry(2.3, 0.48, 0.98), gateInkMat, side * 4.95, 9.16, 0, side * 0.2);
+        toriiPart(gate, new THREE.BoxGeometry(0.7, 0.36, 0.94), gateInkMat, side * 6.28, 9.46, 0, side * 0.34);
+      }
+      // Centre tablet (gakuzuka) with gold crest.
+      toriiPart(gate, new THREE.BoxGeometry(1.1, 1.2, 0.22), gateInkMat, 0, 7.55, 0);
+      toriiPart(gate, new THREE.BoxGeometry(0.8, 0.86, 0.26), gateGoldMat, 0, 7.55, 0);
+      // Shimenawa rope with hanging paper streamers under the nuki.
+      toriiPart(gate, new THREE.CylinderGeometry(0.11, 0.13, 8.2, 8), gatePaperMat, 0, 6.12, 0.05).rotation.z = Math.PI / 2;
+      for (let k = -2; k <= 2; k++) {
+        const sx = k * 1.5;
+        toriiPart(gate, new THREE.BoxGeometry(0.2, 0.42, 0.05), gatePaperMat, sx, 5.86, 0.1, 0.18);
+        toriiPart(gate, new THREE.BoxGeometry(0.2, 0.42, 0.05), gatePaperMat, sx + 0.1, 5.46, 0.1, -0.18);
+      }
+      // Hanging paper lanterns on the pillars: bar reaches pillar and overlaps the lantern cap.
+      for (const side of [-1, 1]) {
+        const lx = side * (GATE_PILLAR_X - 0.62);
+        toriiPart(gate, new THREE.BoxGeometry(0.68, 0.08, 0.08), gateInkMat, lx, 5.37, 0);
+        toriiPart(gate, new THREE.CylinderGeometry(0.24, 0.24, 0.62, 10), gateLanternMat, lx, 4.98, 0);
+        toriiPart(gate, new THREE.BoxGeometry(0.3, 0.07, 0.3), gateInkMat, lx, 5.3, 0);
+        toriiPart(gate, new THREE.BoxGeometry(0.26, 0.07, 0.26), gateInkMat, lx, 4.66, 0);
+      }
       scene.add(gate);
+      addGlowQuad(0, gz, 5.6);
     }
   }
 
-  // ------------------------------------------------------------------ holo billboards
-  const signs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; base: number; phase: number }> = [];
+  // ------------------------------------------------------------------ grounded wooden cartouches
+  const signs: Array<{ mat: THREE.MeshBasicMaterial; base: number; phase: number }> = [];
   {
-    const defs: Array<{ variant: 'sector' | 'city' | 'warning'; pos: [number, number, number]; size: [number, number]; rotY: number }> = [
-      { variant: 'sector', pos: [0, 13.5, 0], size: [16, 8], rotY: 0 },
-      { variant: 'city', pos: [-34, 10.5, 17], size: [11, 5.5], rotY: Math.PI / 2 },
-      { variant: 'warning', pos: [34, 10.5, -17], size: [10, 5], rotY: -Math.PI / 2 },
-      { variant: 'city', pos: [-17, 11, -34], size: [11, 5.5], rotY: 0 },
-      { variant: 'sector', pos: [17, 11, 34], size: [11, 5.5], rotY: Math.PI },
-      { variant: 'warning', pos: [17, 8.6, 17], size: [7.4, 3.7], rotY: 0 },
-    ];
-    const frameMat = track(new THREE.MeshBasicMaterial({ color: 0xe2cfa9 })); // aged washi mount
-    defs.forEach((d, i) => {
+    const postMat = track(createInkToonMaterial({ color: 0x3a2416 }));
+    SIGN_POSTS.forEach((d, i) => {
+      const gy = terrainHeight(d.x, d.z);
+      const group = new THREE.Group();
+      group.position.set(d.x, gy, d.z);
+      group.rotation.y = d.rotY;
+      for (const sx of [-1, 1]) {
+        const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.15, 2.6, 0.15)), postMat);
+        post.position.set(sx * 1.02, 1.3, 0);
+        post.castShadow = true;
+        post.receiveShadow = true;
+        group.add(post);
+      }
+      const cap = new THREE.Mesh(track(new THREE.BoxGeometry(2.9, 0.14, 0.4)), postMat);
+      cap.position.set(0, 3.14, 0);
+      cap.castShadow = true;
+      group.add(cap);
+      const roof = new THREE.Mesh(track(new THREE.BoxGeometry(3.1, 0.1, 0.52)), postMat);
+      roof.position.set(0, 3.24, 0);
+      roof.castShadow = true;
+      group.add(roof);
+      const frame = new THREE.Mesh(track(new THREE.BoxGeometry(2.66, 1.2, 0.1)), postMat);
+      frame.position.set(0, 2.45, 0.03);
+      frame.castShadow = true;
+      group.add(frame);
       const tex = createSignTexture(d.variant);
       disposables.push(tex);
       const mat = track(
@@ -536,18 +603,134 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
           fog: true,
         }),
       );
-      const mesh = new THREE.Mesh(track(new THREE.PlaneGeometry(d.size[0], d.size[1])), mat);
-      mesh.position.set(d.pos[0], d.pos[1], d.pos[2]);
-      mesh.rotation.y = d.rotY;
-      mesh.renderOrder = 7;
-      scene.add(mesh);
-      const frame = new THREE.Mesh(track(new THREE.PlaneGeometry(d.size[0] + 0.6, d.size[1] + 0.6)), frameMat);
-      frame.position.copy(mesh.position);
-      frame.rotation.y = d.rotY;
-      frame.translateZ(-0.08);
-      scene.add(frame);
-      signs.push({ mesh, mat, base: 1.0, phase: i * 1.7 });
+      const board = new THREE.Mesh(track(new THREE.PlaneGeometry(2.5, 1.05)), mat);
+      board.position.set(0, 2.45, 0.095);
+      board.renderOrder = 7;
+      group.add(board);
+      scene.add(group);
+      signs.push({ mat, base: 1.0, phase: i * 1.7 });
+      addGlowQuad(d.x, d.z, 2.8);
     });
+  }
+
+  // ------------------------------------------------------------------ village props (pines, shrubs, fences, crops)
+  {
+    const pineParts: THREE.BufferGeometry[] = [];
+    for (const p of VILLAGE_PINES) {
+      pineParts.push(buildTree(p.x, terrainHeight(p.x, p.z), p.z, p.h, p.seed, villageTreeKind(p.seed)));
+    }
+    if (pineParts.length) {
+      const merged = mergeGeometries(pineParts, false)!;
+      for (const g of pineParts) g.dispose();
+      const mesh = new THREE.Mesh(
+        track(merged),
+        track(createInkToonMaterial({ vertexColors: true, side: THREE.DoubleSide })),
+      );
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
+
+    const shrubParts: THREE.BufferGeometry[] = [];
+    for (const sh of VILLAGE_SHRUBS) {
+      shrubParts.push(buildShrub(sh.x, terrainHeight(sh.x, sh.z), sh.z, sh.s, sh.seed));
+    }
+    if (shrubParts.length) {
+      const merged = mergeGeometries(shrubParts, false)!;
+      for (const g of shrubParts) g.dispose();
+      const mesh = new THREE.Mesh(
+        track(merged),
+        track(createInkToonMaterial({ vertexColors: true, side: THREE.DoubleSide })),
+      );
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
+
+    const fenceParts: THREE.BufferGeometry[] = [];
+    const woodA: RGB = [0.32, 0.2, 0.1];
+    const woodB: RGB = [0.2, 0.12, 0.06];
+    for (const f of VILLAGE_FENCES) {
+      const c = Math.cos(f.rotY);
+      const s = Math.sin(f.rotY);
+      const gy = terrainHeight(f.x, f.z);
+      for (const u of [-0.5, 0, 0.5]) {
+        const px = f.x + u * f.len * c;
+        const pz = f.z - u * f.len * s;
+        const post = new THREE.BoxGeometry(0.16, 1.05, 0.16);
+        post.translate(px, terrainHeight(px, pz) + 0.5, pz);
+        fenceParts.push(paintGeo(post, woodB));
+      }
+      for (const ry of [0.42, 0.82]) {
+        const rail = new THREE.BoxGeometry(f.len, 0.09, 0.07);
+        rail.rotateY(f.rotY);
+        rail.translate(f.x, gy + ry, f.z);
+        fenceParts.push(paintGeo(rail, woodA));
+      }
+    }
+    if (fenceParts.length) {
+      const merged = mergeGeometries(fenceParts, false)!;
+      for (const g of fenceParts) g.dispose();
+      const mesh = new THREE.Mesh(track(merged), track(createInkToonMaterial({ vertexColors: true })));
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
+
+    const cropParts: THREE.BufferGeometry[] = [];
+    for (const f of VILLAGE_FIELDS) {
+      const c = Math.cos(f.rotY);
+      const s = Math.sin(f.rotY);
+      const rows = Math.max(3, Math.round(f.d / 0.9));
+      const cols = Math.max(4, Math.round(f.w / 0.75));
+      for (let r = 0; r < rows; r++) {
+        const lz = -f.d / 2 + ((r + 0.5) / rows) * f.d;
+        for (let k = 0; k < cols; k++) {
+          const lx = -f.w / 2 + ((k + 0.5) / cols) * f.w;
+          const wx = f.x + lx * c + lz * s;
+          const wz = f.z - lx * s + lz * c;
+          const gy = terrainHeight(wx, wz);
+          const t = new THREE.ConeGeometry(0.11, 0.42, 5);
+          t.translate(wx, gy + 0.21, wz);
+          const pal: RGB =
+            f.crop === 0 ? [0.2, 0.34, 0.12] : f.crop === 1 ? [0.55, 0.44, 0.14] : [0.14, 0.28, 0.17];
+          cropParts.push(paintGeo(t, pal));
+        }
+      }
+    }
+    if (cropParts.length) {
+      const merged = mergeGeometries(cropParts, false)!;
+      for (const g of cropParts) g.dispose();
+      const mesh = new THREE.Mesh(track(merged), track(createInkToonMaterial({ vertexColors: true })));
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
+
+    // Ground light pools under lamps, gates, cartouches and market stalls.
+    addGlowQuad(-58.6, -9.4, 3.6);
+    addGlowQuad(-43.4, -9.4, 3.6);
+    addGlowQuad(-51, -8.2, 4.2);
+    addGlowQuad(-43.4, -43.4, 4.2);
+    addGlowQuad(17, 9.8, 4.6);
+    if (lampGlowQuads.length) {
+      const glowGeo = track(mergeGeometries(lampGlowQuads, false)!);
+      for (const g of lampGlowQuads) g.dispose();
+      const poolMat = track(
+        new THREE.MeshBasicMaterial({
+          map: glowTex,
+          color: 0xffc46a,
+          transparent: true,
+          opacity: 0.08 + NIGHT_PALETTE.lanternGlow * 0.24,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          fog: true,
+        }),
+      );
+      poolMat.color.setRGB(1.85, 1.02, 0.34);
+      const pools = new THREE.Mesh(glowGeo, poolMat);
+      pools.renderOrder = 2;
+      scene.add(pools);
+    }
   }
 
   // ------------------------------------------------------------------ district beacons
@@ -573,12 +756,41 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     const discGeo = track(new THREE.CircleGeometry(5.2, 40));
     const beamGeo = track(new THREE.CylinderGeometry(0.45, 0.72, 26, 24, 1, true));
     beamGeo.translate(0, 13, 0);
-    const crystalGeo = track(new THREE.OctahedronGeometry(0.55, 0));
+    // Seal lantern orb: paper lantern silhouette that carries the beacon state colour.
+    const orbParts: THREE.BufferGeometry[] = [];
+    const orbBody = new THREE.CylinderGeometry(0.4, 0.4, 0.8, 12);
+    orbParts.push(orbBody);
+    const orbTop = new THREE.CylinderGeometry(0.5, 0.5, 0.1, 12);
+    orbTop.translate(0, 0.45, 0);
+    orbParts.push(orbTop);
+    const orbBot = new THREE.CylinderGeometry(0.46, 0.46, 0.1, 12);
+    orbBot.translate(0, -0.45, 0);
+    orbParts.push(orbBot);
+    const crystalGeo = track(mergeGeometries(orbParts, false)!);
+    for (const g of orbParts) g.dispose();
+    // Shared timber shrine-seal pedestal (stone plinth, vermilion post, cross arm).
+    const pedParts: THREE.BufferGeometry[] = [];
+    const addPed = (g: THREE.BufferGeometry, y: number) => {
+      g.translate(0, y, 0);
+      pedParts.push(g);
+    };
+    addPed(new THREE.BoxGeometry(1.7, 0.36, 1.7), 0.18);
+    addPed(new THREE.BoxGeometry(1.3, 0.16, 1.3), 0.44);
+    addPed(new THREE.BoxGeometry(0.26, 2.66, 0.26), 1.85);
+    addPed(new THREE.BoxGeometry(1.5, 0.18, 0.26), 3.16);
+    addPed(new THREE.BoxGeometry(0.26, 0.2, 0.9), 3.16);
+    addPed(new THREE.BoxGeometry(0.4, 0.1, 0.4), 0.57);
+    const pedestalGeo = track(mergeGeometries(pedParts, false)!);
+    for (const g of pedParts) g.dispose();
+    const pedestalMat = track(createInkToonMaterial({ color: 0x8f4a32 }));
     const beamVertex = /* glsl */ `
       varying vec2 vUv;
+      varying float vCamDist;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vCamDist = length(mv.xyz);
+        gl_Position = projectionMatrix * mv;
       }
     `;
     const beamFragment = /* glsl */ `
@@ -586,19 +798,24 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       uniform float uIntensity;
       uniform vec3 uColor;
       varying vec2 vUv;
+      varying float vCamDist;
       void main() {
         float v = vUv.y;
         float fade = smoothstep(0.0, 0.05, v) * (1.0 - smoothstep(0.55, 1.0, v));
         float streak = 0.72 + 0.28 * sin(vUv.x * 42.0 + uTime * 2.2 + v * 14.0);
         float pulse = 0.75 + 0.25 * sin(v * 30.0 - uTime * 3.5);
+        // Fade out when the camera is close/inside the column so the seal lantern
+        // and pedestal stay readable and bloom doesn't wash the whole frame.
+        float nearFade = smoothstep(5.0, 15.0, vCamDist);
         // Painted paper ribbon: flat pigment with dry-brush gaps, normal blending.
-        float a = fade * streak * pulse * 0.42 * uIntensity;
+        float a = fade * streak * pulse * 0.38 * uIntensity * nearFade;
         gl_FragColor = vec4(uColor, clamp(a, 0.0, 0.72));
       }
     `;
     DISTRICTS.forEach((d, i) => {
       const group = new THREE.Group();
-      group.position.set(d.x, 0, d.z);
+      group.position.set(d.x, terrainHeight(d.x, d.z), d.z);
+      group.add(new THREE.Mesh(pedestalGeo, pedestalMat));
       const ringMat = track(
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(),
@@ -666,8 +883,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         }),
       );
       const crystal = new THREE.Mesh(crystalGeo, crystalMat);
-      crystal.position.y = 2.45;
-      crystal.scale.set(0.55, 0.95, 0.55);
+      crystal.position.y = 3.08;
       group.add(crystal);
 
       const haloMat = track(
@@ -677,12 +893,13 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
           transparent: true,
           opacity: 0.5,
           depthWrite: false,
+          blending: THREE.AdditiveBlending,
           fog: true,
         }),
       );
       const halo = new THREE.Sprite(haloMat);
-      halo.position.y = 2.45;
-      halo.scale.setScalar(4.8);
+      halo.position.y = 3.08;
+      halo.scale.setScalar(4.4);
       group.add(halo);
 
       scene.add(group);
@@ -705,29 +922,34 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     });
   }
 
-  // ------------------------------------------------------------------ environment map
+  // ------------------------------------------------------------------ environment map (night)
   {
     const envScene = new THREE.Scene();
     const envSky = new THREE.Mesh(
       new THREE.SphereGeometry(40, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0xe4d5b4, side: THREE.BackSide }),
+      new THREE.MeshBasicMaterial({ color: 0x18243f, side: THREE.BackSide }),
     );
     envScene.add(envSky);
-    const panel = (hex: string, x: number, y: number, z: number, w: number, h: number) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide }));
+    const panel = (hex: string, x: number, y: number, z: number, w: number, h: number, gain = 1) => {
+      const mat = new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide });
+      if (gain !== 1) mat.color.multiplyScalar(gain);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
       m.position.set(x, y, z);
       m.lookAt(0, 0, 0);
       envScene.add(m);
     };
-    panel('#2c4666', -10, 9, -6, 5, 14);
-    panel('#c8402a', 12, 6, -4, 4, 8);
-    panel('#1f4e79', 2, 10, 12, 10, 3);
-    panel('#f8f0dd', 0, 20, 0, 18, 18);
-    panel('#c8963e', -12, 3, 10, 8, 5);
+    // Pale moon high over an indigo dome, warm lanterns low on both sides, vermilion/gold accents.
+    panel('#dfe7fa', -10, 15, -14, 11, 11, 1.6);
+    panel('#c7d4f0', -6, 8, -10, 8, 5, 1.1);
+    panel('#3d557f', 2, 12, 12, 12, 4);
+    panel('#ffb45e', 12, 4, 8, 5, 9, 1.5);
+    panel('#ff9a44', -11, 3, 10, 5, 7, 1.4);
+    panel('#c8402a', 12, 6, -5, 4, 8);
+    panel('#c8963e', -12, 4, -2, 6, 5, 1.2);
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(envScene, 0.035).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.35;
+    scene.environmentIntensity = 0.45;
     disposables.push(envTex);
     pmrem.dispose();
     envSky.geometry.dispose();
@@ -744,18 +966,42 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   // ------------------------------------------------------------------ runtime
   const tmpColor = new THREE.Color();
 
+  // Fixed pool of 4 warm lantern point lights tracking the nearest lamp spots (off on turbo).
+  const LAMP_LIGHT_COUNT = 4;
+  const lampSpots: Array<{ x: number; y: number; z: number }> = [];
+  for (const lamp of LAMP_POSTS) {
+    lampSpots.push({ x: lamp.x, y: terrainHeight(lamp.x, lamp.z) + 1.55, z: lamp.z });
+  }
+  for (const gz of GATE_Z) {
+    const gy = terrainHeight(0, gz);
+    const lx = GATE_PILLAR_X - 0.62;
+    lampSpots.push({ x: -lx, y: gy + 4.85, z: gz });
+    lampSpots.push({ x: lx, y: gy + 4.85, z: gz });
+  }
+  const lampLights: THREE.PointLight[] = [];
+  for (let i = 0; i < LAMP_LIGHT_COUNT; i++) {
+    const light = new THREE.PointLight(0xffb45e, 16, 15, 2);
+    light.visible = false;
+    scene.add(light);
+    lampLights.push(light);
+  }
+  let lampLightsOn = true;
+  const lampPickIdx = new Int32Array(LAMP_LIGHT_COUNT);
+  const lampPickDist = new Float32Array(LAMP_LIGHT_COUNT);
+
   const applyBeaconVisual = (b: (typeof beacons)[number], immediate: boolean) => {
     b.target = BEACON_INTENSITY[b.state];
     if (immediate) b.cur = b.target;
     const rgb = BEACON_COLORS[b.state];
     const k = b.cur;
-    tmpColor.setRGB(rgb[0] * k, rgb[1] * k, rgb[2] * k);
+    // HDR tints so the bloom pass catches crystals, halos, rings and beams.
+    tmpColor.setRGB(rgb[0] * k * 1.6, rgb[1] * k * 1.6, rgb[2] * k * 1.6);
     b.ringMat.color.copy(tmpColor);
     b.innerMat.color.copy(tmpColor);
-    const ck = 0.75 + b.cur * 0.3;
+    const ck = 1.75 + b.cur * 0.45;
     tmpColor.setRGB(rgb[0] * ck, rgb[1] * ck, rgb[2] * ck);
     b.crystalMat.color.copy(tmpColor);
-    tmpColor.setRGB(rgb[0] * 0.85, rgb[1] * 0.85, rgb[2] * 0.85);
+    tmpColor.setRGB(rgb[0] * 2.2, rgb[1] * 2.2, rgb[2] * 2.2);
     b.haloMat.color.copy(tmpColor);
     b.haloMat.opacity = clamp(0.16 + b.cur * 0.22, 0, 0.5);
     b.ringMat.opacity = clamp(0.55 + b.cur * 0.4, 0, 1);
@@ -763,7 +1009,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     tmpColor.setRGB(INDIGO[0], INDIGO[1], INDIGO[2]);
     b.discMat.color.copy(tmpColor);
     b.discMat.opacity = clamp(0.1 + b.cur * 0.12, 0, 0.32);
-    tmpColor.setRGB(rgb[0] * 0.9, rgb[1] * 0.9, rgb[2] * 0.9);
+    tmpColor.setRGB(rgb[0] * 2.0, rgb[1] * 2.0, rgb[2] * 2.0);
     (b.beamMat.uniforms.uColor!.value as THREE.Color).copy(tmpColor);
   };
   beacons.forEach((b) => applyBeaconVisual(b, true));
@@ -772,26 +1018,70 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     update(dt, elapsed, playerPos, pulse) {
       sky.position.set(playerPos.x, 0, playerPos.z);
       skyUniforms.uTime.value = elapsed;
-      sun.position.set(playerPos.x + SUN_OFFSET.x, SUN_OFFSET.y, playerPos.z + SUN_OFFSET.z);
-      sun.target.position.set(playerPos.x, 0, playerPos.z);
+      // Snap the followed shadow frustum to shadow-texel increments to stop shimmer.
+      const texel = 84 / sun.shadow.mapSize.x;
+      const sx = Math.round(playerPos.x / texel) * texel;
+      const sz = Math.round(playerPos.z / texel) * texel;
+      sun.position.set(
+        sx + NIGHT_PALETTE.sunOffset.x,
+        NIGHT_PALETTE.sunOffset.y,
+        sz + NIGHT_PALETTE.sunOffset.z,
+      );
+      sun.target.position.set(sx, 0, sz);
       sun.target.updateMatrixWorld();
+      horizon.update(dt, elapsed);
+      landmarks.update(dt, elapsed);
       // Steady paper-lantern light (no flicker): gentle breathing only.
       centerLight.intensity = 12 * (0.94 + 0.06 * Math.sin(elapsed * 1.4));
       plazaLight.intensity = 12 * (0.94 + 0.06 * Math.sin(elapsed * 1.1 + 1.3));
+      if (lampLightsOn) {
+        lampPickDist.fill(Infinity);
+        lampPickIdx.fill(-1);
+        for (let s = 0; s < lampSpots.length; s++) {
+          const spot = lampSpots[s]!;
+          const dx = spot.x - playerPos.x;
+          const dz = spot.z - playerPos.z;
+          const d2 = dx * dx + dz * dz;
+          let worst = 0;
+          for (let i = 1; i < LAMP_LIGHT_COUNT; i++) {
+            if (lampPickDist[i]! > lampPickDist[worst]!) worst = i;
+          }
+          if (d2 < lampPickDist[worst]!) {
+            lampPickDist[worst] = d2;
+            lampPickIdx[worst] = s;
+          }
+        }
+        for (let i = 0; i < LAMP_LIGHT_COUNT; i++) {
+          const light = lampLights[i]!;
+          const idx = lampPickIdx[i]!;
+          if (idx < 0) {
+            light.visible = false;
+            continue;
+          }
+          const spot = lampSpots[idx]!;
+          light.position.set(spot.x, spot.y, spot.z);
+          light.intensity = 16 * (0.94 + 0.06 * Math.sin(elapsed * 1.6 + i * 1.9));
+          light.visible = true;
+        }
+      }
       for (const s of signs) {
         s.mat.opacity = s.base;
-        s.mesh.position.y += Math.sin(elapsed * 0.9 + s.phase) * 0.0012;
       }
       for (const b of beacons) {
         if (Math.abs(b.cur - b.target) > 0.001) {
           b.cur += (b.target - b.cur) * Math.min(1, dt * 5);
           applyBeaconVisual(b, false);
         }
-        b.crystal.rotation.y = elapsed * 1.4 + b.phase;
-        b.crystal.position.y = 2.45 + Math.sin(elapsed * 2.1 + b.phase) * 0.2;
+        b.crystal.rotation.y = elapsed * 0.9 + b.phase;
+        b.crystal.position.y = 3.08 + Math.sin(elapsed * 2.1 + b.phase) * 0.12;
         b.halo.position.y = b.crystal.position.y;
-        const hs = 3.8 + Math.sin(elapsed * 3.2 + b.phase) * 0.3 + b.cur * 0.4;
+        const hs = 3.6 + Math.sin(elapsed * 3.2 + b.phase) * 0.3 + b.cur * 0.4;
         b.halo.scale.setScalar(hs);
+        // Keep the additive halo from tinting the view when standing at the seal.
+        const pdx = b.group.position.x - playerPos.x;
+        const pdz = b.group.position.z - playerPos.z;
+        const near = clamp((Math.hypot(pdx, pdz) - 2.4) / 4.6, 0, 1);
+        b.haloMat.opacity = clamp(0.16 + b.cur * 0.22, 0, 0.5) * (0.2 + 0.8 * near);
         b.beamMat.uniforms.uTime!.value = elapsed + b.phase;
         b.beamMat.uniforms.uIntensity!.value = b.cur * (0.9 + pulse * 0.4);
       }
@@ -803,6 +1093,8 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         sun.shadow.map = null;
       }
       for (const b of beacons) b.beam.visible = q.beams;
+      lampLightsOn = q.name !== 'turbo';
+      if (!lampLightsOn) for (const l of lampLights) l.visible = false;
     },
     setBeaconState(index, state) {
       const b = beacons[index];
@@ -811,8 +1103,10 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       applyBeaconVisual(b, false);
     },
     dispose() {
+      horizon.dispose();
       for (const d of disposables) d.dispose();
       buildings.dispose();
+      landmarks.dispose();
     },
   };
 

@@ -10,6 +10,8 @@ export interface QualitySettings {
   particleScale: number;
   dust: boolean;
   beams: boolean;
+  msaa: number;
+  bloom: number;
 }
 
 export const QUALITY: Record<QualityName, QualitySettings> = {
@@ -23,6 +25,8 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     particleScale: 1.15,
     dust: true,
     beams: true,
+    msaa: 4,
+    bloom: 1.0,
   },
   high: {
     name: 'high',
@@ -34,6 +38,8 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     particleScale: 0.9,
     dust: true,
     beams: true,
+    msaa: 4,
+    bloom: 0.75,
   },
   turbo: {
     name: 'turbo',
@@ -45,6 +51,8 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     particleScale: 0.55,
     dust: false,
     beams: false,
+    msaa: 0,
+    bloom: 0,
   },
 };
 
@@ -99,8 +107,8 @@ export interface WeaponDef {
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   pulse: {
     id: 'pulse',
-    name: 'VK-7 PULSE RIFLE',
-    short: 'VK-7',
+    name: 'SUMI REPEATER',
+    short: 'SUMI',
     mode: 'AUTO',
     mag: 32,
     damage: 26,
@@ -121,9 +129,9 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
   breacher: {
     id: 'breacher',
-    name: 'BR-12 BREACHER',
-    short: 'BR-12',
-    mode: 'PUMP',
+    name: 'TANEGASHIMA',
+    short: 'TANE',
+    mode: 'BREAK',
     mag: 6,
     damage: 13,
     pellets: 8,
@@ -143,9 +151,9 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
   rail: {
     id: 'rail',
-    name: 'LR-9 RAIL DRIVER',
-    short: 'LR-9',
-    mode: 'CHARGE',
+    name: 'HANKYŪ GREATBOW',
+    short: 'HANKYŪ',
+    mode: 'DRAW',
     mag: 5,
     damage: 150,
     pellets: 1,
@@ -219,8 +227,8 @@ export interface WaveDef {
 
 export const WAVES: WaveDef[] = [
   {
-    name: 'OUTBREAK',
-    sub: 'PURGE THE INFECTED',
+    name: 'LANTERNS WAKE',
+    sub: 'THE YŌKAI STIR',
     shamblers: 9,
     spitters: 0,
     crawlers: 0,
@@ -238,8 +246,8 @@ export const WAVES: WaveDef[] = [
     dmgMul: 1.0,
   },
   {
-    name: 'CONTAINMENT LOST',
-    sub: 'STALKERS IN THE STREETS',
+    name: 'BROKEN SEALS',
+    sub: 'SHADOWS ON THE ROAD',
     shamblers: 8,
     spitters: 2,
     crawlers: 2,
@@ -257,8 +265,8 @@ export const WAVES: WaveDef[] = [
     dmgMul: 1.0,
   },
   {
-    name: 'DEAD STREETS',
-    sub: 'THE HORDE THICKENS',
+    name: 'NIGHT PARADE',
+    sub: 'THE HYAKKI YAKŌ',
     shamblers: 10,
     spitters: 3,
     crawlers: 3,
@@ -276,8 +284,8 @@ export const WAVES: WaveDef[] = [
     dmgMul: 1.1,
   },
   {
-    name: 'NO QUARTER',
-    sub: 'FULL OUTBREAK',
+    name: 'CROW STORM',
+    sub: 'NOWHERE LEFT TO HIDE',
     shamblers: 11,
     spitters: 4,
     crawlers: 4,
@@ -295,8 +303,8 @@ export const WAVES: WaveDef[] = [
     dmgMul: 1.2,
   },
   {
-    name: 'RAT KING',
-    sub: 'AIM FOR THE HEAD',
+    name: 'SHUTEN-ONI',
+    sub: 'STRIKE THE HORNED CROWN',
     shamblers: 8,
     spitters: 2,
     crawlers: 3,
@@ -317,14 +325,14 @@ export const WAVES: WaveDef[] = [
 
 /** District locations on the 4x4 city grid; index matches WAVES. */
 export const DISTRICTS: DistrictDef[] = [
-  { name: 'NEON QUARTER', x: -17, z: 17, boss: false },
-  { name: 'STATIC MARKET', x: -51, z: -17, boss: false },
-  { name: 'HELIX YARDS', x: -51, z: -51, boss: false },
-  { name: 'GHOST TOWER', x: 17, z: -51, boss: false },
-  { name: 'GROUND ZERO', x: 17, z: 17, boss: true },
+  { name: 'VERMILION BRIDGE', x: -17, z: 17, boss: false },
+  { name: 'LANTERN MARKET', x: -51, z: -17, boss: false },
+  { name: 'WINDMILL HEIGHTS', x: -51, z: -51, boss: false },
+  { name: 'MOON PAGODA', x: 17, z: -51, boss: false },
+  { name: 'GRAND TORII', x: 17, z: 17, boss: true },
 ];
 
-const ENDLESS_NAMES = ['RISING TIDE', 'FRESH GRAVES', 'DEAD HORIZON', 'LAST LIGHT', 'TOTAL BREACH'];
+const ENDLESS_NAMES = ['RED TIDE', 'NEW LANTERNS', 'INK HORIZON', 'DYING LANTERN', 'ENDLESS NIGHT'];
 
 /** Campaign waves 1-5, then scaling procedural waves for Endless Siege. */
 export function getWave(index: number, endless: boolean): WaveDef | undefined {
@@ -335,7 +343,7 @@ export function getWave(index: number, endless: boolean): WaveDef | undefined {
   const hpS = 1 + n * 0.16;
   return {
     name: ENDLESS_NAMES[(n - 1) % ENDLESS_NAMES.length]!,
-    sub: boss ? 'RAT KING RETURNS // ENDLESS SIEGE' : 'ENDLESS SIEGE // SURVIVE',
+    sub: boss ? 'SHUTEN-ONI RETURNS // ENDLESS SIEGE' : 'ENDLESS NIGHT // SURVIVE',
     shamblers: Math.min(16, 8 + Math.floor(n / 2)),
     spitters: Math.min(8, 2 + Math.floor(n / 2)),
     crawlers: Math.min(8, 2 + Math.floor((n + 1) / 3)),

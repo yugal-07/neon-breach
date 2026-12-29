@@ -2,9 +2,9 @@ import type { WeaponId } from './constants';
 import type { EnemyKind } from './enemies';
 
 /**
- * All sound is synthesized with WebAudio — no audio files to download.
- * Gunfire, impacts and UI ticks are short procedural bursts; the music bed is
- * a slow-motion synth pad, sub pulse and a sparse arpeggio.
+ * All sound is synthesized with WebAudio - no audio files to download.
+ * Weapon, yokai and UI cues are short procedural bursts; the music bed layers
+ * taiko pulse, koto/shamisen plucks, breathy shakuhachi swells and wind chimes.
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -97,7 +97,16 @@ export class AudioEngine {
     return this.ctx ? this.ctx.currentTime : 0;
   }
 
-  private noise(duration: number, gain: number, filterType: BiquadFilterType, freq: number, q: number, when = 0, attack = 0.002): AudioBufferSourceNode | null {
+  private noise(
+    duration: number,
+    gain: number,
+    filterType: BiquadFilterType,
+    freq: number,
+    q: number,
+    when = 0,
+    attack = 0.002,
+    dest?: AudioNode,
+  ): AudioBufferSourceNode | null {
     const ctx = this.ctx;
     if (!ctx) return null;
     const t = ctx.currentTime + when;
@@ -114,7 +123,7 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
     src.connect(filter);
     filter.connect(g);
-    g.connect(this.sfxBus);
+    g.connect(dest ?? this.sfxBus);
     src.start(t, Math.random() * 0.5);
     src.stop(t + duration + 0.03);
     return src;
@@ -147,86 +156,239 @@ export class AudioEngine {
     osc.stop(t + duration + 0.04);
   }
 
+  /** Short koto/shamisen pluck: bright plectrum attack, quick decay, slight pitch settle. */
+  private pluck(
+    freq: number,
+    when = 0,
+    gain = 0.2,
+    dur = 0.5,
+    bright = 1,
+    dest?: AudioNode,
+    echo = false,
+  ): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime + when;
+    const out = dest ?? this.sfxBus;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq * 1.012, t);
+    osc.frequency.exponentialRampToValueAtTime(freq, t + 0.045);
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'sawtooth';
+    osc2.frequency.setValueAtTime(freq * 2.004, t);
+    osc2.frequency.exponentialRampToValueAtTime(freq * 2, t + dur * 0.5);
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(0.0001, t);
+    g2.gain.linearRampToValueAtTime(gain * 0.14 * bright, t + 0.003);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + Math.min(dur, 0.16));
+    osc2.connect(g2);
+    g2.connect(out);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2400 + bright * 2200, t);
+    lp.frequency.exponentialRampToValueAtTime(620, t + dur);
+    lp.Q.value = 1.1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(out);
+    if (echo && this.delaySend) g.connect(this.delaySend);
+    osc.start(t);
+    osc.stop(t + dur + 0.04);
+    osc2.start(t);
+    osc2.stop(t + Math.min(dur, 0.2) + 0.02);
+    this.noise(0.018, gain * 0.35, 'highpass', 3200, 0.7, when, 0.001, out);
+  }
+
+  /** Taiko drum hit: pitched skin thump with a short stick crack. */
+  private taiko(when = 0, gain = 0.22, pitch = 64, dest?: AudioNode): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime + when;
+    const out = dest ?? this.sfxBus;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(pitch * 2.15, t);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 0.76, t + 0.14);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+    osc.connect(g);
+    g.connect(out);
+    osc.start(t);
+    osc.stop(t + 0.6);
+    this.noise(0.11, gain * 0.5, 'lowpass', 240, 0.8, when, 0.003, out);
+    this.noise(0.022, gain * 0.22, 'bandpass', 1500, 1.1, when, 0.001, out);
+  }
+
+  /** Temple bell / gong: inharmonic partials with a long exponential tail. */
+  private gong(freq: number, when = 0, gain = 0.2, dur = 1.6, dest?: AudioNode): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime + when;
+    const out = dest ?? this.sfxBus;
+    const partials: Array<[number, number, OscillatorType]> = [
+      [1, 1, 'sine'],
+      [1.49, 0.4, 'sine'],
+      [2.03, 0.24, 'triangle'],
+      [2.72, 0.14, 'sine'],
+      [3.46, 0.08, 'sine'],
+    ];
+    for (const [mult, amp, type] of partials) {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq * mult, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * mult * 0.992, t + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain * amp, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur * (1 - (mult - 1) * 0.09));
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + dur + 0.05);
+    }
+    this.noise(0.05, gain * 0.3, 'bandpass', 1800, 1.5, when, 0.002, out);
+  }
+
+  /** Small wind chime: clean inharmonic partials with a bright decay. */
+  private chime(freq: number, when = 0, gain = 0.07, dur = 0.9, dest?: AudioNode, echo = false): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime + when;
+    const out = dest ?? this.sfxBus;
+    for (const [mult, amp] of [
+      [1, 1],
+      [2.76, 0.3],
+      [5.4, 0.1],
+    ] as Array<[number, number]>) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq * mult;
+      osc.detune.value = (Math.random() - 0.5) * 14;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain * amp, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur / (1 + (mult - 1) * 0.35));
+      osc.connect(g);
+      g.connect(out);
+      if (echo && this.delaySend) g.connect(this.delaySend);
+      osc.start(t);
+      osc.stop(t + dur + 0.04);
+    }
+  }
+
+  /** Breathy shakuhachi swell: airy flute tone with slow vibrato and breath noise. */
+  private shakuhachi(freq: number, dur: number, gain: number, when = 0, dest?: AudioNode): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime + when;
+    const out = dest ?? this.sfxBus;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq * 0.985, t);
+    osc.frequency.linearRampToValueAtTime(freq, t + dur * 0.25);
+    osc.frequency.linearRampToValueAtTime(freq * 0.995, t + dur);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 5.1;
+    const lfoG = ctx.createGain();
+    lfoG.gain.value = freq * 0.012;
+    lfo.connect(lfoG);
+    lfoG.connect(osc.frequency);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = Math.min(4200, freq * 4.5);
+    lp.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + dur * 0.3);
+    g.gain.linearRampToValueAtTime(gain * 0.82, t + dur * 0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(out);
+    osc.start(t);
+    osc.stop(t + dur + 0.05);
+    lfo.start(t);
+    lfo.stop(t + dur + 0.05);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = freq * 2.1;
+    bp.Q.value = 2.4;
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.0001, t);
+    bg.gain.linearRampToValueAtTime(gain * 0.5, t + dur * 0.25);
+    bg.gain.linearRampToValueAtTime(gain * 0.36, t + dur * 0.7);
+    bg.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(bp);
+    bp.connect(bg);
+    bg.connect(out);
+    src.start(t, Math.random() * 0.5);
+    src.stop(t + dur + 0.05);
+  }
+
   // ------------------------------------------------------------------ weapons
 
   shoot(kind: WeaponId = 'pulse'): void {
     if (!this.ctx) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
 
     if (kind === 'breacher') {
-      this.noise(0.22, 0.7, 'lowpass', 900, 0.5);
-      this.noise(0.07, 0.5, 'bandpass', 1700, 0.7);
-      this.tone('sine', 130, 34, 0.28, 0.75);
-      this.tone('sawtooth', 76, 30, 0.16, 0.2);
-      const src = ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 4200;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.3, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
-      src.connect(hp);
-      hp.connect(g);
-      g.connect(this.sfxBus);
-      src.start(t, Math.random() * 0.3);
-      src.stop(t + 0.05);
+      // Tanegashima: taiko thump under a black-powder noise burst.
+      this.taiko(0, 0.52, 82);
+      this.noise(0.24, 0.56, 'lowpass', 880, 0.5, 0, 0.002);
+      this.noise(0.08, 0.4, 'bandpass', 1750, 0.7, 0, 0.001);
+      this.tone('sine', 138, 36, 0.28, 0.5);
+      this.noise(0.05, 0.24, 'highpass', 4200, 0.6, 0, 0.001);
+      this.noise(0.42, 0.1, 'bandpass', 900, 0.6, 0.08, 0.06);
       return;
     }
 
     if (kind === 'rail') {
-      this.noise(0.16, 0.32, 'highpass', 3800, 0.6);
-      this.noise(0.4, 0.16, 'bandpass', 1400, 1.4, 0.01, 0.01);
-      this.tone('sawtooth', 2100, 240, 0.24, 0.2);
-      this.tone('sine', 96, 34, 0.3, 0.6);
-      this.tone('triangle', 620, 1600, 0.12, 0.1, 0.01);
+      // Hankyu: low bowstring twang, arrow release and a low gong wash.
+      this.pluck(98, 0, 0.3, 0.24, 1.7);
+      this.tone('triangle', 430, 170, 0.16, 0.16, 0, 0.003);
+      this.noise(0.14, 0.24, 'highpass', 3600, 0.6);
+      this.noise(0.36, 0.1, 'bandpass', 1450, 1.4, 0.01, 0.012);
+      this.gong(196, 0.01, 0.14, 0.95);
       return;
     }
 
-    // Body: filtered noise burst
-    this.noise(0.11, 0.52, 'bandpass', 1250, 0.7);
-    this.noise(0.045, 0.4, 'highpass', 3400, 0.5);
-    this.noise(0.32, 0.12, 'lowpass', 380, 0.4, 0.01, 0.005);
-
-    // Thump
-    this.tone('sine', 150, 44, 0.15, 0.55);
-    this.tone('square', 82, 42, 0.07, 0.12);
-
-    // Sharp mechanical click layered on top
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 5200;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.22, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.022);
-    src.connect(hp);
-    hp.connect(g);
-    g.connect(this.sfxBus);
-    src.start(t, Math.random() * 0.3);
-    src.stop(t + 0.04);
+    // Sumi Repeater: shamisen pluck layered with a brush swish.
+    this.pluck(196, 0, 0.26, 0.17, 1.6);
+    this.tone('sine', 135, 62, 0.09, 0.26);
+    this.noise(0.09, 0.28, 'bandpass', 1500, 0.8, 0, 0.008);
+    this.noise(0.035, 0.16, 'highpass', 3800, 0.6);
+    this.noise(0.2, 0.07, 'lowpass', 380, 0.4, 0.01, 0.005);
   }
 
   emptyClick(): void {
-    this.tone('square', 1400, 800, 0.035, 0.09);
-    this.noise(0.025, 0.12, 'highpass', 4000, 0.5);
+    // Dry woodblock clack when the chamber is empty.
+    this.noise(0.024, 0.11, 'bandpass', 1900, 2.2);
+    this.tone('triangle', 880, 720, 0.04, 0.07);
   }
 
   reload(part: string): void {
     if (!this.ctx) return;
     if (part === 'eject') {
-      this.noise(0.06, 0.24, 'bandpass', 1900, 1.2);
-      this.tone('triangle', 420, 260, 0.09, 0.14, 0.02);
+      this.noise(0.06, 0.2, 'bandpass', 1900, 1.2);
+      this.tone('triangle', 420, 260, 0.09, 0.12, 0.02);
     } else if (part === 'insert') {
-      this.noise(0.05, 0.3, 'bandpass', 1100, 1.5);
-      this.tone('square', 240, 180, 0.07, 0.12, 0.03);
+      this.noise(0.05, 0.26, 'bandpass', 1100, 1.5);
+      this.tone('triangle', 240, 170, 0.08, 0.13, 0.03);
+      this.pluck(164.81, 0.02, 0.08, 0.12, 1.0);
     } else if (part === 'charge') {
-      this.noise(0.05, 0.28, 'highpass', 2800, 0.7);
-      this.noise(0.07, 0.2, 'bandpass', 1500, 1.2, 0.07);
+      this.noise(0.05, 0.24, 'highpass', 2800, 0.7);
+      this.noise(0.07, 0.18, 'bandpass', 1500, 1.2, 0.07);
     } else if (part === 'done') {
-      this.tone('sine', 880, 1320, 0.08, 0.1, 0, 0.01);
+      this.chime(880, 0, 0.06, 0.24);
     }
   }
 
@@ -235,51 +397,51 @@ export class AudioEngine {
   hit(crit: boolean): void {
     if (!this.ctx) return;
     if (crit) {
-      this.tone('sine', 1750, 2350, 0.07, 0.2);
-      this.tone('triangle', 2600, 3000, 0.05, 0.1, 0.025);
+      this.chime(1760, 0, 0.12, 0.26);
+      this.pluck(1318.5, 0, 0.16, 0.15, 2.0);
       this.noise(0.04, 0.14, 'highpass', 5200, 0.5);
     } else {
-      this.noise(0.045, 0.22, 'bandpass', 2600, 2.2);
-      this.tone('square', 720, 560, 0.035, 0.06);
+      this.noise(0.045, 0.22, 'bandpass', 2300, 1.8);
+      this.pluck(262, 0, 0.12, 0.09, 1.4);
     }
   }
 
   kill(big: boolean): void {
     if (!this.ctx) return;
     if (big) {
-      this.tone('sawtooth', 62, 30, 1.25, 0.3, 0, 0.1);
-      this.tone('sine', 92, 26, 1.15, 0.85, 0, 0.02);
-      this.tone('sawtooth', 190, 38, 0.85, 0.22, 0.04, 0.02);
-      this.noise(1.25, 0.72, 'lowpass', 460, 0.4, 0, 0.006);
-      this.noise(0.55, 0.42, 'bandpass', 720, 0.6);
-      this.noise(0.5, 0.22, 'highpass', 2400, 0.5, 0.05);
+      this.taiko(0, 0.58, 46);
+      this.gong(73.42, 0.04, 0.28, 1.6);
+      this.noise(1.2, 0.52, 'lowpass', 430, 0.4, 0, 0.006);
+      this.noise(0.55, 0.34, 'bandpass', 760, 0.6, 0.01);
+      this.noise(0.42, 0.18, 'highpass', 2400, 0.5, 0.05);
     } else {
-      this.noise(0.42, 0.46, 'lowpass', 780, 0.6);
-      this.noise(0.2, 0.28, 'bandpass', 1150, 1.1, 0.01);
-      this.noise(0.3, 0.14, 'lowpass', 260, 0.5, 0.03, 0.01);
-      this.tone('sine', 96, 30, 0.38, 0.55);
-      this.tone('sawtooth', 140, 40, 0.26, 0.12, 0.02);
+      this.taiko(0, 0.34, 62);
+      this.noise(0.38, 0.36, 'lowpass', 760, 0.6);
+      this.noise(0.2, 0.24, 'bandpass', 1150, 1.1, 0.01);
+      this.noise(0.28, 0.12, 'lowpass', 260, 0.5, 0.03, 0.01);
+      this.pluck(110, 0.02, 0.1, 0.18, 0.8);
     }
   }
 
   enemyShoot(): void {
     if (!this.ctx) return;
-    this.tone('sine', 520, 180, 0.16, 0.2, 0, 0.005);
-    this.tone('triangle', 380, 140, 0.12, 0.1, 0.015, 0.005);
-    this.noise(0.13, 0.14, 'bandpass', 900, 1.8, 0, 0.004);
+    // Wet ink bolt: hiss and a downward bloop.
+    this.noise(0.16, 0.16, 'bandpass', 900, 1.8, 0, 0.004);
+    this.tone('sine', 520, 190, 0.14, 0.16, 0, 0.005);
+    this.tone('triangle', 380, 150, 0.12, 0.08, 0.015, 0.005);
     this.noise(0.22, 0.06, 'lowpass', 420, 0.7, 0.02, 0.01);
   }
 
   clicks(): void {
     if (!this.ctx) return;
-    // Echolocation: 3-5 filtered-noise ticks with tightening intervals.
+    // Nure-onna rattle: 3-5 dry wooden ticks with tightening intervals.
     const count = 3 + Math.floor(Math.random() * 3);
     let when = 0;
     let gap = 0.16 + Math.random() * 0.05;
     for (let i = 0; i < count; i++) {
       const at = when + Math.random() * 0.012;
-      this.noise(0.03, 0.26 - i * 0.02, 'bandpass', 2000 + Math.random() * 1500, 2.6, at, 0.001);
-      this.noise(0.016, 0.12, 'highpass', 4300 + Math.random() * 800, 0.7, at, 0.001);
+      this.noise(0.028, 0.22 - i * 0.02, 'bandpass', 2300 + Math.random() * 1400, 2.4, at, 0.001);
+      this.tone('triangle', 1500 + Math.random() * 500, 1000, 0.03, 0.045, at, 0.001);
       when += gap;
       gap *= 0.68;
     }
@@ -287,104 +449,108 @@ export class AudioEngine {
 
   echoPing(): void {
     if (!this.ctx) return;
-    // Soft sonar ping paired with the echolocation ring.
-    this.tone('sine', 1180, 860, 0.34, 0.12, 0, 0.01);
-    this.tone('sine', 2360, 1720, 0.22, 0.04, 0, 0.01);
-    this.noise(0.18, 0.03, 'bandpass', 1300, 4, 0.005, 0.02);
+    // Wind chime shimmer paired with the echolocation ring.
+    this.chime(1180, 0, 0.07, 0.85);
+    this.noise(0.18, 0.025, 'bandpass', 1300, 4, 0.005, 0.02);
   }
 
   zap(): void {
     if (!this.ctx) return;
-    this.noise(0.13, 0.34, 'lowpass', 780, 0.9);
-    this.noise(0.1, 0.22, 'bandpass', 1400, 1.6, 0.01);
-    this.tone('sine', 130, 50, 0.13, 0.34, 0, 0.004);
-    this.tone('sawtooth', 88, 42, 0.09, 0.1);
+    // Brush strike: ink slash whoosh with a low thud.
+    this.noise(0.14, 0.32, 'bandpass', 900, 0.9, 0, 0.004);
+    this.noise(0.08, 0.18, 'highpass', 2400, 0.8, 0.01);
+    this.tone('sine', 140, 56, 0.12, 0.28, 0, 0.004);
+    this.pluck(130, 0, 0.12, 0.12, 0.8);
   }
 
   screech(): void {
     if (!this.ctx) return;
-    // Runner charge/grab scream: zap/waveStart building blocks with pitch jitter.
+    // Lantern yokai rattle: papery flutter and a hollow squeak.
     const p = 0.8 + Math.random() * 0.45;
-    this.noise(0.28, 0.3, 'lowpass', 900 * p, 0.9);
-    this.noise(0.22, 0.24, 'bandpass', 1600 * p, 1.7, 0.01);
-    this.tone('sawtooth', 420 * p, 150 * p, 0.32, 0.22, 0, 0.008);
-    this.tone('sawtooth', 640 * p, 270 * p, 0.2, 0.1, 0.03, 0.012);
-    this.tone('triangle', 280 * p, 760 * p, 0.18, 0.12, 0.02, 0.01);
-    this.tone('sine', 110 * p, 46 * p, 0.3, 0.24, 0, 0.006);
+    this.noise(0.24, 0.24, 'bandpass', 1150 * p, 1.3);
+    this.noise(0.18, 0.18, 'bandpass', 2100 * p, 2.2, 0.01);
+    this.tone('triangle', 520 * p, 240 * p, 0.24, 0.14, 0, 0.01);
+    this.tone('sine', 110 * p, 52 * p, 0.28, 0.22, 0, 0.006);
   }
 
   hurt(): void {
     if (!this.ctx) return;
-    this.noise(0.22, 0.32, 'lowpass', 520, 0.8);
-    this.tone('sine', 130, 58, 0.24, 0.38);
-    this.tone('sawtooth', 180, 80, 0.16, 0.12);
+    this.noise(0.22, 0.3, 'lowpass', 520, 0.8);
+    this.tone('sine', 140, 60, 0.22, 0.34);
+    this.tone('triangle', 210, 90, 0.14, 0.1);
   }
 
   pickup(power = false): void {
     if (!this.ctx) return;
     if (power) {
-      this.tone('triangle', 440, 660, 0.1, 0.16);
-      this.tone('triangle', 660, 990, 0.1, 0.16, 0.06);
-      this.tone('sine', 990, 1480, 0.18, 0.16, 0.12);
-      this.noise(0.25, 0.08, 'highpass', 3200, 1.2, 0.02, 0.08);
+      // Fury charm: bright ascending chimes over a koto pluck.
+      this.pluck(440, 0, 0.1, 0.35, 1.6);
+      this.chime(698.46, 0, 0.09, 0.7);
+      this.chime(880, 0.055, 0.09, 0.8);
+      this.chime(1396.91, 0.11, 0.09, 1.0);
+      this.noise(0.25, 0.06, 'highpass', 3200, 1.2, 0.02, 0.08);
       return;
     }
-    this.tone('sine', 660, 990, 0.09, 0.16);
-    this.tone('sine', 990, 1480, 0.12, 0.14, 0.07);
+    // Medicine charm: gentle two-note wind chime.
+    this.pluck(440, 0, 0.07, 0.24, 1.4);
+    this.chime(880, 0, 0.08, 0.6);
+    this.chime(1174.66, 0.07, 0.07, 0.8);
   }
 
   dash(): void {
     if (!this.ctx) return;
-    this.noise(0.2, 0.26, 'bandpass', 1100, 1.1, 0, 0.01);
-    this.noise(0.12, 0.14, 'highpass', 2800, 0.8);
-    this.tone('sine', 320, 920, 0.16, 0.12);
+    // Flurry of paper and wind.
+    this.noise(0.2, 0.24, 'bandpass', 1100, 1.0, 0, 0.012);
+    this.noise(0.12, 0.12, 'highpass', 2600, 0.8);
+    this.tone('sine', 300, 760, 0.15, 0.08);
   }
 
   jump(): void {
-    this.noise(0.12, 0.07, 'bandpass', 600, 0.8);
-    this.tone('sine', 180, 260, 0.1, 0.05);
+    this.noise(0.12, 0.06, 'bandpass', 650, 0.8);
+    this.tone('sine', 170, 240, 0.1, 0.04);
   }
 
   land(): void {
-    this.noise(0.16, 0.2, 'lowpass', 260, 0.7);
-    this.tone('sine', 90, 46, 0.16, 0.2);
+    // Soft taiko thump on packed earth.
+    this.noise(0.16, 0.18, 'lowpass', 260, 0.7);
+    this.tone('sine', 96, 48, 0.15, 0.18);
   }
 
   footstep(sprint: boolean): void {
     if (!this.ctx) return;
-    this.noise(0.055, sprint ? 0.085 : 0.055, 'lowpass', 340 + Math.random() * 100, 0.9);
-    this.tone('sine', 74, 48, 0.055, 0.045);
+    this.noise(0.055, sprint ? 0.08 : 0.05, 'lowpass', 320 + Math.random() * 120, 0.9);
+    this.tone('sine', 72, 46, 0.055, 0.04);
   }
 
-  /** Quiet per-kind gait shuffle for infected; brute stomps keep land() + host shake. */
+  /** Quiet per-kind gait cue for yokai; oni stomps keep land() + host shake. */
   enemyStep(kind: EnemyKind): void {
     if (!this.ctx) return;
     switch (kind) {
       case 'shambler':
-        // runner: quick, light bare-foot tick
-        this.noise(0.04, 0.045, 'bandpass', 820 + Math.random() * 260, 1.3);
-        this.tone('triangle', 150 + Math.random() * 30, 90, 0.05, 0.03);
+        // lantern yokai: paper-and-wood rattle tick
+        this.noise(0.045, 0.04, 'bandpass', 920 + Math.random() * 280, 1.4);
+        this.tone('triangle', 150 + Math.random() * 30, 90, 0.05, 0.028);
         break;
       case 'spitter':
-        // clicker: dry scuttling shuffle
-        this.noise(0.055, 0.04, 'bandpass', 620 + Math.random() * 240, 1.8);
-        this.noise(0.03, 0.02, 'highpass', 2400 + Math.random() * 600, 0.8, 0.012);
+        // nure-onna: wet slithering shuffle
+        this.noise(0.07, 0.038, 'bandpass', 620 + Math.random() * 240, 1.8);
+        this.noise(0.03, 0.018, 'highpass', 2400 + Math.random() * 600, 0.8, 0.012);
         break;
       case 'bloater':
-        // bloater: heavy wet drag and thud
-        this.noise(0.15, 0.075, 'lowpass', 150 + Math.random() * 40, 0.8);
-        this.noise(0.11, 0.03, 'bandpass', 330 + Math.random() * 130, 1.6, 0.015);
-        this.tone('sine', 68, 36, 0.14, 0.085);
+        // bake-danuki: soft belly-drum thud
+        this.tone('sine', 74, 40, 0.12, 0.075);
+        this.noise(0.09, 0.05, 'lowpass', 190 + Math.random() * 30, 0.8);
+        this.noise(0.08, 0.022, 'bandpass', 420 + Math.random() * 120, 1.6, 0.015);
         break;
       case 'crawler':
-        // stalker: rapid soft claw scuttle
+        // tsuchigumo: rapid claw skitter
         this.noise(0.028, 0.035, 'bandpass', 1500 + Math.random() * 700, 2.4);
         this.noise(0.02, 0.018, 'lowpass', 300, 1.0, 0.006);
         break;
       case 'screamer':
-        // shambler: soft dry scrape
-        this.noise(0.085, 0.032, 'bandpass', 1150 + Math.random() * 450, 1.1);
-        this.tone('triangle', 110, 78, 0.07, 0.018);
+        // karasu-tengu: dry wing flutter
+        this.noise(0.075, 0.03, 'bandpass', 1150 + Math.random() * 450, 1.1);
+        this.tone('triangle', 110, 78, 0.06, 0.016);
         break;
       case 'brute':
         this.land();
@@ -394,24 +560,28 @@ export class AudioEngine {
 
   spawnPortal(): void {
     if (!this.ctx) return;
-    this.tone('sawtooth', 80, 40, 0.95, 0.22, 0, 0.09);
-    this.tone('sine', 60, 32, 1.0, 0.24, 0.04, 0.12);
-    this.tone('triangle', 160, 78, 0.6, 0.05, 0.12, 0.12);
-    this.noise(0.95, 0.26, 'lowpass', 320, 0.8, 0, 0.2);
-    this.noise(0.7, 0.12, 'bandpass', 620, 1.6, 0.05, 0.2);
+    // Distant taiko roll, low pluck and a rising wind swell.
+    this.taiko(0, 0.18, 58);
+    this.taiko(0.17, 0.22, 54);
+    this.pluck(73.42, 0.05, 0.18, 0.7, 0.6);
+    this.noise(0.95, 0.2, 'bandpass', 520, 0.9, 0, 0.22);
+    this.noise(0.7, 0.1, 'bandpass', 1100, 1.4, 0.05, 0.2);
   }
 
   uiClick(): void {
-    this.tone('triangle', 900, 1350, 0.06, 0.08);
+    // Woodblock clack.
+    this.noise(0.02, 0.1, 'bandpass', 1800, 2.5);
+    this.tone('triangle', 620, 520, 0.045, 0.085);
+    this.tone('sine', 1040, 1040, 0.022, 0.025);
   }
 
   waveStart(): void {
     if (!this.ctx) return;
-    // Dissonant low alarm with a rising scrape.
-    this.tone('sawtooth', 55, 41.2, 1.3, 0.2, 0, 0.08);
-    this.tone('sawtooth', 82.4, 87.3, 1.1, 0.1, 0.05, 0.12);
-    this.tone('sine', 43.65, 32.7, 1.5, 0.32, 0, 0.05);
-    this.noise(1.1, 0.1, 'bandpass', 1900, 1.2, 0.05, 0.18);
+    // Shrine bell over a soft taiko lead-in.
+    this.gong(146.83, 0, 0.24, 2.1);
+    this.gong(220, 0.06, 0.13, 1.5);
+    this.taiko(0, 0.22, 56);
+    this.noise(1.0, 0.07, 'bandpass', 1400, 1.2, 0.05, 0.18);
   }
 
   heartbeat(intensity = 1): void {
@@ -483,10 +653,11 @@ export class AudioEngine {
 
   wheeze(): void {
     if (!this.ctx) return;
-    // Slow pulsed filtered noise for bloater/shambler moans, with a low undertone.
+    // Tanuki drum and breath puffs: slow pulsed filtered noise over a low undertone.
     const dur = 1.6 + Math.random() * 0.9;
     const pulses = 3 + Math.floor(Math.random() * 3);
     const step = dur / pulses;
+    this.taiko(0, 0.045, 68 + Math.random() * 12);
     for (let i = 0; i < pulses; i++) {
       const when = i * step + Math.random() * 0.04;
       const freq = 420 + Math.random() * 260;
@@ -530,21 +701,26 @@ export class AudioEngine {
 
   waveClear(): void {
     if (!this.ctx) return;
-    const notes = [293.66, 440, 587.33, 880];
-    notes.forEach((f, i) => this.tone('triangle', f, f, 0.34, 0.11, i * 0.085, 0.015));
-    this.tone('sine', 146.8, 146.8, 0.8, 0.12, 0, 0.06);
+    // Koto arpeggio climbing the hirajoshi scale, closed by a wind chime.
+    const notes = [293.66, 329.63, 440, 587.33];
+    notes.forEach((f, i) => this.pluck(f, i * 0.09, 0.13, 0.65, 1.5));
+    this.pluck(146.83, 0, 0.11, 0.9, 0.8);
+    this.chime(1174.66, 0.32, 0.06, 0.95);
   }
 
   end(win: boolean): void {
     if (!this.ctx) return;
     if (win) {
-      const notes = [220, 329.63, 440, 659.25, 880];
-      notes.forEach((f, i) => this.tone('triangle', f, f, 0.9, 0.12, i * 0.13, 0.03));
-      this.tone('sine', 110, 110, 1.8, 0.2, 0, 0.1);
+      const notes = [293.66, 329.63, 440, 587.33, 880];
+      notes.forEach((f, i) => this.pluck(f, i * 0.13, 0.13, 0.95, 1.6));
+      this.pluck(146.83, 0, 0.12, 1.4, 0.8);
+      this.gong(146.83, 0, 0.17, 2.3);
+      this.chime(1174.66, 0.55, 0.06, 1.5);
     } else {
-      this.tone('sawtooth', 220, 55, 1.4, 0.16, 0, 0.03);
-      this.tone('sine', 110, 38, 1.6, 0.3, 0, 0.03);
-      this.noise(1.0, 0.18, 'lowpass', 500, 0.5, 0.05);
+      this.gong(73.42, 0, 0.26, 2.4);
+      this.pluck(146.83, 0.1, 0.14, 1.2, 0.7);
+      this.pluck(110, 0.55, 0.11, 1.3, 0.6);
+      this.noise(1.8, 0.14, 'lowpass', 420, 0.5, 0.05, 0.2);
     }
   }
 
@@ -555,7 +731,7 @@ export class AudioEngine {
     this.musicStarted = true;
     const ctx = this.ctx;
 
-    // Long cold echo for distant bells and voices.
+    // Long warm echo for koto notes and distant wind chimes.
     const delay = ctx.createDelay(1.4);
     delay.delayTime.value = 0.46;
     const fb = ctx.createGain();
@@ -568,36 +744,37 @@ export class AudioEngine {
     wet.connect(this.musicBus);
     this.delaySend = delay;
 
-    // Dissonant low drone cluster (F1/F#1 beat, A1, D2, F2 tritone).
+    // Gentle D/A triangle drone with a slow filter sweep.
     const droneFilter = ctx.createBiquadFilter();
     droneFilter.type = 'lowpass';
-    droneFilter.frequency.value = 190;
-    droneFilter.Q.value = 2.0;
+    droneFilter.frequency.value = 210;
+    droneFilter.Q.value = 0.9;
     const droneGain = ctx.createGain();
     droneGain.gain.value = 0.0001;
-    droneGain.gain.linearRampToValueAtTime(0.19, ctx.currentTime + 6.0);
+    droneGain.gain.linearRampToValueAtTime(0.075, ctx.currentTime + 6.0);
     droneFilter.connect(droneGain);
     droneGain.connect(this.musicBus);
-    const droneNotes = [36.71, 38.89, 55.0, 73.42, 87.31];
-    droneNotes.forEach((freq, i) => {
-      for (const detune of [-9, 9]) {
+    const droneNotes: Array<[number, number]> = [
+      [73.42, 1],
+      [110.0, 0.65],
+    ];
+    for (const [freq, amp] of droneNotes) {
+      for (const detune of [-5, 5]) {
         const osc = ctx.createOscillator();
-        osc.type = i < 2 ? 'sawtooth' : 'triangle';
+        osc.type = 'triangle';
         osc.frequency.value = freq;
         osc.detune.value = detune;
         const g = ctx.createGain();
-        g.gain.value = i < 2 ? 0.2 : 0.11;
+        g.gain.value = amp * 0.4;
         osc.connect(g);
         g.connect(droneFilter);
         osc.start();
       }
-    });
-
-    // Slow filter sweep for movement.
+    }
     const lfo = ctx.createOscillator();
     lfo.frequency.value = 0.037;
     const lfoGain = ctx.createGain();
-    lfoGain.gain.value = 70;
+    lfoGain.gain.value = 55;
     lfo.connect(lfoGain);
     lfoGain.connect(droneFilter.frequency);
     lfo.start();
@@ -612,7 +789,7 @@ export class AudioEngine {
     windFilter.Q.value = 0.7;
     const windGain = ctx.createGain();
     windGain.gain.value = 0.0001;
-    windGain.gain.linearRampToValueAtTime(0.045, ctx.currentTime + 5.0);
+    windGain.gain.linearRampToValueAtTime(0.04, ctx.currentTime + 5.0);
     wind.connect(windFilter);
     windFilter.connect(windGain);
     windGain.connect(this.musicBus);
@@ -620,21 +797,10 @@ export class AudioEngine {
     const windLfo = ctx.createOscillator();
     windLfo.frequency.value = 0.058;
     const windLfoGain = ctx.createGain();
-    windLfoGain.gain.value = 210;
+    windLfoGain.gain.value = 190;
     windLfo.connect(windLfoGain);
     windLfoGain.connect(windFilter.frequency);
     windLfo.start();
-
-    // Sub pressure.
-    const subGain = ctx.createGain();
-    subGain.gain.value = 0.0001;
-    subGain.gain.linearRampToValueAtTime(0.2, ctx.currentTime + 3.5);
-    subGain.connect(this.musicBus);
-    const sub = ctx.createOscillator();
-    sub.type = 'sine';
-    sub.frequency.value = 32.7;
-    sub.connect(subGain);
-    sub.start();
 
     this.nextStepTime = ctx.currentTime + 0.2;
     this.musicTimer = window.setInterval(() => this.scheduleMusic(), 70);
@@ -644,60 +810,64 @@ export class AudioEngine {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const stepDur = 0.36;
-    const thudPattern = [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0];
-    const bellPattern: Array<number | null> = [
-      null, null, 587.33, null, null, null, null, null,
-      null, 622.25, null, null, null, null, 466.16, null,
-      null, null, null, null, 698.46, null, null, null,
-      null, 554.37, null, null, null, null, null, 783.99,
+    // D hirajoshi: D E F A Bb across three octaves.
+    const kotoA: Array<number | null> = [
+      293.66, null, 329.63, 440, null, null, 349.23, null,
+      293.66, null, 329.63, null, 220, null, 174.61, null,
+      293.66, null, 440, 466.16, null, null, 349.23, null,
+      329.63, null, 293.66, null, 220, null, 146.83, null,
     ];
+    const kotoB: Array<number | null> = [
+      440, null, 466.16, null, 587.33, null, 466.16, null,
+      349.23, null, 329.63, null, 293.66, null, null, 220,
+      293.66, null, 329.63, null, 349.23, null, 466.16, null,
+      440, null, 349.23, null, 329.63, null, 293.66, null,
+    ];
+    const taikoPattern = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+    const shamisenPattern = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+    const shamisenNotes = [146.83, 164.81, 174.61];
 
     // Schedule a little ahead of the audio clock.
     while (this.nextStepTime < ctx.currentTime + 0.22) {
       const t = this.nextStepTime;
       const s = this.step;
       const pos = s % 64;
+      const bar = s % 16;
       const when = Math.max(0, t - ctx.currentTime);
 
-      if (thudPattern[s % 16]) {
-        const freq = 34 + (Math.floor(s / 16) % 3) * 2.4;
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq * 1.5, t);
-        osc.frequency.exponentialRampToValueAtTime(freq, t + 0.5);
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.linearRampToValueAtTime(0.16, t + 0.03);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
-        osc.connect(g);
-        g.connect(this.musicBus);
-        osc.start(t);
-        osc.stop(t + 0.85);
-        this.noise(0.4, 0.05, 'lowpass', 70, 0.6, when, 0.02);
+      // Taiko pulse.
+      if (taikoPattern[bar]) {
+        const pitch = 58 + (Math.floor(s / 16) % 3) * 3;
+        const gain = bar === 0 ? 0.13 : 0.095;
+        this.taiko(when, gain, pitch, this.musicBus);
       }
 
-      const bell = bellPattern[s % 32] ?? null;
-      if (bell) {
-        const octave = Math.random() < 0.12 ? 0.5 : 1;
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.value = bell * octave;
-        osc.detune.value = (Math.random() - 0.5) * 35;
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.linearRampToValueAtTime(0.055, t + 0.012);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
-        osc.connect(g);
-        g.connect(this.musicBus);
-        if (this.delaySend) g.connect(this.delaySend);
-        osc.start(t);
-        osc.stop(t + 1.7);
+      // Koto melody, alternating two 32-step phrases.
+      const koto = pos < 32 ? kotoA[pos] : kotoB[pos - 32];
+      if (koto) {
+        this.pluck(koto, when, 0.085, 0.72, 1.4, this.musicBus, true);
       }
 
-      // Distant low growls, whispers and moans drifting in the mix.
+      // Sparse low shamisen plucks, dry.
+      if (shamisenPattern[bar]) {
+        const note = shamisenNotes[Math.floor(s / 16) % shamisenNotes.length];
+        this.pluck(note, when, 0.1, 0.34, 1.2, this.musicBus, false);
+      }
+
+      // Breathy shakuhachi swells every 32 and 48 steps.
+      if (pos === 8) this.shakuhachi(293.66, 3.0, 0.05, when, this.musicBus);
+      else if (pos === 40) this.shakuhachi(220, 3.2, 0.05, when, this.musicBus);
+      else if (s % 48 === 28) this.shakuhachi(329.63, 2.4, 0.04, when, this.musicBus);
+
+      // Distant wind chimes with echo.
+      if (pos === 14 && Math.random() < 0.5) this.chime(1174.66, when, 0.04, 1.2, this.musicBus, true);
+      if (pos === 46 && Math.random() < 0.5) this.chime(1396.91, when, 0.035, 1.2, this.musicBus, true);
+
+      // Low wind, distant gong, whispers and moans drifting in the mix.
       if (pos === 30 || pos === 58) {
-        this.noise(2.6, 0.15, 'lowpass', 95, 0.6, when, 0.8);
-        this.tone('sine', 41, 27, 2.4, 0.11, when, 0.7);
+        this.noise(2.6, 0.13, 'lowpass', 110, 0.6, when, 0.8, this.musicBus);
+        this.tone('sine', 55, 36, 2.4, 0.075, when, 0.7, this.musicBus);
+        if (pos === 58) this.gong(110, when, 0.05, 2.6, this.musicBus);
       }
       if ((pos === 15 || pos === 47) && Math.random() < 0.45) this.whisper();
       if (pos === 40 && Math.random() < 0.3) this.moan(Math.random() < 0.25);
