@@ -2223,7 +2223,7 @@ export class Game {
 
     if (this.waveActive) {
       const waveNow = getWave(this.waveIndex, this.endless);
-      // horde surge: once per wave when remaining infected cross ~60%
+      // horde surge: once per wave when remaining yokai cross ~60%
       if (waveNow && !this.hordeTriggered && waveNow.horde > 0) {
         const remaining = this.enemies.activeCount + this.toSpawn.length;
         if (this.waveTotal > 0 && remaining <= this.waveTotal * 0.6) {
@@ -2676,7 +2676,7 @@ export class Game {
       el.crosshair.style.setProperty('--gap', `${gap}px`);
     }
 
-    // open-world objectives, minimap, infected
+    // open-world objectives, minimap, yokai
     this.updateOpenWorldHud();
     this.drawMinimap(dt);
     const enemyShown = this.enemies.activeCount + this.toSpawn.length;
@@ -2827,7 +2827,7 @@ export class Game {
           this.updateHud(dt);
           this.updatePerf(rawDt);
 
-          // dread climbs with nearby infected, the Rat King, and low health
+          // dread climbs with nearby yokai, the Shuten-oni, and low health
           let nearest = 999;
           for (const e of this.enemies.enemies) {
             if (e.state === 'dying') continue;

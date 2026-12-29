@@ -337,7 +337,7 @@ function at(x: number, y: number, z: number, ry = 0): THREE.Matrix4 {
 }
 
 /** Windmill tower body (static). Sails are built separately so they can spin. */
-const WINDMILL = { x: -43.4, z: -58.6, hubY: 8.8, yaw: Math.PI / 4, axleZ: 1.9 };
+const WINDMILL = { x: -43.4, z: -58.6, hubY: 8.8, yaw: -Math.PI / 4, axleZ: 1.9 };
 function addWindmillTower(ctx: GeoCtx): void {
   sub(ctx, at(WINDMILL.x, 0, WINDMILL.z, WINDMILL.yaw), (c) => {
     cyl(c, 2.55, 2.85, 0.8, 0, 0.4, 0, STONE, { seg: 8, ry: Math.PI / 8 });
