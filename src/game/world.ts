@@ -4,8 +4,10 @@ import { createBuildings } from './buildings';
 import {
   BLOCK_CENTERS,
   BLOCK_HALF,
+  BUILDINGS,
   GATE_PILLAR_X,
   GATE_Z,
+  isInsideVillageField,
   LAMP_POSTS,
   SIGN_POSTS,
   VILLAGE_FENCES,
@@ -18,11 +20,13 @@ import { DISTRICTS, WORLD, type BeaconState, type QualitySettings } from './cons
 import { createHorizon } from './horizon';
 import { createLandmarks } from './landmarks';
 import { buildShrub, buildTree, villageTreeKind } from './foliage';
-import { TERRAIN, terrainBiome, terrainHeight, terrainNormal } from './terrain';
+import { grassDensity, TERRAIN, terrainBiome, terrainHeight, terrainNormal } from './terrain';
 import {
   createCreepTexture,
+  createCropAtlas,
   createEmblemTexture,
   createGlowTexture,
+  createGrassTexture,
   createSignTexture,
   createTerrainTextures,
 } from './textures';
@@ -438,6 +442,110 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     }
   }
 
+  // ------------------------------------------------------------------ 3D grass tufts (alpha-cutout crossed blade quads)
+  {
+    const grassTex = createGrassTexture();
+    disposables.push(grassTex);
+    const grassMat = track(createInkToonMaterial({ map: grassTex, side: THREE.DoubleSide }));
+    grassMat.alphaTest = 0.42;
+    // Crossed-quad tuft: three planes at 60 degrees, base at y = 0.
+    const tuftPos: number[] = [];
+    const tuftNor: number[] = [];
+    const tuftUv: number[] = [];
+    const tuftIdx: number[] = [];
+    const planes = 3;
+    const tw = 0.52;
+    const th = 0.44;
+    for (let p = 0; p < planes; p++) {
+      const a = (p / planes) * Math.PI;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const base = p * 4;
+      const corners: Array<[number, number]> = [
+        [-tw / 2, 0],
+        [tw / 2, 0],
+        [-tw / 2, th],
+        [tw / 2, th],
+      ];
+      for (const [cx2, cy2] of corners) {
+        tuftPos.push(cx2 * ca, cy2, cx2 * sa);
+        tuftNor.push(-sa * 0.3, 0.9, ca * 0.3);
+        tuftUv.push(cx2 / tw + 0.5, cy2 / th);
+      }
+      tuftIdx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+    }
+    const tuftGeo = new THREE.BufferGeometry();
+    tuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(tuftPos, 3));
+    tuftGeo.setAttribute('normal', new THREE.Float32BufferAttribute(tuftNor, 3));
+    tuftGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tuftUv, 2));
+    tuftGeo.setIndex(tuftIdx);
+    tuftGeo.normalizeNormals();
+    track(tuftGeo);
+
+    const grassRng = makeRng(0x9a55c0de);
+    const tufts: Array<{ x: number; y: number; z: number; rot: number; s: number; sy: number; shade: number }> = [];
+    const TARGET = 4000;
+    const half = WORLD.HALF - 2;
+    for (let tries = 0; tries < TARGET * 22 && tufts.length < TARGET; tries++) {
+      const x = (grassRng() - 0.5) * half * 2;
+      const z = (grassRng() - 0.5) * half * 2;
+      if (terrainBiome(x, z).grass < 0.58) continue;
+      // Keep grass out of farm beds and their edges.
+      if (isInsideVillageField(x, z, 0.25)) continue;
+      // Keep tufts out of buildings, the canal and the bridge deck.
+      let blocked = false;
+      for (const b of BUILDINGS) {
+        if (x > b.x - b.w / 2 - 0.5 && x < b.x + b.w / 2 + 0.5 && z > b.z - b.d / 2 - 0.5 && z < b.z + b.d / 2 + 0.5) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      if (x > -28.6 && x < -5.4 && z > 21.2 && z < 28.8) continue;
+      if (z > 20.5 && z < 26.2 && x > -20.2 && x < -13.8) continue;
+      // Uneven meadow: accept with a probability driven by local grass density so dense clumps
+      // fill in and sparse/bald patches stay nearly bare. Tufts also grow taller in lush spots.
+      const dens = grassDensity(x, z);
+      if (grassRng() > 0.05 + dens * 0.95) continue;
+      tufts.push({
+        x,
+        y: terrainHeight(x, z) - 0.02,
+        z,
+        rot: grassRng() * TAU,
+        s: (0.55 + dens * 0.72) * (0.78 + grassRng() * 0.45),
+        sy: (0.55 + dens * 0.82) * (0.82 + grassRng() * 0.42),
+        shade: (0.62 + dens * 0.36) * (0.9 + grassRng() * 0.2),
+      });
+    }
+    if (tufts.length) {
+      const mesh = new THREE.InstancedMesh(tuftGeo, grassMat, tufts.length);
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const up = new THREE.Vector3(0, 1, 0);
+      const p = new THREE.Vector3();
+      const scl = new THREE.Vector3();
+      const tint = new THREE.Color();
+      for (let i = 0; i < tufts.length; i++) {
+        const tf = tufts[i]!;
+        p.set(tf.x, tf.y, tf.z);
+        q.setFromAxisAngle(up, tf.rot);
+        scl.set(tf.s, tf.sy, tf.s);
+        m.compose(p, q, scl);
+        mesh.setMatrixAt(i, m);
+        // Night-cooled variation: slightly darker with a little green bias.
+        tint.setRGB(tf.shade * 0.92, tf.shade, tf.shade * 0.88);
+        mesh.setColorAt(i, tint);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      scene.add(mesh);
+      disposables.push(mesh);
+    }
+  }
+
   // ------------------------------------------------------------------ buildings + landmarks
   const buildings = createBuildings(scene);
   const landmarks = createLandmarks(scene);
@@ -677,40 +785,138 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       scene.add(mesh);
     }
 
-    const cropParts: THREE.BufferGeometry[] = [];
-    for (const f of VILLAGE_FIELDS) {
-      const c = Math.cos(f.rotY);
-      const s = Math.sin(f.rotY);
-      const rows = Math.max(3, Math.round(f.d / 0.9));
-      const cols = Math.max(4, Math.round(f.w / 0.75));
-      for (let r = 0; r < rows; r++) {
-        const lz = -f.d / 2 + ((r + 0.5) / rows) * f.d;
-        for (let k = 0; k < cols; k++) {
-          const lx = -f.w / 2 + ((k + 0.5) / cols) * f.w;
-          const wx = f.x + lx * c + lz * s;
-          const wz = f.z - lx * s + lz * c;
-          const gy = terrainHeight(wx, wz);
-          const t = new THREE.ConeGeometry(0.11, 0.42, 5);
-          t.translate(wx, gy + 0.21, wz);
-          const pal: RGB =
-            f.crop === 0 ? [0.2, 0.34, 0.12] : f.crop === 1 ? [0.55, 0.44, 0.14] : [0.14, 0.28, 0.17];
-          cropParts.push(paintGeo(t, pal));
+    // --- Tilled farm ridges + billboard crops (Minecraft-style fields)
+    {
+      const ridgeParts: THREE.BufferGeometry[] = [];
+      const cropParts: THREE.BufferGeometry[] = [];
+      const fieldRng = makeRng(0xf1e1d5);
+      const toWorld = (f: { x: number; z: number; rotY: number }, lx: number, lz: number): [number, number] => {
+        const c = Math.cos(f.rotY);
+        const s = Math.sin(f.rotY);
+        return [f.x + lx * c + lz * s, f.z - lx * s + lz * c];
+      };
+      // Ridge cross-section across local z: [offset/halfW, height factor, shade factor].
+      const PROFILE: ReadonlyArray<readonly [number, number, number]> = [
+        [-1.0, -0.04, 0.5],
+        [-0.6, 1.0, 0.78],
+        [0.6, 1.0, 1.0],
+        [1.0, -0.04, 0.55],
+      ];
+      for (const f of VILLAGE_FIELDS) {
+        const rows = Math.max(4, Math.round(f.d / 0.62));
+        const rowD = f.d / rows;
+        const halfW = rowD * 0.34;
+        const segs = Math.max(2, Math.round(f.w / 1.1));
+        // Raised soil ridges along local x, flush on the terrain with dark damp sides and a lit top.
+        for (let r = 0; r < rows; r++) {
+          const lz = -f.d / 2 + (r + 0.5) * rowD;
+          const h = 0.1 + fieldRng() * 0.04;
+          const tone = 0.85 + fieldRng() * 0.3;
+          const topC: RGB = [0.14 * tone, 0.082 * tone, 0.032 * tone];
+          const sideC: RGB = [0.05, 0.027, 0.011];
+          const pos: number[] = [];
+          const col: number[] = [];
+          const uv: number[] = [];
+          const idx: number[] = [];
+          for (let k = 0; k <= segs; k++) {
+            const lx = -f.w / 2 + (k / segs) * f.w;
+            // Ragged ends: trim the first and last segment a little.
+            const lxAdj = k === 0 ? lx + 0.06 : k === segs ? lx - 0.06 : lx;
+            for (let p = 0; p < PROFILE.length; p++) {
+              const [vv, hh, shade] = PROFILE[p]!;
+              const [wx, wz] = toWorld(f, lxAdj, lz + vv * halfW);
+              const gy = terrainHeight(wx, wz);
+              const c = hh > 0 ? topC : sideC;
+              pos.push(wx, gy + hh * h + (hh > 0 ? 0.015 : 0), wz);
+              col.push(c[0] * shade, c[1] * shade, c[2] * shade);
+              uv.push(k / segs, p / (PROFILE.length - 1));
+            }
+          }
+          const stride = PROFILE.length;
+          for (let k = 0; k < segs; k++) {
+            for (let p = 0; p < stride - 1; p++) {
+              const a0 = k * stride + p;
+              const b0 = a0 + 1;
+              const a1 = a0 + stride;
+              const b1 = a1 + 1;
+              idx.push(a0, b0, a1, b0, b1, a1);
+            }
+          }
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+          g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+          g.setIndex(idx);
+          g.computeVertexNormals();
+          ridgeParts.push(g);
+        }
+        // Crops planted along the ridges: two crossed billboard quads per plant, UVs into one atlas column.
+        const cols = Math.max(4, Math.round(f.w / 0.45));
+        const crop = clamp(f.crop, 0, 2);
+        const u0 = crop / 3;
+        const u1 = (crop + 1) / 3;
+        const baseH = crop === 1 ? 0.5 : crop === 0 ? 0.32 : 0.4;
+        const baseW = crop === 1 ? 0.36 : 0.42;
+        for (let r = 0; r < rows; r++) {
+          const lz = -f.d / 2 + (r + 0.5) * rowD;
+          for (let k = 0; k < cols; k++) {
+            const lx = -f.w / 2 + ((k + 0.5) / cols) * f.w + (fieldRng() - 0.5) * 0.18;
+            const lzJ = lz + (fieldRng() - 0.5) * 0.12;
+            const [wx, wz] = toWorld(f, lx, lzJ);
+            const gy = terrainHeight(wx, wz) + 0.06;
+            const young = fieldRng() < 0.22 ? 0.62 + fieldRng() * 0.2 : 1;
+            const ph = baseH * young * (0.86 + fieldRng() * 0.3);
+            const pw = baseW * (0.78 + fieldRng() * 0.35) * (0.7 + young * 0.3);
+            const rot = fieldRng() * Math.PI;
+            const pos: number[] = [];
+            const nor: number[] = [];
+            const uvA: number[] = [];
+            const idx: number[] = [];
+            for (let q = 0; q < 2; q++) {
+              const ang = rot + q * (Math.PI / 2);
+              const dx = Math.cos(ang) * pw * 0.5;
+              const dz = Math.sin(ang) * pw * 0.5;
+              const nx = -Math.sin(ang) * 0.6;
+              const nz = Math.cos(ang) * 0.6;
+              const b = q * 4;
+              pos.push(wx - dx, gy, wz - dz, wx + dx, gy, wz + dz, wx - dx, gy + ph, wz - dz, wx + dx, gy + ph, wz + dz);
+              for (let t = 0; t < 4; t++) nor.push(nx, 0.8, nz);
+              uvA.push(u0, 0, u1, 0, u0, 1, u1, 1);
+              idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+            }
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+            g.setAttribute('uv', new THREE.Float32BufferAttribute(uvA, 2));
+            g.setIndex(idx);
+            cropParts.push(g);
+          }
         }
       }
-    }
-    if (cropParts.length) {
-      const merged = mergeGeometries(cropParts, false)!;
-      for (const g of cropParts) g.dispose();
-      const mesh = new THREE.Mesh(track(merged), track(createInkToonMaterial({ vertexColors: true })));
-      mesh.receiveShadow = true;
-      scene.add(mesh);
+      if (ridgeParts.length) {
+        const merged = mergeGeometries(ridgeParts, false)!;
+        for (const g of ridgeParts) g.dispose();
+        const mesh = new THREE.Mesh(track(merged), track(createInkToonMaterial({ vertexColors: true })));
+        mesh.receiveShadow = true;
+        scene.add(mesh);
+      }
+      if (cropParts.length) {
+        const atlas = createCropAtlas();
+        disposables.push(atlas);
+        const merged = mergeGeometries(cropParts, false)!;
+        for (const g of cropParts) g.dispose();
+        const mat = track(createInkToonMaterial({ map: atlas, side: THREE.DoubleSide }));
+        mat.alphaTest = 0.42;
+        const mesh = new THREE.Mesh(track(merged), mat);
+        mesh.receiveShadow = true;
+        mesh.castShadow = false;
+        scene.add(mesh);
+      }
     }
 
     // Ground light pools under lamps, gates, cartouches and market stalls.
     addGlowQuad(-58.6, -9.4, 3.6);
     addGlowQuad(-43.4, -9.4, 3.6);
-    addGlowQuad(-51, -8.2, 4.2);
-    addGlowQuad(-43.4, -43.4, 4.2);
     addGlowQuad(17, 9.8, 4.6);
     if (lampGlowQuads.length) {
       const glowGeo = track(mergeGeometries(lampGlowQuads, false)!);

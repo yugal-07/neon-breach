@@ -381,3 +381,16 @@ export function terrainBiome(x: number, z: number): TerrainBiome {
   if (sum <= 1e-6) return { grass: 1, earth: 0, stone: 0, field: 0 };
   return { grass: wG / sum, earth: wE / sum, stone: wS / sum, field: wF / sum };
 }
+
+/**
+ * Uneven meadow density in [0, 1]: broad patches + medium clumps + fine grain,
+ * remapped so some spots are nearly bald (~0.05) and others are lush (~1).
+ * Pure deterministic math (no Math.random).
+ */
+export function grassDensity(x: number, z: number): number {
+  const broad = vnoise(x / 21 + 7.3, z / 21 - 3.1);
+  const medium = vnoise(x / 6.2 - 11.4, z / 6.2 + 5.7);
+  const fine = vnoise(x / 2.6 + 3.3, z / 2.6 + 9.1);
+  const n = broad * 0.58 + medium * 0.3 + fine * 0.12;
+  return smoothstep(0.3, 0.72, n);
+}

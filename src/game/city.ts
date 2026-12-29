@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DISTRICTS, WORLD } from './constants';
-import { LANDMARK_OBSTACLES } from './landmarks';
+import { LANDMARK_OBSTACLES, HILLS } from './landmarks';
 import { terrainHeight } from './terrain';
 import { clamp, makeRng, TAU } from './utils';
 
@@ -318,7 +318,7 @@ const baseObstacles: CityObstacle[] = (() => {
 })();
 
 /** Base collision test used while placing village props (building + static obstacle circles). */
-function propSpotFree(x: number, z: number, r: number, extra: CityObstacle[]): boolean {
+function propSpotFree(x: number, z: number, r: number, extra: CityObstacle[], fieldKeepouts: CityObstacle[] = []): boolean {
   if (Math.abs(x) > WORLD.HALF - 1.5 || Math.abs(z) > WORLD.HALF - 1.5) return false;
   if (laneDist(x, z) < 5.8 + r) return false;
   if (nearDistrict(x, z, 9.5)) return false;
@@ -345,6 +345,12 @@ function propSpotFree(x: number, z: number, r: number, extra: CityObstacle[]): b
     const rr = o.r + r + 0.7;
     if (dx * dx + dz * dz < rr * rr) return false;
   }
+  for (const o of fieldKeepouts) {
+    const dx = x - o.x;
+    const dz = z - o.z;
+    const rr = o.r + r + 0.8;
+    if (dx * dx + dz * dz < rr * rr) return false;
+  }
   return true;
 }
 
@@ -352,6 +358,9 @@ function propSpotFree(x: number, z: number, r: number, extra: CityObstacle[]): b
 const villageLayout = (() => {
   const rng = makeRng(0x71a9e);
   const extra: CityObstacle[] = [];
+  const fieldKeepouts: CityObstacle[] = [];
+  // Keep farms away from flower hills.
+  for (const [hx, hz, hr] of HILLS) fieldKeepouts.push({ x: hx, z: hz, r: hr });
   const pines: VillagePine[] = [];
   const shrubs: VillageShrub[] = [];
   const fences: VillageFence[] = [];
@@ -361,7 +370,7 @@ const villageLayout = (() => {
     for (let i = 0; i < maxTries; i++) {
       const x = (rng() * 2 - 1) * (WORLD.HALF - 3);
       const z = (rng() * 2 - 1) * (WORLD.HALF - 3);
-      if (propSpotFree(x, z, r, extra)) return [x, z];
+      if (propSpotFree(x, z, r, extra, fieldKeepouts)) return [x, z];
     }
     return null;
   };
@@ -374,7 +383,7 @@ const villageLayout = (() => {
     const spot = sample(r, 360);
     if (!spot) continue;
     fields.push({ x: spot[0], z: spot[1], w, d, rotY, crop: Math.floor(rng() * 3) });
-    extra.push({ x: spot[0], z: spot[1], r: Math.min(w, d) * 0.42 });
+    fieldKeepouts.push({ x: spot[0], z: spot[1], r: Math.min(w, d) * 0.42 });
   }
   for (let i = 0; i < 15; i++) {
     const rotY = Math.floor(rng() * 4) * (Math.PI / 2);
@@ -385,7 +394,7 @@ const villageLayout = (() => {
     const s = Math.sin(rotY);
     let ok = true;
     for (const u of [-0.5, 0, 0.5]) {
-      if (!propSpotFree(spot[0] + u * len * c, spot[1] - u * len * s, 0.3, extra)) {
+      if (!propSpotFree(spot[0] + u * len * c, spot[1] - u * len * s, 0.3, extra, fieldKeepouts)) {
         ok = false;
         break;
       }
@@ -408,13 +417,27 @@ const villageLayout = (() => {
     if (!spot) continue;
     shrubs.push({ x: spot[0], z: spot[1], s: 0.75 + rng() * 0.65, seed: 300 + i });
   }
-  return { extra, pines, shrubs, fences, fields };
+  return { extra, fieldKeepouts, pines, shrubs, fences, fields };
 })();
 
 export const VILLAGE_PINES = villageLayout.pines;
 export const VILLAGE_SHRUBS = villageLayout.shrubs;
 export const VILLAGE_FENCES = villageLayout.fences;
 export const VILLAGE_FIELDS = villageLayout.fields;
+
+/** True when (x, z) lies inside any village field rectangle (inverse-rotated, optional margin). */
+export function isInsideVillageField(x: number, z: number, margin = 0): boolean {
+  for (const f of VILLAGE_FIELDS) {
+    const dx = x - f.x;
+    const dz = z - f.z;
+    const c = Math.cos(f.rotY);
+    const s = Math.sin(f.rotY);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    if (Math.abs(lx) <= f.w / 2 + margin && Math.abs(lz) <= f.d / 2 + margin) return true;
+  }
+  return false;
+}
 
 /** Solid street furniture + village props: lamp poles, gate pillars, landmarks, pines/fences. */
 export const STATIC_OBSTACLES: CityObstacle[] = [...baseObstacles, ...villageLayout.extra];

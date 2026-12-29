@@ -32,9 +32,9 @@ const OLIVE: RGB = [0.11, 0.2, 0.05];
 const ROSE: RGB = [0.58, 0.22, 0.25];
 const BRICK_DARK: RGB = [0.3, 0.06, 0.035];
 // Abandoned-city decay palette: moss, sumi voids, weathered wood, paper-shard glints.
-const MOSS: RGB = [0.16, 0.28, 0.07];
-const MOSS_DARK: RGB = [0.06, 0.12, 0.03];
-const MOSS_LIGHT: RGB = [0.36, 0.44, 0.16];
+const MOSS: RGB = [0.063, 0.122, 0.022]; // ~#476228
+const MOSS_DARK: RGB = [0.02, 0.042, 0.011]; // ~#253A1A
+const MOSS_LIGHT: RGB = [0.2, 0.32, 0.05]; // ~#7C993C
 const VOID: RGB = [0.012, 0.012, 0.012];
 const WOOD: RGB = [0.38, 0.22, 0.1];
 const WOOD_DARK: RGB = [0.16, 0.08, 0.04];
@@ -1183,7 +1183,7 @@ function buildOffice(ctx: BuildCtx): void {
   addNoren(ctx, ff, 0, doorH + 0.05, 1.9, BLUE);
   addPaperLantern(ctx, ff, -1.35, doorH - 0.15, 0.24, { color: RUST });
   addPaperLantern(ctx, ff, 1.35, doorH - 0.15, 0.24, { color: RUST });
-  addSignBoard(ctx, ff, 0, doorH + 0.95, 1.7, 0.55);
+  addSignBoard(ctx, ff, 0, Math.min(doorH + 0.95, b.h - 0.6), 1.7, 0.55);
   addHipRoof(ctx, b.x, b.z, b.w, b.d, b.h, roofC, { over: 0.9, rise: clamp(Math.min(b.w, b.d) * 0.32, 1.1, 2.4) });
 }
 
@@ -1281,10 +1281,10 @@ function buildIndustrial(ctx: BuildCtx): void {
     brace.rotateZ(sx * 0.62);
     addFGeo(ctx, ff, brace, sx * (doorW / 2 + 0.9), 0.5 + bh * 0.4, 0.06, WOOD_DARK);
   }
-  addHisashi(ctx, ff, 0, doorH + 0.75, doorW + 1.4, 1.0, roofC);
+  if (floors > 1) addHisashi(ctx, ff, 0, doorH + 0.75, doorW + 1.4, 1.0, roofC);
   addPaperLantern(ctx, ff, -(doorW / 2 + 0.55), doorH + 0.15, 0.22, { color: GLOW_PAPER });
   addPaperLantern(ctx, ff, doorW / 2 + 0.55, doorH + 0.15, 0.22, { color: GLOW_PAPER });
-  addSignBoard(ctx, ff, 0, doorH + 1.35, 1.9, 0.6);
+  addSignBoard(ctx, ff, 0, Math.min(doorH + 1.35, b.h - 0.62), 1.9, 0.6);
   // hoist beam + pulley above the door
   const hlx = -ff.span * 0.28;
   addFBox(ctx, ff, 0.16, 0.16, 1.5, hlx, b.h - 0.4, 0.7, WOOD_DARK);
@@ -1309,7 +1309,7 @@ function buildShop(ctx: BuildCtx): void {
   for (const side of ['pz', 'nz', 'px', 'nx'] as const) {
     const fr = frameOf(b.x, b.z, b.w, b.d, side);
     addFaceTimber(ctx, fr, 0.32, b.h, WOOD_DARK, { posts: Math.max(2, Math.round(fr.span / 2.2) + 1), w: 0.17, top: false, bottom: false });
-    addFBox(ctx, fr, fr.span + 0.05, 0.22, 0.18, 0, 0.32 + fh, 0.06, WOOD_DARK);
+    if (floors > 1) addFBox(ctx, fr, fr.span + 0.05, 0.22, 0.18, 0, 0.32 + fh, 0.06, WOOD_DARK);
     addFBox(ctx, fr, fr.span + 0.05, 0.22, 0.18, 0, b.h - 0.11, 0.06, WOOD_DARK);
   }
   const ff = frameOf(b.x, b.z, b.w, b.d, ctx.front);
@@ -1326,7 +1326,7 @@ function buildShop(ctx: BuildCtx): void {
       addKoshi(ctx, ff, lx, 0.32 + fh * 0.48, Math.min(bw * 0.76, 1.8), Math.min(fh * 0.62, 1.9), k % 2 === 0);
     }
   }
-  addHisashi(ctx, ff, 0, 0.32 + fh - 0.08, ff.span - 0.1, 1.0, roofC);
+  if (floors > 1) addHisashi(ctx, ff, 0, 0.32 + fh - 0.08, ff.span - 0.1, 1.0, roofC);
   for (let f = 1; f < floors; f++) {
     const yBase = 0.32 + f * fh;
     for (let k = 0; k < fb; k++) {
@@ -1345,7 +1345,7 @@ function buildShop(ctx: BuildCtx): void {
   const dlx = bayLx(ff, fb, doorBay);
   addPaperLantern(ctx, ff, dlx - 1.0, doorH - 0.05, 0.22, { color: RUST });
   addPaperLantern(ctx, ff, dlx + 1.0, doorH - 0.05, 0.22, { color: GLOW_PAPER });
-  addSignBoard(ctx, ff, dlx, doorH + 0.78, 1.5, 0.5);
+  addSignBoard(ctx, ff, dlx, Math.min(doorH + 0.78, b.h - 0.55), 1.5, 0.5);
   addHipRoof(ctx, b.x, b.z, b.w, b.d, b.h, roofC, { over: 0.8, rise: clamp(Math.min(b.w, b.d) * 0.34, 1.0, 2.2) });
 }
 
@@ -1453,12 +1453,14 @@ function buildCivic(ctx: BuildCtx): void {
   const doorH = clamp(fh - 0.5, 2.1, 2.7);
   const doorBay = Math.floor(fb / 2);
   const doorLx = bayLx(ff, fb, doorBay);
+  const groundWinH = clamp(fh * 0.48, 1.1, 1.6);
+  const groundWinY = Math.min(plinthH + fh * 0.52, b.h - 0.53 - groundWinH / 2);
   for (let f = 0; f < floors; f++) {
     const yBase = f * fh;
     if (f === 0) {
       for (let k = 0; k < fb; k++) {
         if (k === doorBay) continue;
-        addShoji(ctx, ff, bayLx(ff, fb, k), plinthH + fh * 0.52, Math.min(bw * 0.62, 1.5), clamp(fh * 0.48, 1.1, 1.6), { cols: 3, rows: 3, frame: WOOD_DARK });
+        addShoji(ctx, ff, bayLx(ff, fb, k), groundWinY, Math.min(bw * 0.62, 1.5), groundWinH, { cols: 3, rows: 3, frame: WOOD_DARK });
       }
       addDoor(ctx, ff, doorLx, Math.min(1.9, bw * 0.8), doorH, RUST, 0.18);
       addFBox(ctx, ff, 1.1, 0.62, 0.5, doorLx, 0.31, 1.75, WOOD_DARK);
@@ -1543,7 +1545,7 @@ function buildLoft(ctx: BuildCtx): void {
   const side = PERP[ctx.front][0]!;
   const sf = frameOf(b.x, b.z, b.w, b.d, side);
   const sb = side === 'pz' || side === 'nz' ? baysW : baysD;
-  addShoji(ctx, sf, bayLx(sf, sb, (ctx.variant + 1) % sb), 0.55 + fh * 1.55, 0.85, clamp(fh * 0.3, 0.65, 1.0), { cols: 2, rows: 2, frame: WOOD_DARK });
+  if (floors > 1) addShoji(ctx, sf, bayLx(sf, sb, (ctx.variant + 1) % sb), 0.55 + fh * 1.55, 0.85, clamp(fh * 0.3, 0.65, 1.0), { cols: 2, rows: 2, frame: WOOD_DARK });
   addHipRoof(ctx, b.x, b.z, b.w, b.d, b.h, roofC, { over: 1.0, rise: clamp(Math.min(b.w, b.d) * 0.42, 1.5, 2.8) });
   const ridgeY = b.h + clamp(Math.min(b.w, b.d) * 0.42, 1.5, 2.8);
   addBoxC(ctx, b.x, b.z, 0.5, 0.5, Math.max(0.6, Math.min(b.w, b.d) * 0.4), 0, ridgeY + 0.26, 0, INK);
@@ -1555,10 +1557,160 @@ function buildLoft(ctx: BuildCtx): void {
   }
 }
 
+const mixRGB = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+/** Push a geometry that already carries vertex colours into the facade frame. */
+function pushFColored(ctx: BuildCtx, frame: Frame, g: THREE.BufferGeometry, lx: number, y: number, lz: number): void {
+  g.translate(lx, y, lz);
+  g.rotateY(frame.angle);
+  g.translate(frame.ox, 0, frame.oz);
+  ctx.detail.push(g);
+}
+
+/** Small cupped leaf blade: base at origin, grows +Y, faces +Z, vertex colours base→tip. */
+function mossLeafGeo(len: number, width: number, cBase: RGB, cTip: RGB, curl = 0.22): THREE.BufferGeometry {
+  const rows = 4;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i < rows; i++) {
+    const t = i / (rows - 1);
+    const hw = width * (0.12 + Math.sin(t * Math.PI) * 0.88) * 0.5;
+    const y = t * len;
+    const z = curl * len * t * t;
+    const c = mixRGB(cBase, cTip, t);
+    for (let j = -1; j <= 1; j++) {
+      pos.push(j * hw, y, z + (j === 0 ? 0 : -hw * 0.3));
+      const k = j === 0 ? 1 : 0.9;
+      col.push(c[0] * k, c[1] * k, c[2] * k);
+      uv.push(0.5 + j * 0.5, t);
+    }
+  }
+  for (let i = 0; i < rows - 1; i++) {
+    for (let j = 0; j < 2; j++) {
+      const a = i * 3 + j;
+      const b = a + 1;
+      const cI = a + 3;
+      const d = cI + 1;
+      idx.push(a, b, cI, b, d, cI);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Organic wall-hugging moss cushion: ragged low lobes plus small leafy plants, clover and tendrils. */
 function addMossClump(ctx: BuildCtx, frame: Frame, lx: number, y: number, r: number, color: RGB): void {
-  const g = new THREE.SphereGeometry(r, 6, 4);
-  g.scale(1.5, 0.85, 0.4);
-  addFGeo(ctx, frame, g, lx, y, 0.05, color);
+  const rng = makeRng(Math.imul(Math.round((lx + 10) * 997 + y * 131 + r * 53), 2654435761) >>> 0 || 0x9e3779b9);
+  // 4-6 overlapping low lobes with jittered, ragged footprints; dark rim → mid → lit crown.
+  const lobes = 4 + Math.floor(rng() * 3);
+  for (let i = 0; i < lobes; i++) {
+    const rr = r * (0.45 + rng() * 0.42);
+    const g = new THREE.SphereGeometry(rr, 8, 5);
+    const pa = g.attributes.position as THREE.BufferAttribute;
+    const cols = new Float32Array(pa.count * 3);
+    for (let v = 0; v < pa.count; v++) {
+      const vx = pa.getX(v);
+      const vy = pa.getY(v);
+      const vz = pa.getZ(v);
+      const len = Math.hypot(vx, vy, vz) || 1;
+      const ux = vx / len;
+      const uy = vy / len;
+      const uz = vz / len;
+      const n = 1 + 0.26 * Math.sin(ux * 7.3 + uy * 5.1 + uz * 6.7 + i * 2.1 + lx * 1.7 + y * 2.3);
+      // Wide, low and thin against the facade (z outward from the wall).
+      pa.setXYZ(v, vx * n * 1.32 * (0.9 + rng() * 0.22), vy * n * 0.82, vz * n * 0.44);
+      // Rim/underside dark → body = passed mid tone → top crown lighter.
+      const up = 0.5 + 0.5 * uy;
+      const body = mixRGB(MOSS_DARK, color, 0.3 + 0.7 * up);
+      const c = mixRGB(body, MOSS_LIGHT, up * up * 0.5);
+      cols[v * 3] = c[0];
+      cols[v * 3 + 1] = c[1];
+      cols[v * 3 + 2] = c[2];
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.computeVertexNormals();
+    const span = Math.max(0.1, r * 1.15);
+    const ox = ((i / (lobes - 1)) - 0.5) * span * 1.85 + (rng() - 0.5) * span * 0.3;
+    const oy = (rng() - 0.5) * r * 0.6;
+    g.translate(ox, oy, 0.045 + rng() * 0.025);
+    pushFColored(ctx, frame, g, lx, y, 0);
+  }
+
+  // Small leafy growth on the cushion: paired leaves, clover trios and short fern fronds.
+  const leafLen = Math.max(0.06, r * 0.36);
+  const leaves = 3 + Math.floor(rng() * 3);
+  for (let i = 0; i < leaves; i++) {
+    const bx = (rng() - 0.5) * r * 1.9;
+    const by = r * (0.12 + rng() * 0.42);
+    const bz = 0.05 + r * (0.2 + rng() * 0.16);
+    const len = leafLen * (0.75 + rng() * 0.5);
+    const baseC = i % 2 ? MOSS : MOSS_DARK;
+    const tipC = i % 2 ? MOSS_LIGHT : MOSS;
+    const tilt = -0.45 - rng() * 0.55;
+    const yaw = (rng() - 0.5) * 1.3;
+    if (i % 3 === 0) {
+      // Clover trio: three small rounded leaves from one point.
+      for (let k = -1; k <= 1; k++) {
+        const lg = mossLeafGeo(len * 0.85, len * 0.5, baseC, tipC, 0.2);
+        lg.rotateX(tilt);
+        lg.rotateZ(k * 0.62 + yaw * 0.3);
+        lg.translate(bx, by, bz);
+        pushFColored(ctx, frame, lg, lx, y, 0);
+      }
+    } else {
+      // Paired leaves on a short stem.
+      for (const sgn of [-1, 1]) {
+        const lg = mossLeafGeo(len, len * 0.42, baseC, tipC, 0.24);
+        lg.rotateX(tilt);
+        lg.rotateZ(sgn * (0.55 + rng() * 0.25) + yaw * 0.4);
+        lg.translate(bx + sgn * 0.01, by, bz);
+        pushFColored(ctx, frame, lg, lx, y, 0);
+      }
+    }
+  }
+  // 1-2 short fern fronds arching out from the clump.
+  const fronds = 1 + (rng() < 0.5 ? 1 : 0);
+  for (let f = 0; f < fronds; f++) {
+    const bx = (rng() - 0.5) * r * 1.3;
+    const by = r * (0.1 + rng() * 0.25);
+    const bz = 0.05 + r * 0.26;
+    const dir = rng() < 0.5 ? -1 : 1;
+    const fl = leafLen * (1.7 + rng() * 0.6);
+    for (let k = 0; k < 5; k++) {
+      const t = k / 4;
+      const lg = mossLeafGeo(fl * (0.42 - t * 0.12), fl * 0.2, MOSS, MOSS_LIGHT, 0.3);
+      lg.rotateX(-0.35 - t * 0.35);
+      lg.rotateZ(dir * (0.5 + t * 0.2));
+      lg.translate(bx + dir * fl * 0.38 * t, by + fl * 0.42 * Math.sin(t * 1.25), bz + fl * 0.16 * t);
+      pushFColored(ctx, frame, lg, lx, y, 0);
+    }
+  }
+  // Small trailing tendrils hanging down the wall.
+  if (r < 0.34) {
+    const tendrils = 1 + Math.floor(rng() * 2);
+    for (let i = 0; i < tendrils; i++) {
+      const tl = 0.1 + rng() * 0.22;
+      const tx = (rng() - 0.5) * r * 1.5;
+      const stem = new THREE.BoxGeometry(0.014, tl, 0.014);
+      stem.translate(0, -tl / 2, 0);
+      stem.translate(tx, r * 0.25, 0.075);
+      pushFColored(ctx, frame, paint(stem, MOSS_DARK), lx, y, 0);
+      for (let k = 0; k < 2; k++) {
+        const lg = mossLeafGeo(leafLen * 0.5, leafLen * 0.24, MOSS, MOSS_LIGHT, 0.2);
+        lg.rotateX(-0.3);
+        lg.rotateZ(k === 0 ? 1.1 : -1.1);
+        lg.translate(tx, r * 0.2 - tl * (0.35 + k * 0.3), 0.085);
+        pushFColored(ctx, frame, lg, lx, y, 0);
+      }
+    }
+  }
 }
 
 /** Wavy climbing vine with clusters of leaves hugging the facade. */
@@ -1579,9 +1731,9 @@ function addVineRun(ctx: BuildCtx, frame: Frame, lx: number, baseY: number, heig
       addMossClump(
         ctx,
         frame,
-        x + side * (0.1 + rng() * 0.2),
+        x + side * (0.08 + rng() * 0.16),
         y + (rng() - 0.5) * segH * 0.7,
-        0.1 + rng() * 0.11,
+        0.075 + rng() * 0.105,
         cr < 0.28 ? MOSS_LIGHT : cr < 0.62 ? MOSS : MOSS_DARK,
       );
     }
@@ -1625,17 +1777,29 @@ function addAbandonedDressing(ctx: BuildCtx): void {
   const sides = PERP[ctx.front].map((s) => frameOf(b.x, b.z, b.w, b.d, s));
   const street = [front, ...sides];
 
-  // Ground-level moss colonies along the street-facing walls.
+  // Ground-level moss colonies hugging the wall base along the street-facing sides.
   for (const f of street) {
-    const count = 2 + Math.floor(rng() * 3);
+    const count = 2 + Math.floor(rng() * 2);
     for (let i = 0; i < count; i++) {
-      const lx = (rng() - 0.5) * (f.span - 0.9);
-      const r = 0.2 + rng() * 0.36;
-      const y = 0.14 + rng() * 0.55;
+      const lx = (rng() - 0.5) * (f.span - 1.0);
+      const r = 0.2 + rng() * 0.3;
+      // Low colonies sit at the wall foot / plinth; occasional patch climbs the wall.
+      const climbing = rng() < 0.22;
+      const y = climbing ? 0.4 + rng() * 0.8 : 0.11 + rng() * 0.2;
       const cr = rng();
-      addMossClump(ctx, f, lx, y, r, cr < 0.25 ? MOSS_LIGHT : cr < 0.62 ? MOSS : MOSS_DARK);
-      if (rng() < 0.55) addMossClump(ctx, f, lx + (rng() - 0.5) * 0.6, y + rng() * 0.55, r * 0.65, MOSS_DARK);
-      if (rng() < 0.3) addMossClump(ctx, f, lx + (rng() - 0.5) * 0.6, 0.1 + rng() * 0.2, r * 0.75, MOSS);
+      addMossClump(ctx, f, lx, y, r, cr < 0.22 ? MOSS_LIGHT : cr < 0.58 ? MOSS : MOSS_DARK);
+      // Overlapping satellites grow out of the same colony.
+      const sat = 1 + Math.floor(rng() * 2);
+      for (let s = 0; s < sat; s++) {
+        const slx = lx + (rng() - 0.5) * r * 1.9;
+        const sy = Math.max(0.1, y + (rng() - 0.5) * (climbing ? r * 1.6 : r * 0.7));
+        const sr = r * (0.45 + rng() * 0.35);
+        const scr = rng();
+        addMossClump(ctx, f, slx, sy, sr, scr < 0.25 ? MOSS : scr < 0.7 ? MOSS_DARK : MOSS_LIGHT);
+      }
+      if (climbing && rng() < 0.6) {
+        addMossClump(ctx, f, lx + (rng() - 0.5) * 0.3, y + 0.35 + rng() * 0.45, r * 0.6, MOSS);
+      }
     }
   }
 

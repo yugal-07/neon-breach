@@ -5,7 +5,7 @@ import { addInkOutline, createCelMaterial, createOutlineMaterial, createWashMate
 import { WORLD } from './constants';
 import { terrainHeight } from './terrain';
 import type { Effects } from './effects';
-import { createBloodTexture } from './textures';
+import { createBloodTexture, createYokaiTextures } from './textures';
 import { clamp, damp, easeOutCubic, rand, randBell, raySphere, TAU } from './utils';
 
 export type EnemyKind = 'shambler' | 'crawler' | 'spitter' | 'bloater' | 'screamer' | 'brute';
@@ -173,6 +173,7 @@ export class EnemyManager {
   private readonly fungus: THREE.ShaderMaterial;
   private readonly slime: THREE.ShaderMaterial;
   private readonly inkMat = createOutlineMaterial(0.0055);
+  private readonly yokaiTex: ReturnType<typeof createYokaiTextures>;
   private readonly geo: Record<string, THREE.BufferGeometry>;
   private readonly projGeo: THREE.BufferGeometry;
   private readonly projSpriteProto: THREE.SpriteMaterial;
@@ -203,49 +204,65 @@ export class EnemyManager {
     this.glowTex = glowTex;
     this.host = host;
 
-    // Woodblock yokai bodies: flat two-tone pigment fill with indigo shade, no hatch.
-    const cel = (color: number, _hatchStrength = 0, shadowDarken = 0.86) =>
-      createCelMaterial({ baseColor: color, rimStrength: 0.05, shadowDarken, shadowMix: 0.4 });
+    // Woodblock yokai bodies: two-tone pigment fill with pattern maps (fibres, weave, scales, fur,
+    // feathers, tattoos, chitin) and stronger indigo shade so the forms read in close-up.
+    this.yokaiTex = createYokaiTextures();
+    const T = this.yokaiTex;
+    const cel = (
+      color: number,
+      map: THREE.Texture | null = null,
+      shadowDarken = 0.8,
+      opts: { emissive?: number; emissiveStrength?: number; rimStrength?: number } = {},
+    ) =>
+      createCelMaterial({
+        baseColor: color,
+        map,
+        rimStrength: opts.rimStrength ?? 0.12,
+        shadowDarken,
+        shadowMix: 0.46,
+        emissive: opts.emissive,
+        emissiveStrength: opts.emissiveStrength,
+      });
     this.kinds = {
       shambler: {
-        skin: cel(0xe4d3a8), // chochin-obake washi paper
-        cloth: cel(0xb23a28), // vermilion torn lantern wrapper
-        accent: cel(0xe0a23c), // gold ember glow
+        skin: cel(0xe4d3a8, T.washi), // chochin-obake washi paper
+        cloth: cel(0xb23a28, T.cloth), // vermilion torn lantern wrapper
+        accent: cel(0xe0a23c, null, 0.9, { emissive: 0xffa030, emissiveStrength: 0.55, rimStrength: 0.05 }), // gold ember glow
       },
       crawler: {
-        skin: cel(0x7a5636), // tsuchigumo earth-brown carapace
-        cloth: cel(0x2a3f5c), // indigo webbing
-        accent: cel(0xc8402a), // vermilion spider markings
+        skin: cel(0x7a5636, T.chitin), // tsuchigumo earth-brown carapace
+        cloth: cel(0x2a3f5c, T.cloth), // indigo webbing
+        accent: cel(0xc8402a, null, 0.9, { emissive: 0xc8402a, emissiveStrength: 0.25, rimStrength: 0.05 }), // vermilion spider markings
       },
       spitter: {
-        skin: cel(0xc9d2b4), // nure-onna pale wet skin
-        cloth: cel(0x1e3a4a), // dark wet hair
-        accent: cel(0x2f8f85), // teal serpent scales
+        skin: cel(0xc9d2b4, T.scales), // nure-onna pale wet skin with serpent scales
+        cloth: cel(0x1e3a4a, T.cloth), // dark wet hair
+        accent: cel(0x2f8f85, T.scales, 0.9, { emissive: 0x2f8f85, emissiveStrength: 0.2, rimStrength: 0.05 }), // teal serpent scales
       },
       bloater: {
-        skin: cel(0x8a5a36), // bake-danuki warm fur
-        cloth: cel(0x33404f), // sumi-indigo rags
-        accent: cel(0xc8963e), // gold tanuki charms
+        skin: cel(0x8a5a36, T.fur), // bake-danuki warm fur
+        cloth: cel(0x33404f, T.cloth), // sumi-indigo rags
+        accent: cel(0xc8963e, null, 0.9, { emissive: 0xc8963e, emissiveStrength: 0.22, rimStrength: 0.05 }), // gold tanuki charms
       },
       screamer: {
-        skin: cel(0x2b3140), // karasu-tengu dark feathers
-        cloth: cel(0x7a2a20), // dark vermilion robe
-        accent: cel(0xc8963e), // gold beak and talons
+        skin: cel(0x2b3140, T.feathers), // karasu-tengu dark feathers
+        cloth: cel(0x7a2a20, T.cloth), // dark vermilion robe
+        accent: cel(0xc8963e, null, 0.9, { emissive: 0xc8963e, emissiveStrength: 0.3, rimStrength: 0.05 }), // gold beak and talons
       },
       brute: {
-        skin: cel(0xa63224), // shuten-oni crimson skin
-        cloth: cel(0x2a2420), // sumi cloth
-        accent: cel(0xc8963e), // gold oni ornaments
+        skin: cel(0xa63224, T.oni), // shuten-oni crimson skin with painted tattoos
+        cloth: cel(0x2a2420, T.cloth), // sumi cloth
+        accent: cel(0xc8963e, null, 0.9, { emissive: 0xc8963e, emissiveStrength: 0.3, rimStrength: 0.05 }), // gold oni ornaments
       },
     };
     this.dark = createWashMaterial({ baseColor: 0x1a1714 });
-    this.pants = cel(0x2c4666);
+    this.pants = cel(0x2c4666, T.cloth);
     this.bone = cel(0xf1e6cc);
-    this.eye = cel(0xc8963e, 0, 0.95);
-    this.face = cel(0xe8d9bc);
-    this.gore = cel(0xc8402a, 0, 0.92);
+    this.eye = cel(0xc8963e, null, 0.95, { emissive: 0xffb347, emissiveStrength: 1.1, rimStrength: 0.05 });
+    this.face = cel(0xe8d9bc, T.washi);
+    this.gore = cel(0xc8402a, null, 0.92);
     this.fungus = cel(0xc8963e);
-    this.slime = cel(0x2b5f5a);
+    this.slime = cel(0x2b5f5a, null, 0.9, { emissive: 0x1a4f48, emissiveStrength: 0.18, rimStrength: 0.05 });
 
     this.bloodTex = createBloodTexture();
     this.bloodGeo = new THREE.PlaneGeometry(1, 1);
@@ -364,6 +381,7 @@ export class EnemyManager {
     this.fungus.dispose();
     this.slime.dispose();
     this.inkMat.dispose();
+    for (const t of Object.values(this.yokaiTex)) t.dispose();
     for (const g of Object.values(this.geo)) g.dispose();
     for (const p of this.proj) {
       p.mat.dispose();
