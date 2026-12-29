@@ -39,6 +39,8 @@ export interface CelOptions {
   emissive?: THREE.ColorRepresentation;
   /** Multiplier applied to `emissive`; default 0 leaves the material unchanged. */
   emissiveStrength?: number;
+  /** Optional pattern map multiplied into the base colour (linear multiplier texture). */
+  map?: THREE.Texture | null;
 }
 
 // Shared key-light direction (toward the light), kept in sync with world.ts sun offset.
@@ -88,6 +90,7 @@ const celFrag = /* glsl */ `
   uniform float uRimPower;
   uniform float uRimStrength;
   uniform vec3 uEmissive;
+  uniform sampler2D uMap;
 
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
@@ -107,8 +110,10 @@ const celFrag = /* glsl */ `
       uShadowThreshold - uShadowSoftness,
       uShadowThreshold + uShadowSoftness,
       ndl);
-    vec3 shadowCol = mix(uBaseColor, uShadowColor, uShadowMix) * uShadowDarken;
-    vec3 col = mix(shadowCol, uBaseColor, lit);
+    // Pattern map (washi fibres, cloth weave, scales, fur...) multiplies the pigment.
+    vec3 base = uBaseColor * texture2D(uMap, vUv).rgb;
+    vec3 shadowCol = mix(base, uShadowColor, uShadowMix) * uShadowDarken;
+    vec3 col = mix(shadowCol, base, lit);
 
     // Matte only — no specular term anywhere.
     // Fresnel rim, masked to the hemisphere facing the secondary light dir.
@@ -123,6 +128,15 @@ const celFrag = /* glsl */ `
     #include <fog_fragment>
   }
 `;
+
+let sharedWhiteMap: THREE.DataTexture | null = null;
+function whitePatternMap(): THREE.DataTexture {
+  if (sharedWhiteMap) return sharedWhiteMap;
+  const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+  tex.needsUpdate = true;
+  sharedWhiteMap = tex;
+  return tex;
+}
 
 /** Flat matte cel material. Colours are hex; tweak via `material.uniforms`. */
 export function createCelMaterial(opts: CelOptions = {}): THREE.ShaderMaterial {
@@ -143,6 +157,7 @@ export function createCelMaterial(opts: CelOptions = {}): THREE.ShaderMaterial {
       uEmissive: {
         value: new THREE.Color(opts.emissive ?? 0x000000).multiplyScalar(opts.emissiveStrength ?? 0),
       },
+      uMap: { value: opts.map ?? whitePatternMap() },
     },
   ]);
   // Keep a shared reference so setCelLightDir updates every cel material at once.

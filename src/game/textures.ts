@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BUILDINGS, VILLAGE_FIELDS, type BuildingStyle } from './city';
 import { DISTRICTS, WORLD } from './constants';
+import { grassDensity } from './terrain';
 import { makeRng, TAU } from './utils';
 
 function canvas2d(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
@@ -1233,10 +1234,36 @@ export function createTerrainTextures(): THREE.CanvasTexture {
     const s = 0.8 + rng() * 1.6;
     ctx.fillRect(rng() * size, rng() * size, s, s);
   }
-  // Sparse soft grass tufts: three tiny dabs each, never hatching.
-  for (let i = 0; i < 2600; i++) {
+  // Fine grass-blade strokes: short tapered blades in mixed greens so the meadow ground reads as turf.
+  // Stroke density follows grassDensity so sparse/bald patches stay sparser on the painted ground too.
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 26000; i++) {
     const x = rng() * size;
     const y = rng() * size;
+    const dens = grassDensity(x / S - WORLD.HALF, y / S - WORLD.HALF);
+    if (rng() > 0.1 + dens * 0.95) continue;
+    const tone = rng();
+    const len = 2.5 + rng() * 4.5;
+    const lean = (rng() - 0.5) * 2.2;
+    const aMul = 0.45 + dens * 0.75;
+    ctx.strokeStyle =
+      tone > 0.62
+        ? `rgba(172, 194, 108, ${(0.24 + rng() * 0.22) * aMul})`
+        : tone > 0.3
+          ? `rgba(82, 112, 56, ${(0.28 + rng() * 0.24) * aMul})`
+          : `rgba(126, 148, 84, ${(0.22 + rng() * 0.2) * aMul})`;
+    ctx.lineWidth = 0.7 + rng() * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + lean * 0.4, y - len * 0.55, x + lean, y - len);
+    ctx.stroke();
+  }
+  // Sparse soft grass tufts: three tiny dabs each, never hatching.
+  for (let i = 0; i < 1600; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const dens = grassDensity(x / S - WORLD.HALF, y / S - WORLD.HALF);
+    if (rng() > 0.2 + dens * 0.8) continue;
     const tone = rng();
     for (let b = 0; b < 3; b++) {
       const a = rng() * TAU;
@@ -1249,36 +1276,53 @@ export function createTerrainTextures(): THREE.CanvasTexture {
     }
   }
 
-  // Tilled fields from the village layout (furrow shadows, crop rows, bright tips and grassy bunds).
+  // Tilled fields from the village layout: dark damp soil beds, raised ridge tops and furrow shadows
+  // matching the 3D ridges (rows along local x), fine clod speckle and a thin grassy bund rim.
   for (const f of VILLAGE_FIELDS) {
     ctx.save();
     ctx.translate(px(f.x), pz(f.z));
     ctx.rotate(-f.rotY);
     const w = f.w * S;
     const d = f.d * S;
-    const soil = f.crop === 0 ? '#6b5032' : f.crop === 1 ? '#775838' : '#5c4830';
-    ctx.fillStyle = 'rgba(52, 40, 24, 0.3)';
-    ctx.fillRect(-w / 2 - 5, -d / 2 - 5, w + 10, d + 10);
-    ctx.fillStyle = 'rgba(52, 40, 24, 0.62)';
+    ctx.fillStyle = 'rgba(42, 32, 20, 0.32)';
+    ctx.fillRect(-w / 2 - 6, -d / 2 - 6, w + 12, d + 12);
+    ctx.fillStyle = 'rgba(50, 36, 22, 0.72)';
     ctx.fillRect(-w / 2 - 2, -d / 2 - 2, w + 4, d + 4);
-    ctx.fillStyle = soil;
+    // Tilled soil base (dark damp earth, slightly varied per crop).
+    ctx.fillStyle = f.crop === 0 ? '#4c3620' : f.crop === 1 ? '#54402a' : '#463524';
     ctx.fillRect(-w / 2, -d / 2, w, d);
-    const rows = Math.max(4, Math.round(d / 7));
+    const rows = Math.max(4, Math.round(f.d / 0.62));
     const rowH = d / rows;
     for (let r = 0; r < rows; r++) {
       const y = -d / 2 + (r + 0.5) * rowH;
-      ctx.fillStyle = 'rgba(34, 26, 16, 0.26)';
-      ctx.fillRect(-w / 2, y + rowH * 0.16, w, rowH * 0.46);
-      ctx.fillStyle = f.crop === 0 ? 'rgba(96, 134, 70, 0.9)' : f.crop === 1 ? 'rgba(204, 174, 84, 0.9)' : 'rgba(78, 116, 86, 0.9)';
-      ctx.fillRect(-w / 2 + 4, y - 2.0, w - 8, 3.4);
-      ctx.fillStyle = f.crop === 0 ? 'rgba(142, 178, 106, 0.56)' : f.crop === 1 ? 'rgba(238, 214, 130, 0.56)' : 'rgba(118, 158, 122, 0.52)';
-      ctx.fillRect(-w / 2 + 5, y - 2.0, w - 10, 1.1);
+      // Raised ridge top (lighter band, lit from the upper left).
+      const rg = ctx.createLinearGradient(0, y - rowH * 0.36, 0, y + rowH * 0.36);
+      rg.addColorStop(0, 'rgba(124, 94, 60, 0.9)');
+      rg.addColorStop(0.55, 'rgba(84, 62, 38, 0.9)');
+      rg.addColorStop(1, 'rgba(52, 38, 22, 0.9)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(-w / 2 + 3, y - rowH * 0.36, w - 6, rowH * 0.56);
+      // Furrow shadow between ridges.
+      ctx.fillStyle = 'rgba(22, 15, 9, 0.55)';
+      ctx.fillRect(-w / 2 + 1, y + rowH * 0.3, w - 2, rowH * 0.3);
     }
-    ctx.fillStyle = 'rgba(126, 142, 80, 0.8)';
-    ctx.fillRect(-w / 2 - 1, -d / 2 - 1, w + 2, 3.4);
-    ctx.fillRect(-w / 2 - 1, d / 2 - 2.4, w + 2, 3.4);
-    ctx.fillStyle = 'rgba(176, 190, 112, 0.42)';
-    ctx.fillRect(-w / 2, -d / 2, w, 1.2);
+    // Fine soil-clod speckle.
+    const clods = Math.round(w * d * 0.09);
+    for (let i = 0; i < clods; i++) {
+      const cx2 = -w / 2 + rng() * w;
+      const cy2 = -d / 2 + rng() * d;
+      const q = rng();
+      ctx.fillStyle = q > 0.6 ? 'rgba(140, 110, 74, 0.36)' : q > 0.3 ? 'rgba(30, 22, 14, 0.4)' : 'rgba(96, 72, 44, 0.34)';
+      ctx.fillRect(cx2, cy2, 1 + rng() * 1.8, 1 + rng() * 1.4);
+    }
+    // Grassy bund rim around all four edges.
+    ctx.fillStyle = 'rgba(110, 128, 70, 0.85)';
+    ctx.fillRect(-w / 2 - 1.5, -d / 2 - 1.5, w + 3, 3);
+    ctx.fillRect(-w / 2 - 1.5, d / 2 - 1.5, w + 3, 3);
+    ctx.fillRect(-w / 2 - 1.5, -d / 2, 3, d);
+    ctx.fillRect(w / 2 - 1.5, -d / 2, 3, d);
+    ctx.fillStyle = 'rgba(162, 178, 102, 0.4)';
+    ctx.fillRect(-w / 2, -d / 2 - 1, w, 1.2);
     ctx.restore();
   }
 
@@ -2201,4 +2245,367 @@ export function createStreetTextures(): { map: THREE.CanvasTexture; roughnessMap
   map.repeat.set(1, 1);
   const roughnessMap = toTexture(rough.canvas, false);
   return { map, roughnessMap };
+}
+
+/** Minecraft-style grass tuft cutout: a fan of tapered blades on a transparent background. */
+export function createGrassTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const { canvas, ctx } = canvas2d(S, S);
+  const rng = makeRng(0x6a55);
+  ctx.clearRect(0, 0, S, S);
+  const blades = 15;
+  for (let i = 0; i < blades; i++) {
+    const t = (i + 0.5) / blades;
+    const baseX = S * (0.14 + t * 0.72) + (rng() - 0.5) * S * 0.05;
+    const baseY = S - 2;
+    const len = S * (0.46 + rng() * 0.48);
+    const bend = (t - 0.5) * S * 0.6 + (rng() - 0.5) * S * 0.28;
+    const tipX = baseX + bend;
+    const tipY = baseY - len - rng() * S * 0.06;
+    const ctrlX = baseX + bend * 0.36;
+    const ctrlY = baseY - len * 0.58;
+    const wBase = S * (0.04 + rng() * 0.022);
+    const dark = rng() < 0.5;
+    const grad = ctx.createLinearGradient(0, baseY, 0, tipY);
+    grad.addColorStop(0, dark ? '#2f4a22' : '#3c5e28');
+    grad.addColorStop(0.55, dark ? '#5f8a36' : '#76a340');
+    grad.addColorStop(1, dark ? '#a6c95a' : '#c2dd6e');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(baseX - wBase, baseY);
+    ctx.quadraticCurveTo(ctrlX - wBase * 0.7, ctrlY, tipX, tipY);
+    ctx.quadraticCurveTo(ctrlX + wBase * 0.7, ctrlY, baseX + wBase, baseY);
+    ctx.closePath();
+    ctx.fill();
+    // Centre vein highlight so each blade catches the moonlight.
+    ctx.strokeStyle = 'rgba(226, 244, 162, 0.4)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY - 4);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY + 3);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+/** Linear multiplier pattern map (white base + dark linework) tiled across yokai surfaces. */
+function patternTexture(
+  seed: number,
+  draw: (ctx: CanvasRenderingContext2D, S: number, rng: () => number) => void,
+  repeat = 2,
+): THREE.CanvasTexture {
+  const S = 128;
+  const { canvas, ctx } = canvas2d(S, S);
+  const rng = makeRng(seed);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, S, S);
+  draw(ctx, S, rng);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.anisotropy = 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+/** Procedural surface patterns for the woodblock yokai (multiplied into the cel pigment). */
+export function createYokaiTextures(): Record<'washi' | 'cloth' | 'scales' | 'fur' | 'feathers' | 'oni' | 'chitin', THREE.CanvasTexture> {
+  return {
+    // Washi lantern paper: faint horizontal laid lines, long fibres and flecks.
+    washi: patternTexture(0x9a511, (ctx, S, rng) => {
+      for (let y = 0; y < S; y += 8) {
+        ctx.fillStyle = 'rgba(120, 104, 80, 0.12)';
+        ctx.fillRect(0, y, S, 1.4);
+      }
+      for (let i = 0; i < 90; i++) {
+        const x = rng() * S;
+        const y = rng() * S;
+        const a = rng() * TAU;
+        const len = 8 + rng() * 26;
+        ctx.strokeStyle = rng() < 0.75 ? `rgba(120, 104, 80, ${0.16 + rng() * 0.2})` : `rgba(70, 58, 44, ${0.2 + rng() * 0.2})`;
+        ctx.lineWidth = 0.8 + rng() * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(x + Math.cos(a) * len * 0.5 + (rng() - 0.5) * 6, y + Math.sin(a) * len * 0.5, x + Math.cos(a) * len, y + Math.sin(a) * len);
+        ctx.stroke();
+      }
+      for (let i = 0; i < 40; i++) {
+        ctx.fillStyle = 'rgba(90, 72, 50, 0.22)';
+        ctx.fillRect(rng() * S, rng() * S, 1.5, 1.5);
+      }
+    }),
+    // Woven cloth: diagonal asanoha-style weave with stitched rows.
+    cloth: patternTexture(0xc107, (ctx, S, rng) => {
+      ctx.lineWidth = 1.4;
+      for (let k = -S; k < S * 2; k += 16) {
+        ctx.strokeStyle = 'rgba(50, 42, 38, 0.28)';
+        ctx.beginPath();
+        ctx.moveTo(k, 0);
+        ctx.lineTo(k + S, S);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(50, 42, 38, 0.2)';
+        ctx.beginPath();
+        ctx.moveTo(k + S, 0);
+        ctx.lineTo(k, S);
+        ctx.stroke();
+      }
+      for (let y = 4; y < S; y += 16) {
+        ctx.fillStyle = 'rgba(30, 26, 24, 0.26)';
+        for (let x = (y % 32 === 4 ? 4 : 12); x < S; x += 16) ctx.fillRect(x, y, 2.2, 2.2);
+      }
+      for (let i = 0; i < 120; i++) {
+        ctx.fillStyle = 'rgba(40, 32, 28, 0.14)';
+        ctx.fillRect(rng() * S, rng() * S, 2.5, 1);
+      }
+    }),
+    // Serpent scales: overlapping arcs in staggered rows.
+    scales: patternTexture(0x5ca1e5, (ctx, S, rng) => {
+      const r = 11;
+      for (let row = 0; row < 6; row++) {
+        const y = row * r * 1.15 + 8;
+        const off = row % 2 ? r : 0;
+        for (let x = -r * 2 + off; x < S + r; x += r * 2) {
+          ctx.fillStyle = `rgba(20, 46, 52, ${0.16 + rng() * 0.08})`;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(12, 34, 40, 0.45)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI);
+          ctx.stroke();
+        }
+      }
+    }),
+    // Fur: dense short curved strands with mixed dark/light tufts.
+    fur: patternTexture(0xfa12, (ctx, S, rng) => {
+      for (let i = 0; i < 420; i++) {
+        const x = rng() * S;
+        const y = rng() * S;
+        const len = 5 + rng() * 10;
+        const lean = (rng() - 0.5) * 6;
+        ctx.strokeStyle =
+          rng() < 0.7 ? `rgba(52, 32, 16, ${0.18 + rng() * 0.22})` : `rgba(255, 238, 210, ${0.25 + rng() * 0.25})`;
+        ctx.lineWidth = 0.9 + rng() * 0.9;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(x + lean * 0.4, y + len * 0.5, x + lean, y + len);
+        ctx.stroke();
+      }
+    }),
+    // Feathers: layered chevrons and quill shafts.
+    feathers: patternTexture(0xfea7, (ctx, S, rng) => {
+      for (let row = 0; row < 8; row++) {
+        const y = row * 16 + 10;
+        const off = row % 2 ? 8 : 0;
+        for (let x = -16 + off; x < S + 16; x += 16) {
+          ctx.strokeStyle = `rgba(12, 14, 24, ${0.26 + rng() * 0.14})`;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(x, y - 9);
+          ctx.quadraticCurveTo(x + 7, y, x, y + 10);
+          ctx.quadraticCurveTo(x + 11, y + 1, x + 16, y - 9);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(190, 206, 230, 0.22)';
+          ctx.beginPath();
+          ctx.moveTo(x + 3, y - 6);
+          ctx.lineTo(x + 4, y + 8);
+          ctx.stroke();
+        }
+      }
+    }),
+    // Oni skin: painted swirl tattoos, mottled hide patches and tiger stripes.
+    oni: patternTexture(0x0f1, (ctx, S, rng) => {
+      for (let i = 0; i < 9; i++) {
+        const x = rng() * S;
+        const y = rng() * S;
+        const r = 10 + rng() * 16;
+        ctx.strokeStyle = `rgba(40, 8, 8, ${0.3 + rng() * 0.18})`;
+        ctx.lineWidth = 2 + rng() * 2;
+        ctx.beginPath();
+        for (let a = 0; a < 4.4; a += 0.25) {
+          const rr = r * (1 - a / 7);
+          const px = x + Math.cos(a + i) * rr;
+          const py = y + Math.sin(a + i) * rr;
+          if (a === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      for (let i = 0; i < 12; i++) {
+        const y = rng() * S;
+        ctx.fillStyle = `rgba(50, 10, 8, ${0.16 + rng() * 0.12})`;
+        ctx.beginPath();
+        ctx.ellipse(rng() * S, y, 10 + rng() * 12, 3 + rng() * 4, (rng() - 0.5) * 0.8, 0, TAU);
+        ctx.fill();
+      }
+    }),
+    // Spider chitin: banded segments, fine cross-hatch and pale speckles.
+    chitin: patternTexture(0xc417, (ctx, S, rng) => {
+      for (let y = 0; y < S; y += 14) {
+        ctx.fillStyle = 'rgba(30, 20, 10, 0.2)';
+        ctx.fillRect(0, y, S, 3);
+        ctx.fillStyle = 'rgba(255, 240, 214, 0.24)';
+        ctx.fillRect(0, y + 5, S, 1.2);
+      }
+      for (let i = 0; i < 70; i++) {
+        ctx.fillStyle = `rgba(28, 18, 10, ${0.18 + rng() * 0.2})`;
+        ctx.fillRect(rng() * S, rng() * S, 1.5 + rng() * 2, 1.5 + rng() * 2);
+      }
+    }),
+  };
+}
+
+/** Minecraft-style crop sprite atlas: 3 columns (leafy greens, wheat, feathery greens) on transparent background. */
+export function createCropAtlas(): THREE.CanvasTexture {
+  const W = 384;
+  const H = 256;
+  const cw = 128;
+  const { canvas, ctx } = canvas2d(W, H);
+  const rng = makeRng(0xc409);
+  ctx.clearRect(0, 0, W, H);
+
+  // Teardrop leaf growing upward from (cx, baseY), rotated by ang radians, with base→tip gradient.
+  const leaf = (cx: number, baseY: number, ang: number, len: number, w: number, cBase: string, cTip: string, vein = true) => {
+    ctx.save();
+    ctx.translate(cx, baseY);
+    ctx.rotate(ang);
+    const grad = ctx.createLinearGradient(0, 0, 0, -len);
+    grad.addColorStop(0, cBase);
+    grad.addColorStop(1, cTip);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(-w, -len * 0.3, -w * 0.9, -len * 0.8, 0, -len);
+    ctx.bezierCurveTo(w * 0.9, -len * 0.8, w, -len * 0.3, 0, 0);
+    ctx.fill();
+    if (vein) {
+      ctx.strokeStyle = 'rgba(26, 44, 22, 0.45)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, -2);
+      ctx.lineTo(0, -len * 0.92);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  // Column 0: leafy greens — layered cabbage / lettuce rosette (blue-green outer, pale inner).
+  {
+    const cx = cw * 0.5;
+    const by = H - 6;
+    const rings: Array<[number, number, [string, string]]> = [
+      [5, 120, ['#34543f', '#6b9478']],
+      [5, 92, ['#4a7452', '#93b980']],
+      [4, 62, ['#789c62', '#c8dda0']],
+    ];
+    for (let ring = 0; ring < rings.length; ring++) {
+      const [n, len, cols] = rings[ring]!;
+      for (let i = 0; i < n; i++) {
+        const a = ((i + (ring % 2) * 0.5) / n - 0.5) * (ring === 0 ? 1.5 : 1.1) + (rng() - 0.5) * 0.1;
+        leaf(cx + (rng() - 0.5) * 16 * (2 - ring), by, a, len * (0.9 + rng() * 0.2), 25 - ring * 4, cols[0], cols[1]);
+      }
+    }
+  }
+
+  // Column 1: wheat — thin curved golden stalks with kernels near the top.
+  {
+    const cx0 = cw * 1.5;
+    const by = H - 6;
+    for (let i = 0; i < 9; i++) {
+      const bx = cx0 + (i - 4) * 11 + (rng() - 0.5) * 6;
+      const topY = 58 + rng() * 30 + Math.abs(i - 4) * 6;
+      const bend = (i - 4) * 4 + (rng() - 0.5) * 14;
+      const stalk = ctx.createLinearGradient(0, by, 0, topY);
+      stalk.addColorStop(0, '#67662c');
+      stalk.addColorStop(1, '#d2b253');
+      ctx.strokeStyle = stalk;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.quadraticCurveTo(bx + bend * 0.3, (by + topY) / 2, bx + bend, topY);
+      ctx.stroke();
+      // Grain ear: overlapping kernels angled up from the stalk top.
+      const earDx = bend * 0.4 + (rng() - 0.5) * 8;
+      const earLen = 42 + rng() * 14;
+      const ang = Math.atan2(earDx, earLen);
+      const kernels = 7;
+      for (let k = 0; k < kernels; k++) {
+        const t = k / (kernels - 1);
+        const px = bx + bend + earDx * t;
+        const py = topY - earLen * t;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(ang + (k % 2 ? 0.4 : -0.4));
+        ctx.fillStyle = k % 3 === 0 ? '#ecd27a' : k % 3 === 1 ? '#d8b24a' : '#c49a36';
+        ctx.strokeStyle = 'rgba(92, 66, 20, 0.65)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 4.2, 7.5, 0, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Awns (thin whiskers) from the ear tip.
+      for (let k = 0; k < 3; k++) {
+        ctx.strokeStyle = 'rgba(214, 184, 90, 0.75)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(bx + bend + earDx, topY - earLen);
+        ctx.lineTo(bx + bend + earDx + (k - 1) * 8 + earDx * 0.5, topY - earLen - 18);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Column 2: feathery root-greens — long serrated fan leaves, deep green to light tips.
+  {
+    const cx0 = cw * 2.5;
+    const by = H - 6;
+    for (let i = 0; i < 11; i++) {
+      const a = ((i / 10) - 0.5) * 1.7 + (rng() - 0.5) * 0.14;
+      const len = 100 + rng() * 70 - Math.abs(i - 5) * 5;
+      const baseCol = i % 2 ? '#2c4c2a' : '#356029';
+      const tipCol = i % 2 ? '#7ea64e' : '#97bb5c';
+      leaf(cx0 + (rng() - 0.5) * 10, by, a, len, 12 + rng() * 5, baseCol, tipCol, true);
+      // Small serrated side leaflets along the blade.
+      const dirX = Math.sin(a);
+      const dirY = -Math.cos(a);
+      const sideX = Math.cos(a);
+      const sideY = Math.sin(a);
+      for (let k = 1; k <= 4; k++) {
+        const t = 0.24 + k * 0.15;
+        const px = cx0 + dirX * len * t;
+        const py = by + dirY * len * t;
+        for (const s of [-1, 1]) {
+          ctx.save();
+          ctx.translate(px + sideX * s * 4, py + sideY * s * 4);
+          ctx.rotate(a + s * 1.05);
+          ctx.fillStyle = k < 3 ? baseCol : tipCol;
+          ctx.beginPath();
+          ctx.ellipse(0, -7, 4.4, 8.5, 0, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
 }

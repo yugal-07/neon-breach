@@ -29,23 +29,29 @@ const STONE_LIGHT = lin('#B9AB8C');
 const WASHI = lin('#F1E6CC');
 const GOLD = lin('#C8963E');
 const GLOW = lin('#FFD98A');
-const MOSS = lin('#5E7B3D');
-const MOSS_DARK = lin('#3D5428');
-const MOSS_ROCK = lin('#263A1D');
-const MOSS_ROCK_MID = lin('#304825');
-const MOSS_ROCK_LIGHT = lin('#3A5329');
+const MOSS = lin('#6E8F3C');
+const MOSS_DARK = lin('#4A632A');
+const MOSS_BRIGHT = lin('#A6C75C');
+const MOSS_ROCK = lin('#4E6B2C');
+const MOSS_ROCK_MID = lin('#708F3C');
+const MOSS_ROCK_LIGHT = lin('#A6C75C');
+const STEM_GREEN = lin('#3E5A2A');
+const LEAF_GREEN_DARK = lin('#33512A');
+const LEAF_GREEN_LIGHT = lin('#7E9E4C');
+const FLOWER_CENTER = lin('#E0B24A');
 const PINE = lin('#2F4A2A');
 const PINE_LIGHT = lin('#48663A');
 const TEAL = lin('#2F8585');
 const TEAL_DEEP = lin('#1F5E62');
 const TEAL_LIGHT = lin('#59A8A0');
-const CLIFF = lin('#B08A5A');
-const CLIFF_DARK = lin('#7A5C3A');
+const CLIFF = lin('#A99B7E');
+const CLIFF_DARK = lin('#847A63');
 const HILL = lin('#6E9448');
 const HILL_LIGHT = lin('#8DB05E');
-const FLOWER_PINK = lin('#D9778A');
+const FLOWER_PINK = lin('#E0869A');
 const FLOWER_WHITE = lin('#F4EEDC');
-const FLOWER_YELLOW = lin('#E8C25A');
+const FLOWER_YELLOW = lin('#EFCF66');
+const FLOWER_VIOLET = lin('#A98BD0');
 const WATER_DARK = lin('#245E63');
 const WATER_LIGHT = lin('#4F9E9B');
 
@@ -261,17 +267,21 @@ function addMossShell(
         pass[q] = 1;
         anyPass = true;
         const t = Math.min(1, (s - thr) / 0.25);
-        const tone = 0.5 + 0.5 * Math.sin(px * 8.3 + py * 6.7 + pz * 9.1 + seed * 3.1);
-        const lift = 0.011 + 0.012 * t;
+        // Lumpy cushion noise + fine mottle so the moss has soft volume and fuzzy tone, not flat paint.
+        const lump = 0.5 + 0.5 * Math.sin(px * 11.7 + pz * 9.3 + seed * 2.3) * Math.sin(py * 12.1 - px * 6.3 + seed);
+        const mott = 0.5 + 0.5 * Math.sin(px * 23.1 + pz * 18.9 + seed * 4.3) * Math.sin(py * 20.7 - pz * 14.3 + seed * 2.9);
+        const lift = 0.01 + 0.018 * t + 0.016 * t * lump;
         gp[q * 3] = px + nx * lift;
         gp[q * 3 + 1] = py + ny * lift;
         gp[q * 3 + 2] = pz + nz * lift;
         gn[q * 3] = nx;
         gn[q * 3 + 1] = ny;
         gn[q * 3 + 2] = nz;
+        // Dark rim at the patch edge, mid green body, bright kick on raised mossy clumps.
+        const edge = 0.55 + 0.45 * Math.min(1, t * 3);
         for (let k = 0; k < 3; k++) {
-          const edge = MOSS_ROCK[k] + (MOSS_ROCK_MID[k] - MOSS_ROCK[k]) * t;
-          gc[q * 3 + k] = edge + (MOSS_ROCK_LIGHT[k] - edge) * t * tone * 0.55;
+          const green = MOSS_ROCK[k] + (MOSS_ROCK_MID[k] - MOSS_ROCK[k]) * t;
+          gc[q * 3 + k] = green * (0.74 + 0.52 * mott) * edge + (MOSS_ROCK_LIGHT[k] - green) * 0.45 * lump * t;
         }
         guv[q * 2] = wa * au + wb * bu + wc * cu;
         guv[q * 2 + 1] = wa * av + wb * bv + wc * cv;
@@ -280,7 +290,6 @@ function addMossShell(
     if (!anyPass) continue;
 
     used.fill(-1);
-    const base = vcount;
     const emit = (q: number): void => {
       let vi = used[q];
       if (vi < 0) {
@@ -291,7 +300,7 @@ function addMossShell(
         outCol.push(gc[q * 3], gc[q * 3 + 1], gc[q * 3 + 2]);
         outUv.push(guv[q * 2], guv[q * 2 + 1]);
       }
-      outIdx.push(base + vi);
+      outIdx.push(vi);
     };
     for (let i = 0; i < N; i++) {
       for (let j = 0; j < N - i; j++) {
@@ -313,6 +322,83 @@ function addMossShell(
     }
   }
   if (!outIdx.length) return;
+
+  // Bright moss sprouts: tiny crossed blades standing on the cushion, like the fuzzy sprouted moss
+  // in the reference. Appended to the same shell buffers (one merged geometry per boulder).
+  const sRng = makeRng(seed * 913 + 7);
+  const sproutCount = Math.floor(16 + coverage * 56);
+  for (let sp = 0; sp < sproutCount; sp++) {
+    const vi = Math.floor(sRng() * vcount);
+    const bx = outPos[vi * 3]!;
+    const by = outPos[vi * 3 + 1]!;
+    const bz = outPos[vi * 3 + 2]!;
+    let nx = outNrm[vi * 3]!;
+    let ny = outNrm[vi * 3 + 1]!;
+    let nz = outNrm[vi * 3 + 2]!;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl;
+    ny /= nl;
+    nz /= nl;
+    // Tangent basis around the surface normal.
+    let tx = -nz;
+    let ty = 0;
+    let tz = nx;
+    let tl = Math.hypot(tx, ty, tz);
+    if (tl < 0.08) {
+      tx = 1;
+      ty = 0;
+      tz = 0;
+      tl = 1;
+    }
+    tx /= tl;
+    ty /= tl;
+    tz /= tl;
+    const sx = ny * tz - nz * ty;
+    const sy = nz * tx - nx * tz;
+    const sz = nx * ty - ny * tx;
+    const blades = 2 + Math.floor(sRng() * 2);
+    const rot = sRng() * TAU;
+    for (let b = 0; b < blades; b++) {
+      const a = rot + (b / blades) * Math.PI + (sRng() - 0.5) * 0.4;
+      const dx = tx * Math.cos(a) + sx * Math.sin(a);
+      const dy = ty * Math.cos(a) + sy * Math.sin(a);
+      const dz = tz * Math.cos(a) + sz * Math.sin(a);
+      let ux = ny * dz - nz * dy;
+      let uy = nz * dx - nx * dz;
+      let uz = nx * dy - ny * dx;
+      const ul = Math.hypot(ux, uy, uz) || 1;
+      ux /= ul;
+      uy /= ul;
+      uz /= ul;
+      const w = 0.04 + sRng() * 0.04;
+      const bh = 0.05 + sRng() * 0.085;
+      const lean = (sRng() - 0.5) * 0.6;
+      const tipx = bx + nx * bh + dx * bh * lean;
+      const tipy = by + ny * bh + dy * bh * lean;
+      const tipz = bz + nz * bh + dz * bh * lean;
+      const vi0 = vcount;
+      const hw = w * 0.5;
+      outPos.push(bx - ux * hw, by - uy * hw, bz - uz * hw);
+      outNrm.push(nx, ny, nz);
+      outCol.push(MOSS_ROCK_MID[0] * 0.85, MOSS_ROCK_MID[1] * 0.85, MOSS_ROCK_MID[2] * 0.85);
+      outUv.push(0, 0);
+      outPos.push(bx + ux * hw, by + uy * hw, bz + uz * hw);
+      outNrm.push(nx, ny, nz);
+      outCol.push(MOSS_ROCK_MID[0] * 0.85, MOSS_ROCK_MID[1] * 0.85, MOSS_ROCK_MID[2] * 0.85);
+      outUv.push(1, 0);
+      outPos.push(tipx - ux * hw * 0.35, tipy - uy * hw * 0.35, tipz - uz * hw * 0.35);
+      outNrm.push(nx, ny, nz);
+      outCol.push(MOSS_BRIGHT[0] * 1.15, MOSS_BRIGHT[1] * 1.15, MOSS_BRIGHT[2] * 1.15);
+      outUv.push(0, 1);
+      outPos.push(tipx + ux * hw * 0.35, tipy + uy * hw * 0.35, tipz + uz * hw * 0.35);
+      outNrm.push(nx, ny, nz);
+      outCol.push(MOSS_BRIGHT[0] * 1.15, MOSS_BRIGHT[1] * 1.15, MOSS_BRIGHT[2] * 1.15);
+      outUv.push(1, 1);
+      outIdx.push(vi0, vi0 + 1, vi0 + 2, vi0 + 1, vi0 + 3, vi0 + 2);
+      vcount += 4;
+    }
+  }
+
   const shell = new THREE.BufferGeometry();
   shell.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
   shell.setAttribute('normal', new THREE.Float32BufferAttribute(outNrm, 3));
@@ -363,7 +449,7 @@ function addCliff(ctx: GeoCtx, x: number, z: number, w: number, h: number, d: nu
     const cz = z + Math.sin(ang) * d * off;
     g.translate(cx, cy, cz);
     ctx.detail.push(g);
-    addMossShell(ctx, g, cx, cy, cz, ww, hh * 0.62, dd, seed, 0.16 + rng() * 0.3);
+    addMossShell(ctx, g, cx, cy, cz, ww, hh * 0.62, dd, seed + i, 0.3 + rng() * 0.3);
   }
 }
 
@@ -372,7 +458,7 @@ const toriiLanternX = (span: number): number => span / 2 - toriiPillarW(span) * 
 const toriiLanternY = (height: number): number => height * 0.76 - height * 0.03;
 const toriiLanternR = (span: number): number => Math.max(0.18, span * 0.035);
 
-/** Vermilion torii gate (generic, used at district approaches and the grand torii). */
+/** Vermilion torii gate (used at the grand torii). */
 function addTorii(
   ctx: GeoCtx,
   cx: number,
@@ -607,28 +693,6 @@ function buildWindmillSails(): { mesh: THREE.Mesh; mat: THREE.Material; geo: THR
   return { mesh: new THREE.Mesh(geo, mat), mat, geo };
 }
 
-/** Timber lantern gate (Windmill Heights). Local: spans X, opening along Z. */
-function buildLanternGate(c: GeoCtx, span: number, height: number, wood: RGB = WOOD): void {
-  const hx = span / 2;
-  for (const sx of [-1, 1]) {
-    box(c, 0.34, height, 0.34, sx * hx, height / 2, 0, wood);
-    box(c, 0.5, 0.42, 0.5, sx * hx, 0.21, 0, STONE);
-    box(c, 0.42, 0.14, 0.42, sx * hx, height - 0.1, 0, WOOD_DARK);
-    // Diagonal braces.
-    box(c, 0.14, 1.2, 0.14, sx * (hx - 0.46), height - 0.72, 0, wood, { rz: sx * 0.62 });
-  }
-  box(c, span + 1.0, 0.26, 0.3, 0, height - 0.1, 0, WOOD_DARK);
-  box(c, span + 0.4, 0.2, 0.24, 0, height - 0.56, 0, wood);
-  // Little hip roof over the gate.
-  box(c, span + 1.8, 0.14, 0.9, 0, height + 0.1, 0, INK);
-  box(c, span + 1.2, 0.16, 0.6, 0, height + 0.25, 0, WOOD_DARK);
-  box(c, span + 2.2, 0.1, 0.14, 0, height + 0.05, 0.42, VERM);
-  box(c, span + 2.2, 0.1, 0.14, 0, height + 0.05, -0.42, VERM);
-  // Sign board hung under the beam.
-  box(c, span * 0.34, 0.56, 0.1, 0, height - 0.9, 0.16, WOOD_DARK);
-  box(c, span * 0.3, 0.44, 0.12, 0, height - 0.9, 0.16, WASHI);
-}
-
 /** Noren market stall. Local: faces +Z, counter along X. */
 function buildMarketStall(c: GeoCtx, cloth: RGB, seed = 1): void {
   const rng = makeRng(seed * 9151 + 7);
@@ -749,29 +813,560 @@ function addStoneLantern(ctx: GeoCtx, x: number, z: number, s = 1): void {
   sphere(ctx, 0.12 * s, x, 2.36 * s, z, STONE_LIGHT);
 }
 
-/** Seated kitsune guardian statue on a stone pedestal. Local: faces +Z. */
+/** Tapered bone/tail segment between two points with base→tip vertex colour gradient. */
+function limbSeg(
+  ctx: GeoCtx,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  rA: number,
+  rB: number,
+  seg: number,
+  cA: RGB,
+  cB: RGB,
+): void {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const len = dir.length();
+  if (len < 1e-5) return;
+  const g = new THREE.CylinderGeometry(rB, rA, len, seg, 1);
+  const pa = g.attributes.position as THREE.BufferAttribute;
+  const cols = new Float32Array(pa.count * 3);
+  for (let i = 0; i < pa.count; i++) {
+    const t = Math.min(1, Math.max(0, pa.getY(i) / len + 0.5));
+    const c = mixCol(cA, cB, t);
+    cols[i * 3] = c[0];
+    cols[i * 3 + 1] = c[1];
+    cols[i * 3 + 2] = c[2];
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize()));
+  g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  ctx.detail.push(g);
+}
+
+interface LoftRing {
+  y: number;
+  rx: number;
+  rz: number;
+  ox?: number;
+  oz?: number;
+}
+
+/** Smooth tapered lofted form: elliptical rings stacked along local Y, capped at both ends. */
+function addLoft(
+  ctx: GeoCtx,
+  x: number,
+  y: number,
+  z: number,
+  rings: LoftRing[],
+  seg: number,
+  cDark: RGB,
+  cLight: RGB,
+  rot: { rx?: number; ry?: number; rz?: number } = {},
+): void {
+  const n = rings.length;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const rg = rings[i]!;
+    const t = i / (n - 1);
+    const ox = rg.ox ?? 0;
+    const oz = rg.oz ?? 0;
+    for (let k = 0; k < seg; k++) {
+      const a = (k / seg) * TAU;
+      pos.push(ox + Math.cos(a) * rg.rx, rg.y, oz + Math.sin(a) * rg.rz);
+      const front = 0.5 + 0.5 * Math.sin(a);
+      const c = mixCol(cDark, cLight, Math.min(1, 0.12 + 0.68 * t + 0.2 * front * t));
+      col.push(c[0], c[1], c[2]);
+      uv.push(k / seg, t);
+    }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    for (let k = 0; k < seg; k++) {
+      const k2 = (k + 1) % seg;
+      const a0 = i * seg + k;
+      const a1 = i * seg + k2;
+      const b0 = (i + 1) * seg + k;
+      const b1 = (i + 1) * seg + k2;
+      idx.push(a0, b0, a1, a1, b0, b1);
+    }
+  }
+  // Caps: bottom centre fan and top centre fan.
+  const r0 = rings[0]!;
+  const rT = rings[n - 1]!;
+  const botC = pos.length / 3;
+  pos.push(r0.ox ?? 0, r0.y, r0.oz ?? 0);
+  const bot = mixCol(cDark, cLight, 0.1);
+  col.push(bot[0], bot[1], bot[2]);
+  uv.push(0.5, 0);
+  for (let k = 0; k < seg; k++) idx.push(botC, k, (k + 1) % seg);
+  const topC = pos.length / 3;
+  pos.push(rT.ox ?? 0, rT.y, rT.oz ?? 0);
+  const top = mixCol(cDark, cLight, 0.95);
+  col.push(top[0], top[1], top[2]);
+  uv.push(0.5, 1);
+  const topBase = (n - 1) * seg;
+  for (let k = 0; k < seg; k++) idx.push(topC, topBase + ((k + 1) % seg), topBase + k);
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  if (rot.rx) g.rotateX(rot.rx);
+  if (rot.rz) g.rotateZ(rot.rz);
+  if (rot.ry) g.rotateY(rot.ry);
+  g.translate(x, y, z);
+  g.computeVertexNormals();
+  ctx.detail.push(g);
+}
+
+/** Flowing tapered tail frond swept through local-space control points, with split feather tips. */
+function addTailFrond(
+  ctx: GeoCtx,
+  fx: number,
+  y0: number,
+  fz: number,
+  s: number,
+  ctrl: ReadonlyArray<readonly [number, number, number]>,
+  rBase: number,
+  rMid: number,
+  tipLen = 0.22,
+): void {
+  const curve = new THREE.CatmullRomCurve3(
+    ctrl.map(([px, py, pz]) => new THREE.Vector3(fx + px * s, y0 + py * s, fz + pz * s)),
+    false,
+    'catmullrom',
+    0.5,
+  );
+  const rings = 9;
+  const seg = 5;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const p = new THREE.Vector3();
+  const tan = new THREE.Vector3();
+  const u = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  const ref = new THREE.Vector3();
+  for (let i = 0; i <= rings; i++) {
+    const f = i / rings;
+    curve.getPoint(f, p);
+    curve.getTangent(f, tan).normalize();
+    if (Math.abs(tan.z) < 0.85) ref.set(0, 0, 1);
+    else ref.set(1, 0, 0);
+    u.crossVectors(tan, ref).normalize();
+    v.crossVectors(tan, u).normalize();
+    const r = (f < 0.42 ? rBase + (rMid - rBase) * (f / 0.42) : rMid + (0.035 - rMid) * ((f - 0.42) / 0.58)) * s;
+    const c = f < 0.35 ? mixCol(STONE_DARK, STONE, f / 0.35) : mixCol(STONE, STONE_LIGHT, (f - 0.35) / 0.65);
+    for (let j = 0; j < seg; j++) {
+      const a = (j / seg) * TAU;
+      const cx = Math.cos(a) * r;
+      const cy = Math.sin(a) * r;
+      pos.push(p.x + u.x * cx + v.x * cy, p.y + u.y * cx + v.y * cy, p.z + u.z * cx + v.z * cy);
+      col.push(c[0], c[1], c[2]);
+      uv.push(j / seg, f);
+    }
+  }
+  for (let i = 0; i < rings; i++) {
+    for (let j = 0; j < seg; j++) {
+      const j2 = (j + 1) % seg;
+      const a0 = i * seg + j;
+      const a1 = i * seg + j2;
+      const b0 = (i + 1) * seg + j;
+      const b1 = (i + 1) * seg + j2;
+      idx.push(a0, a1, b0, a1, b1, b0);
+    }
+  }
+  const baseC = pos.length / 3;
+  curve.getPoint(0, p);
+  pos.push(p.x, p.y, p.z);
+  col.push(STONE_DARK[0], STONE_DARK[1], STONE_DARK[2]);
+  uv.push(0.5, 0);
+  for (let j = 0; j < seg; j++) idx.push(baseC, (j + 1) % seg, j);
+  const tipC = pos.length / 3;
+  curve.getPoint(1, p);
+  pos.push(p.x, p.y, p.z);
+  col.push(STONE_LIGHT[0], STONE_LIGHT[1], STONE_LIGHT[2]);
+  uv.push(0.5, 1);
+  const topBase = rings * seg;
+  for (let j = 0; j < seg; j++) idx.push(tipC, topBase + j, topBase + ((j + 1) % seg));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  ctx.detail.push(g);
+
+  // Feathered flame-tip: two splayed petals continuing the tail tangent.
+  const tip = curve.getPoint(1, new THREE.Vector3());
+  const dir = curve.getTangent(1, new THREE.Vector3()).normalize();
+  const align = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+  for (let k = 0; k < 2; k++) {
+    const petal = makePetal(
+      (tipLen - k * 0.05) * s,
+      (0.085 - k * 0.015) * s,
+      STONE_LIGHT,
+      mixCol(STONE_LIGHT, WASHI, 0.45),
+      0.24,
+      0.16,
+    );
+    petal.rotateY((k === 0 ? 1 : -1) * (0.28 + k * 0.06));
+    petal.applyQuaternion(align);
+    petal.translate(tip.x, tip.y, tip.z);
+    ctx.detail.push(petal);
+  }
+}
+
+/** Seated kitsune guardian statue on a stepped stone pedestal. Local: faces +Z. */
 function addKitsune(ctx: GeoCtx, x: number, z: number, s = 1): void {
-  box(ctx, 0.78 * s, 0.62 * s, 0.86 * s, x, 0.31 * s, z, STONE);
-  box(ctx, 0.88 * s, 0.1 * s, 0.96 * s, x, 0.66 * s, z, STONE_LIGHT);
-  const y0 = 0.71 * s;
-  sphere(ctx, 0.34 * s, x, y0 + 0.32 * s, z - 0.12 * s, STONE_LIGHT, {}, 1, 1.05, 1.15);
-  sphere(ctx, 0.24 * s, x, y0 + 0.62 * s, z + 0.1 * s, STONE_LIGHT, {}, 1, 1.25, 0.95);
-  for (const sx of [-1, 1]) {
-    cyl(ctx, 0.075 * s, 0.095 * s, 0.62 * s, x + sx * 0.13 * s, y0 + 0.31 * s, z + 0.24 * s, STONE_LIGHT, { seg: 6 });
+  // --- stepped stone plinth with overhanging cap and a carved front panel.
+  box(ctx, 0.94 * s, 0.2 * s, 1.04 * s, x, 0.1 * s, z, STONE_DARK);
+  box(ctx, 0.8 * s, 0.44 * s, 0.88 * s, x, 0.42 * s, z, STONE);
+  box(ctx, 0.94 * s, 0.1 * s, 1.02 * s, x, 0.69 * s, z, STONE_LIGHT);
+  box(ctx, 0.52 * s, 0.26 * s, 0.03 * s, x, 0.42 * s, z + 0.445 * s, STONE_DARK);
+  box(ctx, 0.4 * s, 0.15 * s, 0.035 * s, x, 0.42 * s, z + 0.45 * s, STONE_LIGHT);
+  cyl(ctx, 0.07 * s, 0.07 * s, 0.022 * s, x, 0.42 * s, z + 0.47 * s, VERM, { rx: Math.PI / 2, seg: 8 });
+  // Small moss patches at the pedestal foot.
+  for (const [mx, mz, mr] of [[-0.38, 0.42, 0.1], [0.36, 0.34, 0.08], [-0.32, -0.4, 0.09]] as const) {
+    const mg = new THREE.SphereGeometry(mr * s, 6, 4);
+    mg.scale(1.35, 0.7, 0.9);
+    push(ctx, mg, x + mx * s, 0.04 * s, z + mz * s, MOSS_DARK);
   }
-  sphere(ctx, 0.21 * s, x, y0 + 1.02 * s, z + 0.16 * s, STONE_LIGHT);
-  cone(ctx, 0.12 * s, 0.26 * s, x, y0 + 0.98 * s, z + 0.36 * s, STONE_LIGHT, { rx: Math.PI / 2, seg: 6 });
-  for (const sx of [-1, 1]) {
-    cone(ctx, 0.075 * s, 0.22 * s, x + sx * 0.11 * s, y0 + 1.22 * s, z + 0.14 * s, STONE_LIGHT, { seg: 5 });
+
+  const y0 = 0.74 * s;
+  const fx = x;
+  const fz = z;
+
+  // --- haunches resting on the plinth.
+  addLoft(
+    ctx,
+    fx,
+    y0,
+    fz,
+    [
+      { y: 0.02 * s, rx: 0.24 * s, rz: 0.34 * s, oz: -0.1 * s },
+      { y: 0.12 * s, rx: 0.35 * s, rz: 0.45 * s, oz: -0.12 * s },
+      { y: 0.3 * s, rx: 0.35 * s, rz: 0.45 * s, oz: -0.14 * s },
+      { y: 0.48 * s, rx: 0.29 * s, rz: 0.37 * s, oz: -0.12 * s },
+      { y: 0.66 * s, rx: 0.19 * s, rz: 0.25 * s, oz: -0.06 * s },
+      { y: 0.76 * s, rx: 0.1 * s, rz: 0.14 * s, oz: 0.0 },
+    ],
+    10,
+    STONE_DARK,
+    STONE_LIGHT,
+  );
+
+  // --- upright chest and waist leaning slightly forward.
+  addLoft(
+    ctx,
+    fx,
+    y0,
+    fz,
+    [
+      { y: 0.06 * s, rx: 0.25 * s, rz: 0.24 * s, oz: 0.02 * s },
+      { y: 0.22 * s, rx: 0.23 * s, rz: 0.22 * s, oz: 0.06 * s },
+      { y: 0.4 * s, rx: 0.24 * s, rz: 0.2 * s, oz: 0.1 * s },
+      { y: 0.58 * s, rx: 0.23 * s, rz: 0.19 * s, oz: 0.12 * s },
+      { y: 0.72 * s, rx: 0.18 * s, rz: 0.16 * s, oz: 0.14 * s },
+      { y: 0.82 * s, rx: 0.11 * s, rz: 0.11 * s, oz: 0.15 * s },
+    ],
+    10,
+    STONE_DARK,
+    STONE_LIGHT,
+  );
+
+  // --- wedge-shaped skull (lofted along +Z, tilted slightly nose-down).
+  addLoft(
+    ctx,
+    fx,
+    y0 + 0.99 * s,
+    fz + 0.1 * s,
+    [
+      { y: -0.2 * s, rx: 0.04 * s, rz: 0.05 * s },
+      { y: -0.14 * s, rx: 0.14 * s, rz: 0.15 * s },
+      { y: -0.02 * s, rx: 0.18 * s, rz: 0.185 * s },
+      { y: 0.1 * s, rx: 0.165 * s, rz: 0.17 * s },
+      { y: 0.2 * s, rx: 0.115 * s, rz: 0.13 * s },
+      { y: 0.3 * s, rx: 0.07 * s, rz: 0.085 * s },
+    ],
+    10,
+    STONE_DARK,
+    STONE_LIGHT,
+    { rx: Math.PI / 2 + 0.1 },
+  );
+  // --- narrow wedge muzzle continuing forward from the skull.
+  addLoft(
+    ctx,
+    fx,
+    y0 + 0.945 * s,
+    fz,
+    [
+      { y: 0.24 * s, rx: 0.072 * s, rz: 0.078 * s },
+      { y: 0.34 * s, rx: 0.056 * s, rz: 0.062 * s },
+      { y: 0.46 * s, rx: 0.041 * s, rz: 0.047 * s },
+      { y: 0.54 * s, rx: 0.028 * s, rz: 0.034 * s },
+    ],
+    8,
+    STONE_DARK,
+    STONE_LIGHT,
+    { rx: Math.PI / 2 + 0.14 },
+  );
+  // lower jaw wedge tucked under the muzzle gives a carved mouth crease.
+  addLoft(
+    ctx,
+    fx,
+    y0 + 0.875 * s,
+    fz,
+    [
+      { y: 0.18 * s, rx: 0.05 * s, rz: 0.042 * s },
+      { y: 0.29 * s, rx: 0.043 * s, rz: 0.036 * s },
+      { y: 0.4 * s, rx: 0.028 * s, rz: 0.024 * s },
+    ],
+    6,
+    STONE_DARK,
+    STONE,
+    { rx: Math.PI / 2 + 0.18 },
+  );
+  // raised nose bridge running from the brow to the nose tip.
+  box(ctx, 0.046 * s, 0.036 * s, 0.24 * s, fx, y0 + 0.962 * s, fz + 0.36 * s, STONE_LIGHT, { rx: 0.28 });
+  // defined black wedge nose with philtrum and mouth-corner creases.
+  const nose = new THREE.ConeGeometry(0.045 * s, 0.08 * s, 4);
+  nose.scale(1.15, 1, 0.78);
+  nose.rotateY(Math.PI / 4);
+  nose.rotateX(Math.PI / 2);
+  push(ctx, nose, fx, y0 + 0.928 * s, fz + 0.572 * s, INK);
+  box(ctx, 0.014 * s, 0.06 * s, 0.02 * s, fx, y0 + 0.888 * s, fz + 0.548 * s, INK, { rx: 0.16 });
+  for (const side of [-1, 1]) {
+    box(ctx, 0.08 * s, 0.014 * s, 0.022 * s, fx + side * 0.058 * s, y0 + 0.87 * s, fz + 0.47 * s, STONE_DARK, {
+      ry: -side * 0.36,
+      rz: -side * 0.12,
+    });
   }
-  // Vermilion bib + curled tail.
-  box(ctx, 0.28 * s, 0.18 * s, 0.06 * s, x, y0 + 0.82 * s, z + 0.31 * s, VERM);
-  cyl(ctx, 0.075 * s, 0.12 * s, 0.72 * s, x + 0.26 * s, y0 + 0.72 * s, z - 0.26 * s, STONE_LIGHT, {
-    rx: -0.5,
-    rz: -0.3,
-    seg: 6,
+
+  // --- angular fox face: slit eyes, brow ridges, cheek tufts, pointed ears with tufts.
+  for (const side of [-1, 1]) {
+    // slanted dark slit eye + outer corner flick.
+    box(ctx, 0.105 * s, 0.032 * s, 0.03 * s, fx + side * 0.098 * s, y0 + 1.02 * s, fz + 0.268 * s, INK, {
+      ry: -side * 0.44,
+      rz: side * 0.3,
+    });
+    box(ctx, 0.05 * s, 0.022 * s, 0.026 * s, fx + side * 0.152 * s, y0 + 1.044 * s, fz + 0.242 * s, INK, {
+      ry: -side * 0.44,
+      rz: side * 0.55,
+    });
+    // heavy angled brow ridge.
+    box(ctx, 0.148 * s, 0.042 * s, 0.046 * s, fx + side * 0.105 * s, y0 + 1.083 * s, fz + 0.252 * s, STONE_LIGHT, {
+      ry: -side * 0.42,
+      rz: side * 0.34,
+    });
+    // dark incised forehead line above the brow.
+    box(ctx, 0.07 * s, 0.018 * s, 0.022 * s, fx + side * 0.076 * s, y0 + 1.122 * s, fz + 0.24 * s, STONE_DARK, {
+      ry: -side * 0.4,
+      rz: side * 0.48,
+    });
+    // subtle dark cheek stripe.
+    box(ctx, 0.085 * s, 0.018 * s, 0.022 * s, fx + side * 0.15 * s, y0 + 0.972 * s, fz + 0.2 * s, STONE_DARK, {
+      ry: -side * 0.62,
+      rz: -side * 0.26,
+    });
+    // cheek-fur tufts sweeping out and back.
+    for (let k = 0; k < 4; k++) {
+      const tuft = makePetal((0.21 - k * 0.032) * s, (0.082 - k * 0.01) * s, STONE, STONE_LIGHT, 0.3, 0.24);
+      tuft.rotateX(0.18 + k * 0.13);
+      tuft.rotateY(side * (1.92 + k * 0.27));
+      tuft.translate(fx + side * 0.13 * s, y0 + (1.015 - k * 0.045) * s, fz + (0.215 - k * 0.04) * s);
+      ctx.detail.push(tuft);
+    }
+    // tall wedge ears with recessed dark inner face.
+    const ear = new THREE.ConeGeometry(0.135 * s, 0.5 * s, 4);
+    ear.scale(1, 1, 0.5);
+    ear.translate(0, 0.25 * s, 0);
+    ear.rotateY(Math.PI / 4);
+    ear.rotateZ(-side * 0.26);
+    ear.rotateX(0.1);
+    push(ctx, ear, fx + side * 0.112 * s, y0 + 1.09 * s, fz + 0.19 * s, STONE_LIGHT);
+    const inner = new THREE.ConeGeometry(0.078 * s, 0.35 * s, 4);
+    inner.scale(1, 1, 0.3);
+    inner.translate(0, 0.175 * s, 0);
+    inner.rotateY(Math.PI / 4);
+    inner.rotateZ(-side * 0.26);
+    inner.rotateX(0.1);
+    push(ctx, inner, fx + side * 0.116 * s, y0 + 1.115 * s, fz + 0.225 * s, STONE_DARK);
+    // inner ear fur tufts poking up from the ear base.
+    for (let k = 0; k < 2; k++) {
+      const et = makePetal((0.15 - k * 0.045) * s, 0.045 * s, STONE, STONE_LIGHT, 0.24, 0.12);
+      et.rotateX(-1.35 + k * 0.1);
+      et.rotateZ(-side * (0.18 + k * 0.12));
+      et.translate(fx + side * (0.098 + k * 0.026) * s, y0 + (1.115 + k * 0.015) * s, fz + 0.232 * s);
+      ctx.detail.push(et);
+    }
+  }
+  // --- forehead vermilion diamond in a dark carved surround.
+  box(ctx, 0.056 * s, 0.056 * s, 0.022 * s, fx, y0 + 1.132 * s, fz + 0.238 * s, STONE_DARK, {
+    rz: Math.PI / 4,
+    rx: -0.45,
   });
-  sphere(ctx, 0.11 * s, x + 0.42 * s, y0 + 1.06 * s, z - 0.48 * s, WASHI);
+  box(ctx, 0.036 * s, 0.036 * s, 0.028 * s, fx, y0 + 1.132 * s, fz + 0.242 * s, VERM, {
+    rz: Math.PI / 4,
+    rx: -0.45,
+  });
+
+  // --- straight tapered forelegs, paws with carved toes and tucked hind paws.
+  for (const side of [-1, 1]) {
+    limbSeg(
+      ctx,
+      [fx + side * 0.13 * s, y0 + 0.56 * s, fz + 0.24 * s],
+      [fx + side * 0.135 * s, y0 + 0.11 * s, fz + 0.34 * s],
+      0.095 * s,
+      0.062 * s,
+      7,
+      STONE,
+      STONE_LIGHT,
+    );
+    const paw = new THREE.SphereGeometry(0.1 * s, 8, 6);
+    paw.scale(0.95, 0.62, 1.55);
+    push(ctx, paw, fx + side * 0.135 * s, y0 + 0.075 * s, fz + 0.44 * s, STONE_LIGHT);
+    for (let t = -1; t <= 1; t++) {
+      box(ctx, 0.016 * s, 0.024 * s, 0.13 * s, fx + side * 0.135 * s + t * 0.05 * s, y0 + 0.12 * s, fz + 0.53 * s, STONE_DARK);
+    }
+    const hindPaw = new THREE.SphereGeometry(0.11 * s, 8, 6);
+    hindPaw.scale(0.8, 0.55, 1.6);
+    push(ctx, hindPaw, fx + side * 0.3 * s, y0 + 0.07 * s, fz + 0.08 * s, STONE_LIGHT);
+  }
+
+  // --- nine-tail fan: seven asymmetric flowing fronds arching behind and around the body.
+  const tails: Array<{
+    pts: Array<[number, number, number]>;
+    rBase: number;
+    rMid: number;
+    tip: number;
+  }> = [
+    // far left: sweeps wide then curls up and back in
+    {
+      pts: [
+        [-0.16, 0.2, -0.34],
+        [-0.36, 0.26, -0.48],
+        [-0.52, 0.5, -0.6],
+        [-0.58, 0.82, -0.58],
+        [-0.5, 1.06, -0.48],
+      ],
+      rBase: 0.07,
+      rMid: 0.095,
+      tip: 0.2,
+    },
+    // left mid: deep S-curve
+    {
+      pts: [
+        [-0.13, 0.25, -0.4],
+        [-0.3, 0.48, -0.64],
+        [-0.38, 0.82, -0.78],
+        [-0.3, 1.12, -0.68],
+        [-0.4, 1.32, -0.48],
+      ],
+      rBase: 0.075,
+      rMid: 0.105,
+      tip: 0.22,
+    },
+    // left inner: tall frond, kept closer to the body
+    {
+      pts: [
+        [-0.07, 0.29, -0.38],
+        [-0.16, 0.62, -0.5],
+        [-0.2, 0.96, -0.55],
+        [-0.13, 1.26, -0.46],
+        [-0.2, 1.46, -0.32],
+      ],
+      rBase: 0.08,
+      rMid: 0.11,
+      tip: 0.24,
+    },
+    // centre crest: tallest, arcing deepest behind the haunches
+    {
+      pts: [
+        [0.0, 0.31, -0.42],
+        [0.04, 0.66, -0.72],
+        [0.01, 1.02, -0.84],
+        [0.08, 1.32, -0.68],
+        [0.02, 1.52, -0.44],
+      ],
+      rBase: 0.08,
+      rMid: 0.115,
+      tip: 0.24,
+    },
+    // right inner: slightly shorter than the left
+    {
+      pts: [
+        [0.07, 0.29, -0.38],
+        [0.18, 0.6, -0.52],
+        [0.25, 0.94, -0.58],
+        [0.2, 1.22, -0.48],
+        [0.28, 1.42, -0.34],
+      ],
+      rBase: 0.08,
+      rMid: 0.11,
+      tip: 0.22,
+    },
+    // right mid: deep arc
+    {
+      pts: [
+        [0.13, 0.25, -0.4],
+        [0.34, 0.46, -0.66],
+        [0.46, 0.8, -0.78],
+        [0.42, 1.08, -0.66],
+        [0.52, 1.28, -0.46],
+      ],
+      rBase: 0.075,
+      rMid: 0.105,
+      tip: 0.21,
+    },
+    // far right: wide outer arc
+    {
+      pts: [
+        [0.17, 0.2, -0.34],
+        [0.4, 0.25, -0.48],
+        [0.58, 0.48, -0.6],
+        [0.64, 0.78, -0.58],
+        [0.56, 1.02, -0.46],
+      ],
+      rBase: 0.07,
+      rMid: 0.095,
+      tip: 0.19,
+    },
+  ];
+  for (const t of tails) addTailFrond(ctx, fx, y0, fz, s, t.pts, t.rBase, t.rMid, t.tip);
+
+  // --- chest fur ruff: pointed stone tufts framing the bib and shoulders.
+  const ruff: Array<readonly [number, number, number, number, number, number, number]> = [
+    [0.115, 0.83, 0.235, 0.18, 0.07, 0.45, 0.6],
+    [-0.115, 0.83, 0.235, 0.18, 0.07, 0.45, -0.6],
+    [0.14, 0.74, 0.21, 0.2, 0.075, 0.72, 0.9],
+    [-0.14, 0.74, 0.21, 0.2, 0.075, 0.72, -0.9],
+    [0.14, 0.63, 0.275, 0.17, 0.065, 0.92, 0.55],
+    [-0.14, 0.63, 0.275, 0.17, 0.065, 0.92, -0.55],
+    [0.06, 0.86, 0.275, 0.14, 0.055, 0.32, 0.28],
+    [-0.06, 0.86, 0.275, 0.14, 0.055, 0.32, -0.28],
+  ];
+  for (const [lx, ly, lz, len, w, rx, ry] of ruff) {
+    const tuft = makePetal(len * s, w * s, STONE, STONE_LIGHT, 0.3, 0.24);
+    tuft.rotateX(rx);
+    tuft.rotateY(ry);
+    tuft.translate(fx + lx * s, y0 + ly * s, fz + lz * s);
+    ctx.detail.push(tuft);
+  }
+
+  // --- draped vermilion bib on the chest: knot, front drape, two ties and a small gold bell.
+  sphere(ctx, 0.055 * s, fx, y0 + 0.86 * s, fz + 0.3 * s, VERM);
+  box(ctx, 0.28 * s, 0.24 * s, 0.045 * s, fx, y0 + 0.74 * s, fz + 0.315 * s, VERM, { rx: -0.14 });
+  box(ctx, 0.2 * s, 0.14 * s, 0.04 * s, fx, y0 + 0.6 * s, fz + 0.335 * s, VERM_DARK, { rx: -0.22 });
+  for (const side of [-1, 1]) {
+    box(ctx, 0.045 * s, 0.2 * s, 0.035 * s, fx + side * 0.075 * s, y0 + 0.76 * s, fz + 0.335 * s, VERM_DARK, { rz: side * 0.24 });
+  }
+  sphere(ctx, 0.04 * s, fx, y0 + 0.62 * s, fz + 0.36 * s, GOLD);
+  box(ctx, 0.012 * s, 0.05 * s, 0.014 * s, fx, y0 + 0.6 * s, fz + 0.398 * s, INK);
 }
 
 /** Small roadside shrine (hokora) with offering box and twin kitsune. Local: faces +Z. */
@@ -812,26 +1407,107 @@ function addShrine(ctx: GeoCtx): void {
   addKitsune(ctx, 0.92, 0.55, 0.62);
 }
 
-/** Low grassy mound: flowers and grass tufts scattered over the terrain bump (no dome mesh). */
+const mixCol = (a: RGB, b: RGB, t: number): RGB => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+];
+const scaleCol = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
+
+/**
+ * Curved teardrop petal / leaf in local space: base at the origin, grows along +Z,
+ * edges cupped upward in Y and the tip lifted. Vertex colours run base (dark) → tip (light).
+ */
+function makePetal(len: number, width: number, cBase: RGB, cTip: RGB, cup = 0.36, tipLift = 0.3): THREE.BufferGeometry {
+  const ts = [0, 0.26, 0.56, 0.84, 1.0];
+  const ws = [0.14, 0.5, 0.54, 0.32, 0.03];
+  const pos: number[] = [];
+  const col: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i < ts.length; i++) {
+    const t = ts[i]!;
+    const hw = width * ws[i]!;
+    const z = t * len;
+    const c = mixCol(cBase, cTip, Math.pow(t, 0.8));
+    for (let j = -1; j <= 1; j++) {
+      const px = j * hw;
+      const py = Math.abs(j) * cup * hw + tipLift * len * t * t;
+      const edge = j === 0 ? 1 : 1.04;
+      pos.push(px, py, z);
+      col.push(c[0] * edge, c[1] * edge, c[2] * edge);
+      uv.push(0.5 + j * 0.5, t);
+    }
+  }
+  for (let i = 0; i < ts.length - 1; i++) {
+    for (let j = 0; j < 2; j++) {
+      const a = i * 3 + j;
+      const b = a + 1;
+      const c = a + 3;
+      const d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Single wildflower: bent stem, two stem leaves, a ring of cupped petals and a gold disc centre. */
+function addWildflower(ctx: GeoCtx, rng: () => number, x: number, y: number, z: number, size: number, color: RGB): void {
+  const h = 0.14 + rng() * 0.24;
+  const lean = (rng() - 0.5) * 0.36;
+  const stem = new THREE.CylinderGeometry(0.009, 0.016, h, 5);
+  stem.translate(0, h / 2, 0);
+  stem.rotateZ(lean);
+  stem.translate(x, y, z);
+  ctx.detail.push(paint(stem, STEM_GREEN));
+  const topX = x - Math.sin(lean) * h;
+  const topY = y + Math.cos(lean) * h;
+
+  // Two small leaves along the stem.
+  for (let i = 0; i < 2; i++) {
+    const lg = makePetal(size * (0.6 + rng() * 0.2), size * 0.3, LEAF_GREEN_DARK, LEAF_GREEN_LIGHT, 0.3, 0.3);
+    lg.rotateX(-0.5 - rng() * 0.5);
+    lg.rotateY(rng() * TAU);
+    lg.translate(x + (rng() - 0.5) * 0.02, y + h * (0.28 + i * 0.24), z + (rng() - 0.5) * 0.02);
+    ctx.detail.push(lg);
+  }
+
+  // Petals fan out around the head, cupped upward.
+  const count = 5 + Math.floor(rng() * 3);
+  const cBase = scaleCol(color, 0.62);
+  const cTip = mixCol(scaleCol(color, 1.12), FLOWER_WHITE, 0.22);
+  const tilt = 0.34 + rng() * 0.34;
+  for (let i = 0; i < count; i++) {
+    const pg = makePetal(size * (0.5 + rng() * 0.14), size * (0.36 + rng() * 0.12), cBase, cTip, 0.4, 0.34);
+    pg.rotateX(-tilt - (rng() - 0.5) * 0.2);
+    pg.rotateY((i / count) * TAU + (rng() - 0.5) * 0.3);
+    pg.translate(topX, topY, z);
+    ctx.detail.push(pg);
+  }
+
+  const centre = new THREE.SphereGeometry(size * 0.2, 7, 4);
+  centre.scale(1, 0.55, 1);
+  centre.translate(topX, topY + size * 0.05, z);
+  ctx.detail.push(paint(centre, FLOWER_CENTER));
+}
+
+/** Low grassy mound: wildflowers scattered over the terrain bump (grass tufts come from the world grass layer). */
 function addFlowerHill(ctx: GeoCtx, x: number, z: number, r: number, seed = 1): void {
   const rng = makeRng(seed * 6131 + 17);
-  const petals = [FLOWER_PINK, FLOWER_WHITE, FLOWER_YELLOW];
-  for (let i = 0; i < 26; i++) {
+  const colors = [FLOWER_PINK, FLOWER_WHITE, FLOWER_YELLOW, FLOWER_VIOLET, FLOWER_PINK, FLOWER_WHITE];
+  for (let i = 0; i < 36; i++) {
     const a = rng() * TAU;
     const rr = Math.sqrt(rng()) * r * 0.9;
     const px = x + Math.sin(a) * rr;
     const pz = z + Math.cos(a) * rr;
     const py = terrainHeight(px, pz);
-    cyl(ctx, 0.02, 0.02, 0.22, px, py + 0.11, pz, MOSS_DARK, { seg: 4 });
-    sphere(ctx, 0.11 + rng() * 0.05, px, py + 0.26, pz, petals[Math.floor(rng() * 3)]!, {}, 1, 0.7, 1);
-  }
-  for (let i = 0; i < 14; i++) {
-    const a = rng() * TAU;
-    const rr = Math.sqrt(rng()) * r * 0.85;
-    const px = x + Math.sin(a) * rr;
-    const pz = z + Math.cos(a) * rr;
-    const py = terrainHeight(px, pz);
-    cone(ctx, 0.12, 0.34, px, py + 0.15, pz, i % 2 ? MOSS : MOSS_DARK, { seg: 5, ry: rng() * TAU });
+    addWildflower(ctx, rng, px, py, pz, 0.15 + rng() * 0.12, colors[Math.floor(rng() * colors.length)]!);
   }
 }
 
@@ -856,10 +1532,6 @@ function addCanal(ctx: GeoCtx, x0: number, x1: number, zc: number, half: number)
       const bz = zc + sz * (half + 0.16);
       box(ctx, w, 0.24, 0.34, mx, 0.12, bz, STONE);
       box(ctx, w, 0.06, 0.42, mx, 0.27, bz, STONE_LIGHT);
-      for (let k = 0; k < Math.max(2, Math.round(w / 2.2)); k++) {
-        const gx = a + 0.6 + rng() * (w - 1.2);
-        cone(ctx, 0.16, 0.5, gx, 0.42, bz + sz * 0.1, k % 2 ? MOSS : MOSS_DARK, { seg: 5, ry: rng() * TAU });
-      }
     }
   }
 }
@@ -869,20 +1541,15 @@ interface SwayDef {
   y: number;
   z: number;
   phase: number;
-  paper: RGB;
-  key: 'gold' | 'verm' | 'grand';
 }
 
 const CANAL = { x0: -28, x1: -6, z: 25, half: 1.8 };
 const BRIDGE = { x: -17, z: 25, spanX: 4.2, spanZ: 5.6 };
 const TOWER = { x: -20.9, z: 20.9 };
-const MARKET_GATE = { x: -51, z: -8.2, span: 6.0, h: 4.3, ry: 0 };
-const WIND_GATE = { x: -43.4, z: -43.4, span: 6.0, h: 4.6, ry: -Math.PI * 0.75 };
 const SHRINE = { x: -58.6, z: -58.6, ry: Math.PI / 4 };
 const PAGODA = { x: 17, z: -59.0 };
-const PAGODA_TORII = { x: 17, z: -43.8, span: 6.2, h: 5.8 };
 const GRAND_TORII = { x: 17, z: 9.8, span: 9.2, h: 9.6 };
-const HILLS: Array<[number, number, number, number]> = [
+export const HILLS: Array<[number, number, number, number]> = [
   [-62.6, -52.0, 2.4, 1],
   [-52.0, -62.6, 2.4, 2],
   [-39.6, -62.4, 2.0, 3],
@@ -907,42 +1574,17 @@ const PINES: Array<[number, number, number, number]> = [
 ];
 
 function swayPositions(): SwayDef[] {
-  const out: SwayDef[] = [];
-  const local = (g: { x: number; z: number; ry: number }, lx: number, ly: number, lz: number): [number, number, number] => {
-    const c = Math.cos(g.ry);
-    const s = Math.sin(g.ry);
-    return [g.x + lx * c + lz * s, ly, g.z - lx * s + lz * c];
-  };
-  let phase = 0;
-  const addRow = (g: { x: number; z: number; ry: number; span: number; h: number }) => {
-    const baseY = terrainHeight(g.x, g.z);
-    for (const k of [-0.4, -0.25, 0.25, 0.4]) {
-      const [wx, , wz] = local(g, k * g.span, 0, 0);
-      const gold = phase % 2 === 0;
-      out.push({
-        x: wx,
-        y: baseY + g.h - 0.66,
-        z: wz,
-        phase: phase++ * 0.9,
-        paper: gold ? GLOW : VERM,
-        key: gold ? 'gold' : 'verm',
-      });
-    }
-  };
-  addRow(MARKET_GATE);
-  addRow(WIND_GATE);
   const gx = GRAND_TORII.x;
   const gz = GRAND_TORII.z;
   const gy = terrainHeight(gx, gz) + toriiLanternY(GRAND_TORII.h);
   const lx = toriiLanternX(GRAND_TORII.span);
+  const out: SwayDef[] = [];
   for (const sx of [-1, 1]) {
     out.push({
       x: gx + sx * lx,
       y: gy,
       z: gz,
-      phase: phase++ * 0.9,
-      paper: GLOW,
-      key: 'grand',
+      phase: out.length * 0.9,
     });
   }
   return out;
@@ -961,34 +1603,25 @@ export const LANDMARK_OBSTACLES: Array<{ x: number; z: number; r: number }> = ((
   add(TOWER.x, TOWER.z, 1.4);
   for (const [cx, cz, w] of CLIFFS) add(cx, cz, Math.max(0.85, w * 0.62));
   for (const [px, pz] of PINES) add(px, pz, 0.4);
-  // Lantern Market: gate posts + stalls.
-  for (const sx of [-1, 1]) add(MARKET_GATE.x + sx * MARKET_GATE.span / 2, MARKET_GATE.z, 0.35);
+  // Lantern Market: stalls.
   add(-58.6, -9.4, 1.55);
   add(-43.4, -9.4, 1.55);
-  // Windmill Heights: windmill, gate posts, shrine, kitsune, hills.
+  // Windmill Heights: windmill, shrine, kitsune, hills.
   add(WINDMILL.x, WINDMILL.z, 2.55);
-  for (const sx of [-1, 1]) {
-    const lx = sx * WIND_GATE.span / 2;
-    const c = Math.cos(WIND_GATE.ry);
-    const s = Math.sin(WIND_GATE.ry);
-    add(WIND_GATE.x + lx * c, WIND_GATE.z - lx * s, 0.35);
-  }
   add(SHRINE.x, SHRINE.z, 1.35);
   const sc = Math.cos(SHRINE.ry);
   const ss = Math.sin(SHRINE.ry);
   for (const sx of [-1, 1]) {
     add(SHRINE.x + sx * 0.92 * sc + 0.55 * ss, SHRINE.z - sx * 0.92 * ss + 0.55 * sc, 0.5);
   }
-  for (const [hx, hz, r] of HILLS) add(hx, hz, r);
-  // Moon Pagoda: pagoda base, torii posts, stone lantern rows.
+  // Flower hills are walkable terrain mounds (no colliders).
+  // Moon Pagoda: pagoda base, stone lantern rows.
   add(PAGODA.x, PAGODA.z, 3.6);
   for (const sx of [-1, 1]) {
-    add(PAGODA_TORII.x + sx * PAGODA_TORII.span / 2, PAGODA_TORII.z, 0.42);
     for (const lz of [-45.5, -56.5]) add(PAGODA.x + sx * 3.4, lz, 0.45);
   }
-  // Grand Torii: giant pillar bases, guardian kitsune, stone lanterns.
-  const gtPillar = GRAND_TORII.span * 0.065 * 0.74;
-  for (const sx of [-1, 1]) add(GRAND_TORII.x + sx * GRAND_TORII.span / 2, GRAND_TORII.z, gtPillar);
+  // Grand Torii site: guardian kitsune and stone lanterns remain; the gate was
+  // removed because its span intersected the pagoda building.
   add(9.4, 9.4, 0.65);
   add(9.4, 24.6, 0.65);
   add(9.4, 17, 0.45);
@@ -1005,33 +1638,21 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   sub(ctx, at(TOWER.x, gy(TOWER.x, TOWER.z), TOWER.z, 0), (c) => addLanternTower(c, 0, 0, 7.6));
   for (const [cx, cz, w, h, d, seed] of CLIFFS) addCliff(ctx, cx, cz, w, h, d, seed);
   // --- Lantern Market
-  sub(ctx, at(MARKET_GATE.x, gy(MARKET_GATE.x, MARKET_GATE.z), MARKET_GATE.z, MARKET_GATE.ry), (c) =>
-    buildLanternGate(c, MARKET_GATE.span, MARKET_GATE.h, WOOD),
-  );
   sub(ctx, at(-58.6, gy(-58.6, -9.4), -9.4, Math.PI * 0.75), (c) => buildMarketStall(c, VERM, 1));
   sub(ctx, at(-43.4, gy(-43.4, -9.4), -9.4, -Math.PI * 0.75), (c) => buildMarketStall(c, TEAL, 2));
   // --- Windmill Heights
   addWindmillTower(ctx);
-  sub(ctx, at(WIND_GATE.x, gy(WIND_GATE.x, WIND_GATE.z), WIND_GATE.z, WIND_GATE.ry), (c) =>
-    buildLanternGate(c, WIND_GATE.span, WIND_GATE.h, WOOD),
-  );
   sub(ctx, at(SHRINE.x, gy(SHRINE.x, SHRINE.z), SHRINE.z, SHRINE.ry), (c) => addShrine(c));
   for (const [hx, hz, r, seed] of HILLS) addFlowerHill(ctx, hx, hz, r, seed);
   // --- Moon Pagoda
   sub(ctx, at(PAGODA.x, gy(PAGODA.x, PAGODA.z), PAGODA.z, 0), (c) => addPagoda(c, 0, 0));
-  sub(ctx, at(PAGODA_TORII.x, gy(PAGODA_TORII.x, PAGODA_TORII.z), PAGODA_TORII.z, 0), (c) =>
-    addTorii(c, 0, 0, PAGODA_TORII.span, PAGODA_TORII.h, { lanterns: true, shimenawa: true }),
-  );
   for (const sx of [-1, 1]) {
     for (const lz of [-45.5, -56.5]) {
       const lx = PAGODA.x + sx * 3.4;
       sub(ctx, at(lx, gy(lx, lz), lz, 0), (c) => addStoneLantern(c, 0, 0, 1.15));
     }
   }
-  // --- Grand Torii
-  sub(ctx, at(GRAND_TORII.x, gy(GRAND_TORII.x, GRAND_TORII.z), GRAND_TORII.z, 0), (c) =>
-    addTorii(c, 0, 0, GRAND_TORII.span, GRAND_TORII.h, { lanterns: false, shimenawa: true }),
-  );
+  // --- Grand Torii precinct (gate removed; guardians and lanterns remain)
   sub(ctx, at(9.4, gy(9.4, 9.4), 9.4, Math.PI / 4), (c) => addKitsune(c, 0, 0, 1.5));
   sub(ctx, at(9.4, gy(9.4, 24.6), 24.6, Math.PI * 0.75), (c) => addKitsune(c, 0, 0, 1.5));
   sub(ctx, at(9.4, gy(9.4, 17), 17, 0), (c) => addStoneLantern(c, 0, 0, 1.3));
@@ -1196,43 +1817,11 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   geos.push(sails.geo);
   mats.push(sails.mat);
 
-  // --- Swaying gate lanterns (shared geometry per paper colour; grand torii has its own radius)
-  const swayGeo: Record<string, THREE.BufferGeometry> = {};
-  const swayDefs: Array<['gold' | 'verm' | 'grand', RGB, number]> = [
-    ['gold', GLOW, 0.2],
-    ['verm', VERM, 0.2],
-    ['grand', GLOW, toriiLanternR(GRAND_TORII.span)],
-  ];
-  for (const [key, paper, radius] of swayDefs) {
-    const sc: GeoCtx = { detail: [], glow: [] };
-    addLantern(sc, 0, 0, 0, radius, paper, 0.24);
-    const merged = mergeGeometries([...sc.detail, ...sc.glow], false)!;
-    for (const g of [...sc.detail, ...sc.glow]) g.dispose();
-    swayGeo[key] = merged;
-    geos.push(merged);
-  }
-  const swayMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: true });
-  mats.push(swayMat);
-  const sways: Array<{ group: THREE.Group; phase: number }> = [];
-  for (const s of swayPositions()) {
-    const group = new THREE.Group();
-    group.position.set(s.x, s.y, s.z);
-    const mesh = new THREE.Mesh(swayGeo[s.key]!, swayMat);
-    group.add(mesh);
-    scene.add(group);
-    meshes.push(group);
-    sways.push({ group, phase: s.phase });
-  }
-
   let disposed = false;
   return {
     update(_dt, elapsed) {
       koi.update(elapsed);
       sails.mesh.rotation.z = -elapsed * 0.55;
-      for (const s of sways) {
-        s.group.rotation.z = Math.sin(elapsed * 1.25 + s.phase) * 0.1;
-        s.group.rotation.x = Math.cos(elapsed * 0.9 + s.phase * 1.3) * 0.055;
-      }
     },
     dispose() {
       if (disposed) return;
