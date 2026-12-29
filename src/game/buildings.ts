@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDINGS, type BuildingStyle, type CityBuilding } from './city';
-import { createFacadeTextures } from './textures';
+import { createInkToonMaterial } from './cel';
+import { terrainHeight } from './terrain';
+import { createFacadeTextures, createRoofTextures } from './textures';
 import { clamp, makeRng } from './utils';
 
 export interface BuildingsHandle {
@@ -127,7 +129,11 @@ interface BuildCtx {
   detail: THREE.BufferGeometry[];
   accent: THREE.BufferGeometry[];
   walls: THREE.BufferGeometry[];
+  roof: THREE.BufferGeometry[];
+  roofKind: 'tile' | 'thatch';
 }
+
+const THATCH_STYLES: ReadonlySet<BuildingStyle> = new Set(['shop', 'industrial']);
 
 /** Front-local frame: local x runs along the wall, y is up, z is outward from the wall plane. */
 function frameOf(cx: number, cz: number, w: number, d: number, side: Side): Frame {
@@ -893,7 +899,7 @@ function addHipRoof(
   const rise = opts.rise ?? clamp(Math.min(rw, rd) * 0.34, 0.8, 3.6);
   const g = hipRoofGeo(rw, rd, rise);
   g.translate(cx, y, cz);
-  ctx.detail.push(paint(g, color));
+  ctx.roof.push(paint(g, color));
   addBoxC(ctx, cx, cz, rw + 0.1, 0.12, rd + 0.1, 0, y - 0.04, 0, INK);
   if (rw >= rd) {
     const rl = Math.max(0.3, rw - rd) + 0.4;
@@ -1725,6 +1731,9 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     textures.push(tex);
   }
 
+  const roofGeos = createRoofTextures();
+  textures.push(roofGeos.tile, roofGeos.thatch);
+
   const wallBuckets: Record<BuildingStyle, THREE.BufferGeometry[]> = {
     tower: [],
     office: [],
@@ -1737,6 +1746,8 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
   };
   const detailGeos: THREE.BufferGeometry[] = [];
   const accentGeos: THREE.BufferGeometry[] = [];
+  const roofTileGeos: THREE.BufferGeometry[] = [];
+  const roofThatchGeos: THREE.BufferGeometry[] = [];
 
   BUILDINGS.forEach((b, i) => {
     const seed =
@@ -1764,6 +1775,12 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     const base = TINTS[style];
     const k = 0.9 + 0.16 * b.tone;
     const wallTint: RGB = [base[0] * k * (0.97 + 0.08 * b.tone), base[1] * k, base[2] * k * (1.03 - 0.08 * b.tone)];
+    const roofKind: 'tile' | 'thatch' = THATCH_STYLES.has(style) ? 'thatch' : 'tile';
+    const roofBucket = roofKind === 'thatch' ? roofThatchGeos : roofTileGeos;
+    const wallLen = wallBuckets[style]!.length;
+    const detailLen = detailGeos.length;
+    const accentLen = accentGeos.length;
+    const roofLen = roofBucket.length;
     const ctx: BuildCtx = {
       b,
       rng,
@@ -1781,10 +1798,22 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
       wallTint,
       detail: detailGeos,
       accent: accentGeos,
-      walls: wallBuckets[style],
+      walls: wallBuckets[style]!,
+      roof: roofBucket,
+      roofKind,
     };
     BUILDERS[style](ctx);
     addAbandonedDressing(ctx);
+    // Stone footing skirt down the slope so buildings never float on uneven terrain.
+    const skirt = new THREE.BoxGeometry(b.w + 0.5, 1.1, b.d + 0.5);
+    skirt.translate(b.x, -0.4, b.z);
+    detailGeos.push(paint(skirt, [0.36, 0.32, 0.25]));
+    // Anchor every bucket added for this building to its terrain pad.
+    const padY = terrainHeight(b.x, b.z);
+    for (let k = wallLen; k < wallBuckets[style]!.length; k++) wallBuckets[style]![k]!.translate(0, padY, 0);
+    for (let k = detailLen; k < detailGeos.length; k++) detailGeos[k]!.translate(0, padY, 0);
+    for (let k = accentLen; k < accentGeos.length; k++) accentGeos[k]!.translate(0, padY, 0);
+    for (let k = roofLen; k < roofBucket.length; k++) roofBucket[k]!.translate(0, padY, 0);
   });
 
   // Wall meshes: one merged draw call per style (8 facade textures total).
@@ -1795,15 +1824,8 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     for (const g of list) g.dispose();
     if (!merged) continue;
     const tex = facades[s];
-    const spec = STYLE_MATERIAL[s];
-    // Flat printed wall: facade texture is the woodblock sheet, no PBR lighting.
-    const mat = new THREE.MeshBasicMaterial({
-      map: tex,
-      color: 0xffffff,
-      vertexColors: true,
-      fog: true,
-    });
-    void spec;
+    // Lit woodblock wall: facade texture + vertex tint, lit by sun/hemi, casts and receives shadows.
+    const mat = createInkToonMaterial({ map: tex, vertexColors: true });
     materials.push(mat);
     geometries.push(merged);
     const mesh = new THREE.Mesh(merged, mat);
@@ -1813,16 +1835,30 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     scene.add(mesh);
   }
 
-  // All trim / roof / prop geometry merged into one vertex-coloured mesh.
+  // Roof meshes: kawara tile and thatch, one draw call each.
+  const addRoofMesh = (list: THREE.BufferGeometry[], map: THREE.Texture): void => {
+    if (!list.length) return;
+    const merged = mergeGeometries(list, false);
+    for (const g of list) g.dispose();
+    if (!merged) return;
+    const mat = createInkToonMaterial({ map, vertexColors: true });
+    materials.push(mat);
+    geometries.push(merged);
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    meshes.push(mesh);
+    scene.add(mesh);
+  };
+  addRoofMesh(roofTileGeos, roofGeos.tile);
+  addRoofMesh(roofThatchGeos, roofGeos.thatch);
+
+  // All trim / roof / prop geometry merged into one lit vertex-coloured mesh.
   if (detailGeos.length) {
     const merged = mergeGeometries(detailGeos, false);
     for (const g of detailGeos) g.dispose();
     if (merged) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        vertexColors: true,
-        fog: true,
-      });
+      const mat = createInkToonMaterial({ vertexColors: true });
       materials.push(mat);
       geometries.push(merged);
       const mesh = new THREE.Mesh(merged, mat);
@@ -1833,7 +1869,7 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     }
   }
 
-  // Small HDR accent details (signs, beacons, lit strips) in one mesh.
+  // Small self-lit accent details (shoji, lantern paper, signs, beacons) in one mesh.
   if (accentGeos.length) {
     const merged = mergeGeometries(accentGeos, false);
     for (const g of accentGeos) g.dispose();

@@ -10,6 +10,8 @@ export interface QualitySettings {
   particleScale: number;
   dust: boolean;
   beams: boolean;
+  msaa: number;
+  bloom: number;
 }
 
 export const QUALITY: Record<QualityName, QualitySettings> = {
@@ -23,6 +25,8 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     particleScale: 1.15,
     dust: true,
     beams: true,
+    msaa: 4,
+    bloom: 1.0,
   },
   high: {
     name: 'high',
@@ -34,6 +38,8 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     particleScale: 0.9,
     dust: true,
     beams: true,
+    msaa: 4,
+    bloom: 0.75,
   },
   turbo: {
     name: 'turbo',
@@ -45,6 +51,8 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     particleScale: 0.55,
     dust: false,
     beams: false,
+    msaa: 0,
+    bloom: 0,
   },
 };
 

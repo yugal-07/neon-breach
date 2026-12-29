@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AnimePass } from './anime';
 import { AudioEngine } from './audio';
 import { BUILDINGS, raycastCity, resolveCircle, spawnPointAround } from './city';
+import { terrainHeight } from './terrain';
 import {
   ARENA,
   BEST_CAMPAIGN_KEY,
@@ -132,6 +133,7 @@ export class Game {
   // run state
   private state: GameState = 'menu';
   private elapsed = 0;
+  private camGroundY = 0;
   private runTime = 0;
   private lastTime = 0;
   private freeMouse = false;
@@ -652,6 +654,7 @@ export class Game {
     const q = QUALITY[name];
     this.quality = q;
     this.world.setQuality(q);
+    this.anime.setQuality(q);
     this.effects.particleScale = q.particleScale;
     this.dprScale = 1;
     this.perfAccum = 0;
@@ -1445,7 +1448,8 @@ export class Game {
 
   private spawnSupplyDrop(): void {
     const p = spawnPointAround(this.player.pos.x, this.player.pos.z, 12, 26, 1.1);
-    const dropPos = new THREE.Vector3(p.x, 0, p.z);
+    const gyDrop = terrainHeight(p.x, p.z);
+    const dropPos = new THREE.Vector3(p.x, gyDrop, p.z);
     this.pickups.spawn(dropPos, 'repair');
     this.pickups.spawn(dropPos, 'overdrive');
     this.supplyX = p.x;
@@ -1453,13 +1457,13 @@ export class Game {
     this.supplyLife = PICKUP_LIFETIME;
     this.supplyAge = 0;
     this.supplyTimer = rand(35, 55);
-    this.supplyPillar.position.set(p.x, 10.8, p.z);
+    this.supplyPillar.position.set(p.x, gyDrop + 10.8, p.z);
     this.supplyPillarMat.opacity = 0.85;
     this.supplyPillar.visible = true;
     const dist = Math.round(Math.hypot(p.x - this.player.pos.x, p.z - this.player.pos.z));
     this.showNotice(`CHARM DROP // ${dist} m`, true, 2.4);
-    this.effects.ring(new THREE.Vector3(p.x, 0.5, p.z), this.colCyan, { from: 0.5, to: 6.5, life: 0.6, strength: 1.2 });
-    this.effects.flash(new THREE.Vector3(p.x, 2.2, p.z), this.colCyan, 3.2, 0.35);
+    this.effects.ring(new THREE.Vector3(p.x, gyDrop + 0.5, p.z), this.colCyan, { from: 0.5, to: 6.5, life: 0.6, strength: 1.2 });
+    this.effects.flash(new THREE.Vector3(p.x, gyDrop + 2.2, p.z), this.colCyan, 3.2, 0.35);
   }
 
   private showUpgradeDraft(): void {
@@ -1747,14 +1751,15 @@ export class Game {
       p.onGround = false;
     }
     this.audio.dash();
-    const fxPos = this.tmpMuzzle.set(p.pos.x, p.pos.y + 0.9, p.pos.z);
+    const pgy = terrainHeight(p.pos.x, p.pos.z);
+    const fxPos = this.tmpMuzzle.set(p.pos.x, pgy + p.pos.y + 0.9, p.pos.z);
     this.effects.ring(fxPos, this.colCyan, {
       from: 0.3,
       to: 1.6,
       life: 0.26,
       strength: 1.1,
       vertical: true,
-      face: this.tmpEnd.set(p.pos.x - dx * 4, p.pos.y + 0.9, p.pos.z - dz * 4),
+      face: this.tmpEnd.set(p.pos.x - dx * 4, pgy + p.pos.y + 0.9, p.pos.z - dz * 4),
     });
     this.effects.burst(fxPos, this.colCyan, 10, {
       speed: 5.5,
@@ -1774,7 +1779,11 @@ export class Game {
     this.meleeCd = 0.9;
     const hits = this.enemies.meleeShove(p.pos.x, p.pos.z, p.yaw);
     this.audio.zap();
-    const fxPos = this.tmpMuzzle.set(p.pos.x - Math.sin(p.yaw) * 1.15, p.pos.y + 1.15, p.pos.z - Math.cos(p.yaw) * 1.15);
+    const fxPos = this.tmpMuzzle.set(
+      p.pos.x - Math.sin(p.yaw) * 1.15,
+      terrainHeight(p.pos.x, p.pos.z) + p.pos.y + 1.15,
+      p.pos.z - Math.cos(p.yaw) * 1.15,
+    );
     this.effects.flash(fxPos, this.colCyan, hits > 0 ? 1.5 : 0.9, 0.1);
     this.effects.burst(fxPos, this.colCyan, hits > 0 ? 8 : 4, {
       speed: 4.5,
@@ -2019,7 +2028,10 @@ export class Game {
     const shakeY = (Math.sin(t * 73.1 + 1.3) + Math.sin(t * 47.9) * 0.6) * 0.018 * sh;
     const shakeR = Math.sin(t * 59.7) * 0.025 * sh;
 
-    cam.position.set(p.pos.x, p.pos.y + ARENA.EYE_HEIGHT + bobAmt - this.landDip, p.pos.z);
+    const gy = terrainHeight(p.pos.x, p.pos.z);
+    if (Math.abs(gy - this.camGroundY) > 3) this.camGroundY = gy;
+    this.camGroundY = damp(this.camGroundY, gy, 20, dt);
+    cam.position.set(p.pos.x, this.camGroundY + p.pos.y + ARENA.EYE_HEIGHT + bobAmt - this.landDip, p.pos.z);
     cam.rotation.x = clamp(p.pitch + this.recoilPitch + shakeX, -1.52, 1.52);
     cam.rotation.y = p.yaw + this.recoilYaw + shakeY;
     cam.rotation.z = Math.sin(p.bobT) * 0.005 * moveFactor + shakeR;

@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createInkToonMaterial } from './cel';
+import { createKoiCanal } from './fish';
+import { buildTree } from './foliage';
+import { terrainHeight } from './terrain';
 import { makeRng, TAU } from './utils';
 
 export interface LandmarksHandle {
@@ -55,6 +59,16 @@ interface Rot {
   seg?: number;
 }
 
+/**
+ * HDR paper glow for the emissive glow bag: scales the paper colour so its brightest
+ * channel peaks at ~2.05, lifting dim reds so every lantern clears the 1.0 bloom threshold.
+ */
+function glowHdr(c: RGB): RGB {
+  const peak = Math.max(c[0], c[1], c[2], 1e-4);
+  const s = 2.05 / peak;
+  return [Math.max(c[0] * s, 1.4), Math.max(c[1] * s, 0.82), Math.max(c[2] * s, 0.3)];
+}
+
 function paint(g: THREE.BufferGeometry, c: RGB): THREE.BufferGeometry {
   const count = g.attributes.position!.count;
   const arr = new Float32Array(count * 3);
@@ -72,7 +86,7 @@ function push(ctx: GeoCtx, g: THREE.BufferGeometry, x: number, y: number, z: num
   if (o.rz) g.rotateZ(o.rz);
   if (o.ry) g.rotateY(o.ry);
   g.translate(x, y, z);
-  ctx[o.glow ? 'glow' : 'detail'].push(paint(g, c));
+  ctx[o.glow ? 'glow' : 'detail'].push(paint(g, o.glow ? glowHdr(c) : c));
 }
 
 function box(ctx: GeoCtx, w: number, h: number, d: number, x: number, y: number, z: number, c: RGB, o: Rot = {}): void {
@@ -142,35 +156,56 @@ function addArmLantern(ctx: GeoCtx, x: number, y: number, z: number, armDir: num
 }
 
 function addPine(ctx: GeoCtx, x: number, z: number, h: number, seed = 1): void {
-  const rng = makeRng(seed * 7919 + 13);
-  cyl(ctx, 0.15, 0.26, h * 0.56, x, h * 0.28, z, WOOD_DARK, { seg: 6 });
-  const layers = 4;
-  for (let i = 0; i < layers; i++) {
-    const t = i / (layers - 1);
-    const r = h * (0.3 - t * 0.14) * (0.85 + rng() * 0.3);
-    const px = x + (rng() - 0.5) * 0.5;
-    const pz = z + (rng() - 0.5) * 0.5;
-    cone(ctx, r, h * 0.28, px, h * (0.46 + t * 0.36), pz, i % 2 === 0 ? PINE : PINE_LIGHT, { seg: 7, ry: rng() * TAU });
-  }
+  ctx.detail.push(buildTree(x, terrainHeight(x, z), z, h, seed, 'pine'));
 }
 
-/** Tan weathered rock outcrop with mossy cap. */
+/** Compact mossy boulder cluster; footprint stays within ~0.62 × w of the centre. */
 function addCliff(ctx: GeoCtx, x: number, z: number, w: number, h: number, d: number, seed = 1): void {
   const rng = makeRng(seed * 3571 + 29);
+  const by = terrainHeight(x, z) - 0.3;
   for (let i = 0; i < 4; i++) {
-    const hh = h * (0.55 + rng() * 0.55);
-    const ww = w * (0.28 + rng() * 0.24);
-    const dd = d * (0.32 + rng() * 0.22);
-    const g = new THREE.CylinderGeometry(ww * 0.62, ww * 0.92, hh, 6, 1);
-    g.scale(1, 1, dd / ww);
-    push(ctx, g, x + (rng() - 0.5) * w * 0.6, hh * 0.46, z + (rng() - 0.5) * d * 0.4, i % 2 === 0 ? CLIFF : CLIFF_DARK, {
-      ry: rng() * TAU,
-      rx: (rng() - 0.5) * 0.14,
-    });
+    const hh = h * (0.6 + rng() * 0.5);
+    const ww = w * (0.3 + rng() * 0.12);
+    const dd = d * (0.34 + rng() * 0.12);
+    // PolyhedronGeometry is non-indexed; index it so it can merge with the indexed primitives.
+    const g = mergeVertices(new THREE.IcosahedronGeometry(1, 1));
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    const cols = new Float32Array(pos.count * 3);
+    const cBase = i % 2 === 0 ? CLIFF : CLIFF_DARK;
+    for (let v = 0; v < pos.count; v++) {
+      const vx = pos.getX(v);
+      const vyg = pos.getY(v);
+      const vz = pos.getZ(v);
+      const nse =
+        0.84 +
+        0.2 * Math.sin(vx * 3.1 + seed * 1.7) * Math.cos(vz * 2.7 + seed) +
+        0.12 * Math.sin(vyg * 5.3 + seed * 2.1);
+      pos.setXYZ(v, vx * nse, vyg * nse, vz * nse);
+      // Woodblock strata: darker indigo base, warm tan mid, pale sunlit top.
+      const band = Math.max(0, Math.min(1, vyg * 0.5 + 0.5));
+      const q = Math.floor(band * 3) / 2;
+      cols[v * 3] = cBase[0] * (0.78 + q * 0.34);
+      cols[v * 3 + 1] = cBase[1] * (0.78 + q * 0.34);
+      cols[v * 3 + 2] = cBase[2] * (0.82 + q * 0.3);
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.computeVertexNormals();
+    g.scale(ww, hh * 0.62, dd);
+    g.rotateX((rng() - 0.5) * 0.16);
+    g.rotateY(rng() * TAU);
+    const ang = (i / 4) * TAU + rng() * 1.3;
+    const off = i === 0 ? 0 : 0.18 + rng() * 0.12;
+    g.translate(x + Math.cos(ang) * w * off, by + hh * 0.42, z + Math.sin(ang) * d * off);
+    ctx.detail.push(g);
   }
-  sphere(ctx, w * 0.34, x, h * 0.9, z, MOSS, { ry: rng() * TAU }, 1, 0.22, 0.7);
-  sphere(ctx, w * 0.24, x + w * 0.26, h * 0.62, z + d * 0.1, MOSS_DARK, { ry: rng() * TAU }, 1, 0.2, 0.6);
+  sphere(ctx, w * 0.24, x, by + h * 0.78, z, MOSS, { ry: rng() * TAU }, 1, 0.22, 0.7);
+  sphere(ctx, w * 0.18, x + w * 0.2, by + h * 0.56, z + d * 0.12, MOSS_DARK, { ry: rng() * TAU }, 1, 0.2, 0.6);
 }
+
+const toriiPillarW = (span: number): number => Math.max(0.34, span * 0.065);
+const toriiLanternX = (span: number): number => span / 2 - toriiPillarW(span) * 1.5;
+const toriiLanternY = (height: number): number => height * 0.76 - height * 0.03;
+const toriiLanternR = (span: number): number => Math.max(0.18, span * 0.035);
 
 /** Vermilion torii gate (generic, used at district approaches and the grand torii). */
 function addTorii(
@@ -182,7 +217,7 @@ function addTorii(
   opts: { lanterns?: boolean; shimenawa?: boolean; plaque?: boolean } = {},
 ): void {
   const hx = span / 2;
-  const pillarW = Math.max(0.34, span * 0.065);
+  const pillarW = toriiPillarW(span);
   const nukiY = height * 0.76;
   const shimakiY = height * 0.96;
   for (const sx of [-1, 1]) {
@@ -216,10 +251,11 @@ function addTorii(
     }
   }
   if (opts.lanterns) {
+    const ly = toriiLanternY(height);
     for (const sx of [-1, 1]) {
-      const lx = cx + sx * (hx - pillarW * 1.5);
-      box(ctx, pillarW * 1.1, 0.07, 0.07, lx, nukiY - height * 0.04, cz, INK);
-      addLantern(ctx, lx, nukiY - height * 0.05, cz, Math.max(0.18, span * 0.035), GLOW, 0.24);
+      const lx = cx + sx * toriiLanternX(span);
+      box(ctx, pillarW * 1.1, 0.14, 0.14, lx, ly, cz, INK);
+      addLantern(ctx, lx, ly, cz, toriiLanternR(span), GLOW, 0.24);
     }
   }
 }
@@ -311,12 +347,12 @@ function addLanternTower(ctx: GeoCtx, cx: number, cz: number, h: number): void {
   box(ctx, 0.16, 0.12, 2.6, cx, roofY + 0.04, cz, VERM);
   cyl(ctx, 0.05, 0.08, 0.9, cx, roofY + 1.6, cz, GOLD, { seg: 6 });
   sphere(ctx, 0.2, cx, roofY + 2.1, cz, GOLD);
-  // Hanging lanterns on each side.
+  // Hanging lanterns on each side: arm top meets deck underside, colour alternates.
   for (const [sx, sz] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) {
     const lx = cx + sx * 1.0;
     const lz = cz + sz * 1.0;
-    box(ctx, sx === 0 ? 0.42 : 0.06, 0.06, sx === 0 ? 0.06 : 0.42, lx, 0.7 + postH - 0.3, lz, WOOD_DARK);
-    addLantern(ctx, lx, 0.7 + postH - 0.32, lz, 0.22, lx % 2 === 0 ? GLOW : VERM, 0.24);
+    box(ctx, sx === 0 ? 0.42 : 0.06, 0.06, sx === 0 ? 0.06 : 0.42, lx, 0.7 + postH - 0.12, lz, WOOD_DARK);
+    addLantern(ctx, lx, 0.7 + postH - 0.15, lz, 0.22, sx === 0 ? GLOW : VERM, 0.24);
   }
 }
 
@@ -339,7 +375,8 @@ function at(x: number, y: number, z: number, ry = 0): THREE.Matrix4 {
 /** Windmill tower body (static). Sails are built separately so they can spin. */
 const WINDMILL = { x: -43.4, z: -58.6, hubY: 8.8, yaw: -Math.PI / 4, axleZ: 1.9 };
 function addWindmillTower(ctx: GeoCtx): void {
-  sub(ctx, at(WINDMILL.x, 0, WINDMILL.z, WINDMILL.yaw), (c) => {
+  const gy = terrainHeight(WINDMILL.x, WINDMILL.z);
+  sub(ctx, at(WINDMILL.x, gy, WINDMILL.z, WINDMILL.yaw), (c) => {
     cyl(c, 2.55, 2.85, 0.8, 0, 0.4, 0, STONE, { seg: 8, ry: Math.PI / 8 });
     cyl(c, 2.35, 2.55, 0.24, 0, 0.92, 0, STONE_LIGHT, { seg: 8, ry: Math.PI / 8 });
     cyl(c, 1.62, 2.42, 9.3, 0, 0.92 + 4.65, 0, WOOD_LIGHT, { seg: 8, ry: Math.PI / 8 });
@@ -380,7 +417,7 @@ function addWindmillTower(ctx: GeoCtx): void {
 }
 
 /** Windmill sails built at local origin (facing +Z), returned as a rotating mesh. */
-function buildWindmillSails(): { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; geo: THREE.BufferGeometry } {
+function buildWindmillSails(): { mesh: THREE.Mesh; mat: THREE.Material; geo: THREE.BufferGeometry } {
   const ctx: GeoCtx = { detail: [], glow: [] };
   for (let k = 0; k < 4; k++) {
     const a = (k * Math.PI) / 2;
@@ -400,12 +437,13 @@ function buildWindmillSails(): { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial;
   cyl(ctx, 0.24, 0.24, 0.34, 0, 0, 0.28, VERM_DARK, { rx: Math.PI / 2, seg: 8 });
   const geo = mergeGeometries(ctx.detail, false)!;
   for (const g of ctx.detail) g.dispose();
-  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: true });
+  const mat = createInkToonMaterial({ vertexColors: true, fog: true });
+  mat.side = THREE.DoubleSide;
   return { mesh: new THREE.Mesh(geo, mat), mat, geo };
 }
 
 /** Timber lantern gate (Windmill Heights). Local: spans X, opening along Z. */
-function buildLanternGate(c: GeoCtx, span: number, height: number, wood: RGB = WOOD, lanterns = true): void {
+function buildLanternGate(c: GeoCtx, span: number, height: number, wood: RGB = WOOD): void {
   const hx = span / 2;
   for (const sx of [-1, 1]) {
     box(c, 0.34, height, 0.34, sx * hx, height / 2, 0, wood);
@@ -424,15 +462,6 @@ function buildLanternGate(c: GeoCtx, span: number, height: number, wood: RGB = W
   // Sign board hung under the beam.
   box(c, span * 0.34, 0.56, 0.1, 0, height - 0.9, 0.16, WOOD_DARK);
   box(c, span * 0.3, 0.44, 0.12, 0, height - 0.9, 0.16, WASHI);
-  if (!lanterns) return;
-  // Row of hanging paper lanterns.
-  const n = Math.max(3, Math.round(span / 1.15));
-  for (let i = 0; i < n; i++) {
-    const lx = -span * 0.4 + (i / (n - 1)) * span * 0.8;
-    const paper = i % 2 === 0 ? GLOW : VERM;
-    box(c, 0.03, 0.3, 0.03, lx, height - 0.68, 0.12, INK);
-    addLantern(c, lx, height - 0.66, 0.12, 0.2, paper, 0.05);
-  }
 }
 
 /** Noren market stall. Local: faces +Z, counter along X. */
@@ -464,9 +493,10 @@ function buildMarketStall(c: GeoCtx, cloth: RGB, seed = 1): void {
     else if (kind === 1) sphere(c, 0.13, px, 1.05, 0.05, i % 2 ? FLOWER_PINK : MOSS);
     else cyl(c, 0.11, 0.13, 0.24, px, 1.07, 0.05, WASHI, { seg: 8 });
   }
-  // Hanging lantern at the corner.
-  box(c, 0.4, 0.05, 0.05, 1.3, 2.28, 0.72, WOOD_DARK);
-  addLantern(c, 1.42, 2.26, 0.72, 0.19, GLOW, 0.14);
+  // Hanging lantern at the corner: bracket meets post and roof underside.
+  box(c, 0.46, 0.06, 0.05, 1.24, 2.36, 0.72, WOOD_DARK);
+  box(c, 0.3, 0.06, 0.05, 1.22, 2.36, 0.6, WOOD_DARK);
+  addLantern(c, 1.42, 2.33, 0.72, 0.19, GLOW, 0.14);
   box(c, 0.5, 0.44, 0.5, -1.0, 0.22, 0.9, WOOD_LIGHT);
   box(c, 0.42, 0.42, 0.42, -0.55, 0.21, 0.82, WOOD);
 }
@@ -617,32 +647,26 @@ function addShrine(ctx: GeoCtx): void {
   addKitsune(ctx, 0.92, 0.55, 0.62);
 }
 
-/** Low grassy mound dotted with flowers. */
+/** Low grassy mound: flowers and grass tufts scattered over the terrain bump (no dome mesh). */
 function addFlowerHill(ctx: GeoCtx, x: number, z: number, r: number, seed = 1): void {
   const rng = makeRng(seed * 6131 + 17);
-  const g = new THREE.SphereGeometry(r, 14, 7, 0, TAU, 0, Math.PI * 0.5);
-  g.scale(1, 0.42, 1);
-  push(ctx, g, x, 0, z, HILL, { ry: rng() * TAU });
-  const g2 = new THREE.SphereGeometry(r * 0.7, 10, 5, 0, TAU, 0, Math.PI * 0.5);
-  g2.scale(1, 0.46, 1);
-  push(ctx, g2, x + (rng() - 0.5) * r * 0.5, 0.05, z + (rng() - 0.5) * r * 0.5, HILL_LIGHT, { ry: rng() * TAU });
   const petals = [FLOWER_PINK, FLOWER_WHITE, FLOWER_YELLOW];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 26; i++) {
     const a = rng() * TAU;
-    const rr = Math.sqrt(rng()) * r * 0.82;
+    const rr = Math.sqrt(rng()) * r * 0.9;
     const px = x + Math.sin(a) * rr;
     const pz = z + Math.cos(a) * rr;
-    const py = Math.sqrt(Math.max(0, 1 - (rr / r) ** 2)) * r * 0.42 + 0.08;
-    cyl(ctx, 0.02, 0.02, 0.22, px, py + 0.1, pz, MOSS_DARK, { seg: 4 });
-    sphere(ctx, 0.11 + rng() * 0.05, px, py + 0.24, pz, petals[Math.floor(rng() * 3)]!, {}, 1, 0.7, 1);
+    const py = terrainHeight(px, pz);
+    cyl(ctx, 0.02, 0.02, 0.22, px, py + 0.11, pz, MOSS_DARK, { seg: 4 });
+    sphere(ctx, 0.11 + rng() * 0.05, px, py + 0.26, pz, petals[Math.floor(rng() * 3)]!, {}, 1, 0.7, 1);
   }
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 14; i++) {
     const a = rng() * TAU;
-    const rr = Math.sqrt(rng()) * r * 0.7;
+    const rr = Math.sqrt(rng()) * r * 0.85;
     const px = x + Math.sin(a) * rr;
     const pz = z + Math.cos(a) * rr;
-    const py = Math.sqrt(Math.max(0, 1 - (rr / r) ** 2)) * r * 0.42;
-    cone(ctx, 0.12, 0.34, px, py + 0.14, pz, i % 2 ? MOSS : MOSS_DARK, { seg: 5, ry: rng() * TAU });
+    const py = terrainHeight(px, pz);
+    cone(ctx, 0.12, 0.34, px, py + 0.15, pz, i % 2 ? MOSS : MOSS_DARK, { seg: 5, ry: rng() * TAU });
   }
 }
 
@@ -651,13 +675,8 @@ function addCanal(ctx: GeoCtx, x0: number, x1: number, zc: number, half: number)
   const rng = makeRng(0xca4a1);
   const cx = (x0 + x1) / 2;
   const len = x1 - x0;
-  box(ctx, len, 0.05, half * 2, cx, 0.03, zc, WATER_DARK);
-  for (let i = 0; i < 14; i++) {
-    const w = 1.4 + rng() * 2.2;
-    const px = x0 + 1 + rng() * (len - 2);
-    const pz = zc + (rng() - 0.5) * (half * 2 - 0.6);
-    box(ctx, w, 0.02, 0.14, px, 0.065, pz, i % 3 === 0 ? TEAL_LIGHT : WATER_LIGHT);
-  }
+  // Dark canal bed sits below the koi and the still water sheet.
+  box(ctx, len, 0.03, half * 2, cx, 0.0, zc, WATER_DARK);
   // Stone banks, split where the bridge crosses.
   const gap0 = -19.3;
   const gap1 = -14.7;
@@ -686,6 +705,7 @@ interface SwayDef {
   z: number;
   phase: number;
   paper: RGB;
+  key: 'gold' | 'verm' | 'grand';
 }
 
 const CANAL = { x0: -28, x1: -6, z: 25, half: 1.8 };
@@ -703,21 +723,22 @@ const HILLS: Array<[number, number, number, number]> = [
   [-39.6, -62.4, 2.0, 3],
   [-63.0, -63.0, 2.8, 4],
 ];
+// Rocks and pines hug the canal bank but stay clear of the bridge span, its
+// approaches, the nearby civic house and the street shoulders.
 const CLIFFS: Array<[number, number, number, number, number, number]> = [
-  [-27.0, 27.3, 2.4, 3.6, 1.6, 1],
-  [-21.8, 27.4, 2.8, 4.6, 1.6, 2],
-  [-11.2, 27.3, 2.6, 4.0, 1.6, 3],
-  [-7.4, 27.4, 2.0, 3.0, 1.4, 4],
+  [-27.0, 20.2, 1.5, 2.5, 1.0, 1],
+  [-11.9, 21.7, 2.0, 3.2, 1.3, 2],
+  [-8.3, 21.9, 1.7, 2.6, 1.1, 3],
+  [-10.6, 27.7, 1.9, 3.0, 1.0, 4],
 ];
 const PINES: Array<[number, number, number, number]> = [
-  [-27.4, 21.3, 4.8, 1],
-  [-6.6, 21.3, 5.4, 2],
-  [-26.8, 27.0, 5.2, 3],
-  [-10.8, 27.0, 4.6, 4],
+  [-24.8, 19.4, 4.8, 1],
+  [-7.2, 19.4, 5.4, 2],
+  [-7.0, 27.4, 4.6, 4],
+  [12.0, 22.5, 4.6, 8],
   [11.8, -60.2, 5.2, 5],
-  [20.8, -61.2, 4.8, 6],
+  [20.2, -63.6, 4.8, 6],
   [11.6, -54.8, 4.4, 7],
-  [11.4, 6.8, 4.6, 8],
 ];
 
 function swayPositions(): SwayDef[] {
@@ -728,20 +749,36 @@ function swayPositions(): SwayDef[] {
     return [g.x + lx * c + lz * s, ly, g.z - lx * s + lz * c];
   };
   let phase = 0;
-  const addRow = (g: { x: number; z: number; ry: number }, span: number, y: number) => {
-    for (const lx of [-span * 0.4, -span * 0.2, 0, span * 0.2, span * 0.4]) {
-      const [wx, wy, wz] = local(g, lx, y, 0.12);
-      out.push({ x: wx, y: wy, z: wz, phase: phase++ * 0.9, paper: phase % 2 === 0 ? GLOW : VERM });
+  const addRow = (g: { x: number; z: number; ry: number; span: number; h: number }) => {
+    const baseY = terrainHeight(g.x, g.z);
+    for (const k of [-0.4, -0.25, 0.25, 0.4]) {
+      const [wx, , wz] = local(g, k * g.span, 0, 0);
+      const gold = phase % 2 === 0;
+      out.push({
+        x: wx,
+        y: baseY + g.h - 0.66,
+        z: wz,
+        phase: phase++ * 0.9,
+        paper: gold ? GLOW : VERM,
+        key: gold ? 'gold' : 'verm',
+      });
     }
   };
-  addRow(MARKET_GATE, MARKET_GATE.span, MARKET_GATE.h - 0.66);
-  addRow(WIND_GATE, WIND_GATE.span, WIND_GATE.h - 0.66);
-  const pillarW = Math.max(0.34, GRAND_TORII.span * 0.065);
-  const toriiLx = GRAND_TORII.span / 2 - pillarW * 1.5;
-  const toriiY = GRAND_TORII.h * 0.76 - GRAND_TORII.h * 0.05;
+  addRow(MARKET_GATE);
+  addRow(WIND_GATE);
+  const gx = GRAND_TORII.x;
+  const gz = GRAND_TORII.z;
+  const gy = terrainHeight(gx, gz) + toriiLanternY(GRAND_TORII.h);
+  const lx = toriiLanternX(GRAND_TORII.span);
   for (const sx of [-1, 1]) {
-    const [wx, wy, wz] = local({ x: GRAND_TORII.x, z: GRAND_TORII.z, ry: 0 }, sx * toriiLx, toriiY, 0);
-    out.push({ x: wx, y: wy, z: wz, phase: phase++ * 0.9, paper: GLOW });
+    out.push({
+      x: gx + sx * lx,
+      y: gy,
+      z: gz,
+      phase: phase++ * 0.9,
+      paper: GLOW,
+      key: 'grand',
+    });
   }
   return out;
 }
@@ -750,14 +787,15 @@ export const LANDMARK_OBSTACLES: Array<{ x: number; z: number; r: number }> = ((
   const out: Array<{ x: number; z: number; r: number }> = [];
   const add = (x: number, z: number, r: number) => out.push({ x, z, r });
   // Vermilion Bridge: canal water (bridge deck left open), rails, lantern tower, cliffs, pines.
-  for (let x = -27.5; x <= -19.5; x += 1.6) add(x, CANAL.z, 1.78);
-  for (let x = -14.5; x <= -6.5; x += 1.6) add(x, CANAL.z, 1.78);
+  // Water circles stop short of the bridge span so the full deck stays walkable.
+  for (let x = -27.9; x <= -20.9; x += 1.15) add(x, CANAL.z, 1.78);
+  for (let x = -13.1; x <= -6.1; x += 1.15) add(x, CANAL.z, 1.78);
   for (const sx of [-1, 1]) {
-    for (const z of [22.3, 25, 27.7]) add(BRIDGE.x + sx * (BRIDGE.spanX / 2 - 0.08), z, 0.34);
+    for (let z = 22.3; z <= 27.75; z += 1.08) add(BRIDGE.x + sx * (BRIDGE.spanX / 2 - 0.08), z, 0.32);
   }
   add(TOWER.x, TOWER.z, 1.4);
-  for (const [cx, cz, , , d] of CLIFFS) add(cx, cz, Math.max(1.0, d));
-  for (const [px, pz] of PINES) add(px, pz, 0.42);
+  for (const [cx, cz, w] of CLIFFS) add(cx, cz, Math.max(0.85, w * 0.62));
+  for (const [px, pz] of PINES) add(px, pz, 0.4);
   // Lantern Market: gate posts + stalls.
   for (const sx of [-1, 1]) add(MARKET_GATE.x + sx * MARKET_GATE.span / 2, MARKET_GATE.z, 0.35);
   add(-58.6, -9.4, 1.55);
@@ -776,9 +814,9 @@ export const LANDMARK_OBSTACLES: Array<{ x: number; z: number; r: number }> = ((
   for (const sx of [-1, 1]) {
     add(SHRINE.x + sx * 0.92 * sc + 0.55 * ss, SHRINE.z - sx * 0.92 * ss + 0.55 * sc, 0.5);
   }
-  for (const [hx, hz, r] of HILLS) add(hx, hz, r * 0.68);
+  for (const [hx, hz, r] of HILLS) add(hx, hz, r);
   // Moon Pagoda: pagoda base, torii posts, stone lantern rows.
-  add(PAGODA.x, PAGODA.z, 3.25);
+  add(PAGODA.x, PAGODA.z, 3.6);
   for (const sx of [-1, 1]) {
     add(PAGODA_TORII.x + sx * PAGODA_TORII.span / 2, PAGODA_TORII.z, 0.42);
     for (const lz of [-45.5, -56.5]) add(PAGODA.x + sx * 3.4, lz, 0.45);
@@ -795,57 +833,61 @@ export const LANDMARK_OBSTACLES: Array<{ x: number; z: number; r: number }> = ((
 
 export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   const ctx: GeoCtx = { detail: [], glow: [] };
+  const gy = (x: number, z: number): number => terrainHeight(x, z);
   // --- Vermilion Bridge
   addCanal(ctx, CANAL.x0, CANAL.x1, CANAL.z, CANAL.half);
   addArchedBridge(ctx, BRIDGE.x, BRIDGE.z, BRIDGE.spanX, BRIDGE.spanZ);
-  addLanternTower(ctx, TOWER.x, TOWER.z, 7.6);
+  sub(ctx, at(TOWER.x, gy(TOWER.x, TOWER.z), TOWER.z, 0), (c) => addLanternTower(c, 0, 0, 7.6));
   for (const [cx, cz, w, h, d, seed] of CLIFFS) addCliff(ctx, cx, cz, w, h, d, seed);
   // --- Lantern Market
-  sub(ctx, at(MARKET_GATE.x, 0, MARKET_GATE.z, MARKET_GATE.ry), (c) =>
-    buildLanternGate(c, MARKET_GATE.span, MARKET_GATE.h, WOOD, false),
+  sub(ctx, at(MARKET_GATE.x, gy(MARKET_GATE.x, MARKET_GATE.z), MARKET_GATE.z, MARKET_GATE.ry), (c) =>
+    buildLanternGate(c, MARKET_GATE.span, MARKET_GATE.h, WOOD),
   );
-  sub(ctx, at(-58.6, 0, -9.4, Math.PI * 0.75), (c) => buildMarketStall(c, VERM, 1));
-  sub(ctx, at(-43.4, 0, -9.4, -Math.PI * 0.75), (c) => buildMarketStall(c, TEAL, 2));
+  sub(ctx, at(-58.6, gy(-58.6, -9.4), -9.4, Math.PI * 0.75), (c) => buildMarketStall(c, VERM, 1));
+  sub(ctx, at(-43.4, gy(-43.4, -9.4), -9.4, -Math.PI * 0.75), (c) => buildMarketStall(c, TEAL, 2));
   // --- Windmill Heights
   addWindmillTower(ctx);
-  sub(ctx, at(WIND_GATE.x, 0, WIND_GATE.z, WIND_GATE.ry), (c) =>
-    buildLanternGate(c, WIND_GATE.span, WIND_GATE.h, WOOD, false),
+  sub(ctx, at(WIND_GATE.x, gy(WIND_GATE.x, WIND_GATE.z), WIND_GATE.z, WIND_GATE.ry), (c) =>
+    buildLanternGate(c, WIND_GATE.span, WIND_GATE.h, WOOD),
   );
-  sub(ctx, at(SHRINE.x, 0, SHRINE.z, SHRINE.ry), (c) => addShrine(c));
+  sub(ctx, at(SHRINE.x, gy(SHRINE.x, SHRINE.z), SHRINE.z, SHRINE.ry), (c) => addShrine(c));
   for (const [hx, hz, r, seed] of HILLS) addFlowerHill(ctx, hx, hz, r, seed);
   // --- Moon Pagoda
-  addPagoda(ctx, PAGODA.x, PAGODA.z);
-  addTorii(ctx, PAGODA_TORII.x, PAGODA_TORII.z, PAGODA_TORII.span, PAGODA_TORII.h, {
-    lanterns: true,
-    shimenawa: true,
-  });
+  sub(ctx, at(PAGODA.x, gy(PAGODA.x, PAGODA.z), PAGODA.z, 0), (c) => addPagoda(c, 0, 0));
+  sub(ctx, at(PAGODA_TORII.x, gy(PAGODA_TORII.x, PAGODA_TORII.z), PAGODA_TORII.z, 0), (c) =>
+    addTorii(c, 0, 0, PAGODA_TORII.span, PAGODA_TORII.h, { lanterns: true, shimenawa: true }),
+  );
   for (const sx of [-1, 1]) {
-    for (const lz of [-45.5, -56.5]) addStoneLantern(ctx, PAGODA.x + sx * 3.4, lz, 1.15);
+    for (const lz of [-45.5, -56.5]) {
+      const lx = PAGODA.x + sx * 3.4;
+      sub(ctx, at(lx, gy(lx, lz), lz, 0), (c) => addStoneLantern(c, 0, 0, 1.15));
+    }
   }
   // --- Grand Torii
-  addTorii(ctx, GRAND_TORII.x, GRAND_TORII.z, GRAND_TORII.span, GRAND_TORII.h, {
-    lanterns: false,
-    shimenawa: true,
-  });
-  sub(ctx, at(9.4, 0, 9.4, Math.PI / 4), (c) => addKitsune(c, 0, 0, 1.5));
-  sub(ctx, at(9.4, 0, 24.6, Math.PI * 0.75), (c) => addKitsune(c, 0, 0, 1.5));
-  addStoneLantern(ctx, 9.4, 17, 1.3);
-  addStoneLantern(ctx, 24.6, 17, 1.3);
+  sub(ctx, at(GRAND_TORII.x, gy(GRAND_TORII.x, GRAND_TORII.z), GRAND_TORII.z, 0), (c) =>
+    addTorii(c, 0, 0, GRAND_TORII.span, GRAND_TORII.h, { lanterns: false, shimenawa: true }),
+  );
+  sub(ctx, at(9.4, gy(9.4, 9.4), 9.4, Math.PI / 4), (c) => addKitsune(c, 0, 0, 1.5));
+  sub(ctx, at(9.4, gy(9.4, 24.6), 24.6, Math.PI * 0.75), (c) => addKitsune(c, 0, 0, 1.5));
+  sub(ctx, at(9.4, gy(9.4, 17), 17, 0), (c) => addStoneLantern(c, 0, 0, 1.3));
+  sub(ctx, at(24.6, gy(24.6, 17), 17, 0), (c) => addStoneLantern(c, 0, 0, 1.3));
   // --- Shared pines
   for (const [px, pz, ph, seed] of PINES) addPine(ctx, px, pz, ph, seed);
 
   const meshes: THREE.Object3D[] = [];
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
-  const addMerged = (bag: THREE.BufferGeometry[], shadows: boolean) => {
+  const addMerged = (bag: THREE.BufferGeometry[], lit: boolean) => {
     if (!bag.length) return;
     const merged = mergeGeometries(bag, false);
     for (const g of bag) g.dispose();
     if (!merged) return;
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: true });
+    const mat: THREE.Material = lit
+      ? createInkToonMaterial({ vertexColors: true, fog: true, side: THREE.DoubleSide })
+      : new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: true });
     const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = shadows;
-    mesh.receiveShadow = shadows;
+    mesh.castShadow = lit;
+    mesh.receiveShadow = lit;
     scene.add(mesh);
     meshes.push(mesh);
     geos.push(merged);
@@ -854,6 +896,123 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   addMerged(ctx.detail, true);
   addMerged(ctx.glow, false);
 
+  // --- Still moonlit canal water surface (thin sheet just above the canal bed)
+  const waterLen = CANAL.x1 - CANAL.x0;
+  const waterGeo = new THREE.PlaneGeometry(waterLen, CANAL.half * 2, 1, 1);
+  waterGeo.rotateX(-Math.PI / 2);
+  const waterUniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.fog,
+    {
+      uDeep: { value: new THREE.Color().setRGB(0.010, 0.024, 0.065) },
+      uMid: { value: new THREE.Color().setRGB(0.04, 0.095, 0.22) },
+      uMoon: { value: new THREE.Color().setRGB(0.95, 1.2, 1.65) },
+      uWarm: { value: new THREE.Color().setRGB(2.1, 1.0, 0.28) },
+    },
+  ]);
+  const waterMat = new THREE.ShaderMaterial({
+    uniforms: waterUniforms,
+    transparent: true,
+    depthWrite: false,
+    fog: true,
+    vertexShader: /* glsl */ `
+      varying vec2 vWorld;
+      varying vec2 vUv;
+      #include <fog_pars_vertex>
+      void main() {
+        vUv = uv;
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vWorld = world.xz;
+        vec4 mvPosition = viewMatrix * world;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uDeep;
+      uniform vec3 uMid;
+      uniform vec3 uMoon;
+      uniform vec3 uWarm;
+      varying vec2 vWorld;
+      varying vec2 vUv;
+      #include <fog_pars_fragment>
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+      float fbm3(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 3; i++) {
+          v += a * vnoise(p);
+          p = p * 2.04 + vec2(13.7, 7.1);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec2 w = vWorld;
+        // Still water: fixed tonal bands with faint glassy ripple lanes (no time term).
+        float n1 = fbm3(vec2(w.x * 0.8 + 2.0, w.y * 1.6 + 1.3));
+        float n2 = fbm3(vec2(w.x * 1.9 + 4.2, w.y * 3.4 + 0.7));
+        float body = smoothstep(0.32, 0.82, n1 * 0.65 + n2 * 0.35);
+        vec3 col = mix(uDeep, uMid, body * 0.72);
+
+        // Soft static moon sheen + sparse fixed glints (HDR > 1.0 lifts bloom).
+        float sheen = exp(-pow((vUv.y - 0.5) * 2.1, 2.0));
+        float glint = smoothstep(0.72, 0.9, fbm3(vec2(w.x * 3.6 + 9.0, w.y * 7.5 + 2.2)));
+        col += uMoon * (sheen * 0.09 + glint * smoothstep(0.3, 0.75, n1) * 0.34);
+
+        // Static warm lantern reflections: soft fixed columns off the canal-side lanterns.
+        float w1 = w.x + 21.1 + sin(w.y * 2.6) * 0.1;
+        float w2 = w.x + 18.8 + sin(w.y * 2.2) * 0.09;
+        float w3 = w.x + 15.2 + sin(w.y * 2.9 + 0.6) * 0.09;
+        float w4 = w.x + 9.8 + sin(w.y * 2.4 + 1.1) * 0.11;
+        float warm = exp(-w1 * w1 * 7.0) + exp(-w2 * w2 * 8.0) * 0.85 + exp(-w3 * w3 * 8.0) * 0.85 + exp(-w4 * w4 * 6.0) * 0.75;
+        float warmBreak = 0.55 + 0.45 * smoothstep(0.35, 0.75, fbm3(vec2(w.x * 2.6 + 1.7, w.y * 6.0 + 3.1)));
+        col += uWarm * warm * warmBreak * (0.5 + 0.35 * body);
+
+        // Bank contact shadow, bridge shadow and soft end fades.
+        float bank = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
+        float bridgeAO = 1.0 - 0.55 * (1.0 - smoothstep(0.0, 2.3, abs(w.x + 17.0)));
+        col *= mix(0.45, 1.0, bank) * mix(0.74, 1.0, bridgeAO);
+
+        float alpha = smoothstep(0.0, 0.02, vUv.x) * (1.0 - smoothstep(0.98, 1.0, vUv.x)) * 0.42;
+        gl_FragColor = vec4(col, alpha);
+        #include <fog_fragment>
+      }
+    `,
+  });
+  const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+  waterMesh.position.set((CANAL.x0 + CANAL.x1) / 2, 0.095, CANAL.z);
+  waterMesh.renderOrder = 1;
+  scene.add(waterMesh);
+  meshes.push(waterMesh);
+  geos.push(waterGeo);
+  mats.push(waterMat);
+
+  // --- Koi gliding beneath the still water sheet
+  const koi = createKoiCanal(scene, {
+    x0: CANAL.x0,
+    x1: CANAL.x1,
+    z: CANAL.z,
+    half: CANAL.half,
+    surfaceY: 0.095,
+    bedY: 0.015,
+  });
+
   // --- Rotating windmill sails
   const sails = buildWindmillSails();
   const dirX = Math.sin(WINDMILL.yaw);
@@ -861,21 +1020,27 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   const sailPivot = new THREE.Group();
   sailPivot.position.set(
     WINDMILL.x + dirX * WINDMILL.axleZ,
-    WINDMILL.hubY,
+    gy(WINDMILL.x, WINDMILL.z) + WINDMILL.hubY,
     WINDMILL.z + dirZ * WINDMILL.axleZ,
   );
   sailPivot.rotation.y = WINDMILL.yaw;
   sailPivot.add(sails.mesh);
+  sails.mesh.castShadow = true;
   scene.add(sailPivot);
   meshes.push(sailPivot);
   geos.push(sails.geo);
   mats.push(sails.mat);
 
-  // --- Swaying gate lanterns (shared geometry per paper colour)
+  // --- Swaying gate lanterns (shared geometry per paper colour; grand torii has its own radius)
   const swayGeo: Record<string, THREE.BufferGeometry> = {};
-  for (const [key, paper] of [['gold', GLOW], ['verm', VERM]] as const) {
+  const swayDefs: Array<['gold' | 'verm' | 'grand', RGB, number]> = [
+    ['gold', GLOW, 0.2],
+    ['verm', VERM, 0.2],
+    ['grand', GLOW, toriiLanternR(GRAND_TORII.span)],
+  ];
+  for (const [key, paper, radius] of swayDefs) {
     const sc: GeoCtx = { detail: [], glow: [] };
-    addLantern(sc, 0, 0, 0, 0.2, paper, 0.24);
+    addLantern(sc, 0, 0, 0, radius, paper, 0.24);
     const merged = mergeGeometries([...sc.detail, ...sc.glow], false)!;
     for (const g of [...sc.detail, ...sc.glow]) g.dispose();
     swayGeo[key] = merged;
@@ -887,7 +1052,7 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   for (const s of swayPositions()) {
     const group = new THREE.Group();
     group.position.set(s.x, s.y, s.z);
-    const mesh = new THREE.Mesh(swayGeo[s.paper === GLOW ? 'gold' : 'verm']!, swayMat);
+    const mesh = new THREE.Mesh(swayGeo[s.key]!, swayMat);
     group.add(mesh);
     scene.add(group);
     meshes.push(group);
@@ -897,6 +1062,7 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   let disposed = false;
   return {
     update(_dt, elapsed) {
+      koi.update(elapsed);
       sails.mesh.rotation.z = -elapsed * 0.55;
       for (const s of sways) {
         s.group.rotation.z = Math.sin(elapsed * 1.25 + s.phase) * 0.1;
@@ -906,6 +1072,7 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
     dispose() {
       if (disposed) return;
       disposed = true;
+      koi.dispose();
       for (const m of meshes) scene.remove(m);
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();

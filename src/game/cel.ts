@@ -18,8 +18,8 @@ import * as THREE from 'three';
  *   facing it, so it never wraps the whole model.
  * - uOutlineThickness (outline material): ink width in constant screen-space
  *   units (~0.002–0.006), independent of camera distance and model scale.
- * - uHatchStrength / uHatchScale / uHatchMap: cross-hatching density/size in
- *   shadow; set uHatchStrength 0 to disable.
+ * - uEmissive: linear colour added after shading (colour × emissiveStrength);
+ *   values > 1.0 clear the bloom threshold.
  */
 
 export interface CelOptions {
@@ -35,43 +35,25 @@ export interface CelOptions {
   rimDir?: THREE.Vector3;
   rimPower?: number;
   rimStrength?: number;
-  hatchStrength?: number;
-  hatchScale?: number;
-  hatchMap?: THREE.Texture;
+  /** Linear emissive added after shading (HDR > 1 for bloom). Default black. */
+  emissive?: THREE.ColorRepresentation;
+  /** Multiplier applied to `emissive`; default 0 leaves the material unchanged. */
+  emissiveStrength?: number;
 }
 
-// Moon key light direction (toward the light), matching world.ts SUN_OFFSET.
-const DEFAULT_LIGHT_DIR = new THREE.Vector3(-18, 24, -34).normalize();
+// Shared key-light direction (toward the light), kept in sync with world.ts sun offset.
+const SHARED_LIGHT_DIR = new THREE.Vector3(-18, 24, -34).normalize();
+const DEFAULT_LIGHT_DIR = SHARED_LIGHT_DIR;
 const DEFAULT_RIM_DIR = new THREE.Vector3(0.65, 0.3, 0.45).normalize();
+
+/** Update the key light direction shared by all cel materials. */
+export function setCelLightDir(x: number, y: number, z: number): void {
+  SHARED_LIGHT_DIR.set(x, y, z).normalize();
+}
 // Shadow tones: the base colour is mixed toward indigo ink in shadow
 // (uShadowMix) and scaled by uShadowDarken, so dark bases stay readable
 // instead of crushing to black while the hue shifts toward the night wash.
 const DEFAULT_SHADOW_INDIGO = new THREE.Color(0x2c4666);
-
-let sharedHatch: THREE.Texture | null = null;
-
-/** Diagonal-line tile: white field, dark strokes (red channel = hatch mask). */
-function defaultHatchTexture(): THREE.Texture {
-  if (sharedHatch) return sharedHatch;
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, size, size);
-  ctx.strokeStyle = '#202020';
-  ctx.lineWidth = 5;
-  for (let i = -size; i < size * 2; i += 18) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i + size, size);
-    ctx.stroke();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  sharedHatch = tex;
-  return tex;
-}
 
 const celVert = /* glsl */ `
   varying vec3 vNormalW;
@@ -80,9 +62,13 @@ const celVert = /* glsl */ `
   #include <fog_pars_vertex>
   void main() {
     vUv = uv;
-    vec4 wp = modelMatrix * vec4(position, 1.0);
+    mat4 instModel = modelMatrix;
+    #ifdef USE_INSTANCING
+      instModel = modelMatrix * instanceMatrix;
+    #endif
+    vec4 wp = instModel * vec4(position, 1.0);
     vWorldPos = wp.xyz;
-    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vNormalW = normalize(mat3(instModel) * normal);
     vec4 mvPosition = viewMatrix * wp;
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
@@ -101,9 +87,7 @@ const celFrag = /* glsl */ `
   uniform vec3 uRimDir;
   uniform float uRimPower;
   uniform float uRimStrength;
-  uniform sampler2D uHatchMap;
-  uniform float uHatchScale;
-  uniform float uHatchStrength;
+  uniform vec3 uEmissive;
 
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
@@ -126,18 +110,12 @@ const celFrag = /* glsl */ `
     vec3 shadowCol = mix(uBaseColor, uShadowColor, uShadowMix) * uShadowDarken;
     vec3 col = mix(shadowCol, uBaseColor, lit);
 
-    // Cross-hatching blended into the shadow mask; the perpendicular pass
-    // fades in as shadow deepens. Matte only — no specular term anywhere.
-    float shadowAmt = 1.0 - lit;
-    float hatchA = texture2D(uHatchMap, vUv * uHatchScale).r;
-    float hatchB = texture2D(uHatchMap, vec2(vUv.y, vUv.x) * uHatchScale).r;
-    float hatch = mix(hatchA, min(hatchA, hatchB), smoothstep(0.55, 0.9, shadowAmt));
-    col *= 1.0 - (1.0 - hatch) * uHatchStrength * shadowAmt;
-
+    // Matte only — no specular term anywhere.
     // Fresnel rim, masked to the hemisphere facing the secondary light dir.
     float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), uRimPower);
     float rimMask = smoothstep(-0.35, 0.35, dot(N, normalize(uRimDir)));
     col += uRimColor * fres * rimMask * uRimStrength;
+    col += uEmissive;
 
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
@@ -162,17 +140,69 @@ export function createCelMaterial(opts: CelOptions = {}): THREE.ShaderMaterial {
       uRimDir: { value: (opts.rimDir ?? DEFAULT_RIM_DIR).clone() },
       uRimPower: { value: opts.rimPower ?? 3.2 },
       uRimStrength: { value: opts.rimStrength ?? 0.07 },
-      uHatchMap: { value: opts.hatchMap ?? defaultHatchTexture() },
-      uHatchScale: { value: opts.hatchScale ?? 3.0 },
-      uHatchStrength: { value: opts.hatchStrength ?? 0 },
+      uEmissive: {
+        value: new THREE.Color(opts.emissive ?? 0x000000).multiplyScalar(opts.emissiveStrength ?? 0),
+      },
     },
   ]);
+  // Keep a shared reference so setCelLightDir updates every cel material at once.
+  uniforms.uLightDir.value = opts.lightDir ?? SHARED_LIGHT_DIR;
   return new THREE.ShaderMaterial({
     uniforms,
     vertexShader: celVert,
     fragmentShader: celFrag,
     fog: true,
   });
+}
+
+// ------------------------------------------------------------------ lit woodblock toon material
+
+let sharedRamp: THREE.DataTexture | null = null;
+
+/** 3-step toon ramp: indigo shade / mid wash / paper lit. */
+function inkToonRamp(): THREE.DataTexture {
+  if (sharedRamp) return sharedRamp;
+  const data = new Uint8Array([150, 150, 150, 255, 208, 208, 208, 255, 255, 255, 255, 255]);
+  const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  sharedRamp = tex;
+  return tex;
+}
+
+export interface InkToonOptions {
+  map?: THREE.Texture | null;
+  color?: THREE.ColorRepresentation;
+  vertexColors?: boolean;
+  emissive?: THREE.ColorRepresentation;
+  emissiveIntensity?: number;
+  side?: THREE.Side;
+  transparent?: boolean;
+  opacity?: number;
+  fog?: boolean;
+}
+
+/**
+ * Lit toon surface: MeshToonMaterial with a 3-step ramp, real scene lights and
+ * shadows. Clean flat colours, no surface grain.
+ */
+export function createInkToonMaterial(opts: InkToonOptions = {}): THREE.MeshToonMaterial {
+  const mat = new THREE.MeshToonMaterial({
+    color: opts.color ?? 0xffffff,
+    map: opts.map ?? null,
+    vertexColors: opts.vertexColors ?? false,
+    gradientMap: inkToonRamp(),
+    emissive: opts.emissive ?? 0x000000,
+    emissiveIntensity: opts.emissiveIntensity ?? 1,
+    side: opts.side ?? THREE.FrontSide,
+    transparent: opts.transparent ?? false,
+    opacity: opts.opacity ?? 1,
+    fog: opts.fog ?? true,
+  });
+  mat.name = 'InkToon';
+  return mat;
 }
 
 const outlineVert = /* glsl */ `
@@ -245,10 +275,10 @@ export function addInkOutline(root: THREE.Object3D, thickness = 0.0046, mat?: TH
 
 /**
  * Flat wash material for world surfaces and hero props: stepped two-tone
- * pigment fill (base / indigo shade), no specular, no hatch, no rim.
+ * pigment fill (base / indigo shade), no specular, no rim.
  */
 export function createWashMaterial(opts: CelOptions = {}): THREE.ShaderMaterial {
-  const mat = createCelMaterial({ hatchStrength: 0, rimStrength: 0, shadowMix: 0.5, shadowDarken: 0.72, ...opts });
+  const mat = createCelMaterial({ rimStrength: 0, shadowMix: 0.5, shadowDarken: 0.72, ...opts });
   mat.name = 'Wash';
   return mat;
 }

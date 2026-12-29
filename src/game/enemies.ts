@@ -3,6 +3,7 @@ import type { AudioEngine } from './audio';
 import { pointBlocked, resolveCircle, sampleFlow, segmentBlocked, segmentSteer, spawnPointAround, updateFlowField } from './city';
 import { addInkOutline, createCelMaterial, createOutlineMaterial, createWashMaterial } from './cel';
 import { WORLD } from './constants';
+import { terrainHeight } from './terrain';
 import type { Effects } from './effects';
 import { createBloodTexture } from './textures';
 import { clamp, damp, easeOutCubic, rand, randBell, raySphere, TAU } from './utils';
@@ -204,7 +205,7 @@ export class EnemyManager {
 
     // Woodblock yokai bodies: flat two-tone pigment fill with indigo shade, no hatch.
     const cel = (color: number, _hatchStrength = 0, shadowDarken = 0.86) =>
-      createCelMaterial({ baseColor: color, hatchStrength: 0, rimStrength: 0.05, shadowDarken, shadowMix: 0.4 });
+      createCelMaterial({ baseColor: color, rimStrength: 0.05, shadowDarken, shadowMix: 0.4 });
     this.kinds = {
       shambler: {
         skin: cel(0xe4d3a8), // chochin-obake washi paper
@@ -381,7 +382,7 @@ export class EnemyManager {
     const minR = kind === 'brute' ? 9.5 : 11.5;
     const maxR = kind === 'brute' ? 15 : 24;
     const p = spawnPointAround(this.playerPos.x, this.playerPos.z, minR, maxR, kind === 'brute' ? 1.15 : 0.85);
-    return new THREE.Vector3(p.x, 0, p.z);
+    return new THREE.Vector3(p.x, terrainHeight(p.x, p.z), p.z);
   }
 
   spawn(kind: EnemyKind, hp: number, speedMul: number, dmgMul: number, at?: THREE.Vector3): Enemy | null {
@@ -389,6 +390,7 @@ export class EnemyManager {
     for (const e of this.enemies) if (e.state !== 'dying') live++;
     if (live >= MAX_ENEMIES) return null;
     const pos = at ? new THREE.Vector3(at.x, 0, at.z) : this.pickSpawnPoint(kind);
+    if (at) pos.y = terrainHeight(pos.x, pos.z);
 
     // Spawn/death effects read as yokai pigment (lantern gold, ink, vermilion, teal), never neon glow.
     const fxRgb: Record<EnemyKind, [number, number, number]> = {
@@ -510,7 +512,7 @@ export class EnemyManager {
     this.enemies.push(e);
 
     // portal effect
-    const portalPos = this.tmpA.set(pos.x, 0, pos.z);
+    const portalPos = this.tmpA.set(pos.x, terrainHeight(pos.x, pos.z), pos.z);
     this.effects.portal(portalPos, fxColor, kind === 'brute');
     this.audio.spawnPortal();
     return e;
@@ -2077,7 +2079,7 @@ export class EnemyManager {
     for (const e of this.enemies) {
       if (e.state === 'dying' || e.state === 'spawning') continue;
       if (exclude && exclude.has(e)) continue;
-      const baseY = e.hitBaseY;
+      const baseY = e.hitBaseY + terrainHeight(e.pos.x, e.pos.z);
       const body = this.tmpA.set(e.pos.x, baseY + e.bodyY, e.pos.z);
       const tb = raySphere(origin, dir, body, e.bodyR);
       const crit = this.tmpB.set(
@@ -2127,7 +2129,7 @@ export class EnemyManager {
     e.hp -= amount;
     e.flash = 1;
     // red blood spray on every hit (and a sickly puff for the bloater)
-    const hitY = e.hitBaseY + (crit ? e.critY : e.bodyY);
+    const hitY = e.hitBaseY + terrainHeight(e.pos.x, e.pos.z) + (crit ? e.critY : e.bodyY);
     this.effects.burst(this.tmpA.set(e.pos.x, hitY, e.pos.z), this.bloodColor, crit ? 14 : 8, {
       speed: crit ? 4.2 : 3.0,
       up: 0.45,
@@ -2139,7 +2141,7 @@ export class EnemyManager {
     });
     if (e.kind === 'bloater') {
       // small sickly spore puff on every hit (visual only)
-      this.effects.explode(this.tmpA.set(e.pos.x, 1.05 * e.modelScale, e.pos.z), 0.24, this.sporeColor, false);
+      this.effects.explode(this.tmpA.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 1.05 * e.modelScale, e.pos.z), 0.24, this.sporeColor, false);
     }
     // small knockback from the hit
     if (e.kind !== 'brute') {
@@ -2221,15 +2223,16 @@ export class EnemyManager {
     e.scaleRoot.scale.setScalar(e.modelScale);
     e.scaleRoot.rotation.set(0, 0, 0);
     e.scaleRoot.position.set(0, 0, 0);
+    const gyD0 = terrainHeight(e.pos.x, e.pos.z);
     e.group.rotation.set(0, e.yaw, 0);
-    e.group.position.set(e.pos.x, 0, e.pos.z);
+    e.group.position.set(e.pos.x, gyD0, e.pos.z);
 
     const isBrute = e.kind === 'brute';
     const isBloater = e.kind === 'bloater';
-    const baseY = e.hitBaseY;
+    const baseY = e.hitBaseY + gyD0;
     const fxPos = this.tmpC.set(e.pos.x, baseY + (isBrute ? 2.2 : e.kind === 'crawler' ? 0.5 : 1.2), e.pos.z);
     // blood splat on the floor
-    this.effects.ring(this.tmpB.set(e.pos.x, 0.06, e.pos.z), this.bloodColor, {
+    this.effects.ring(this.tmpB.set(e.pos.x, gyD0 + 0.06, e.pos.z), this.bloodColor, {
       from: 0.3,
       to: isBrute ? 3.4 : 1.7,
       life: isBrute ? 0.6 : 0.45,
@@ -2237,7 +2240,7 @@ export class EnemyManager {
     });
     // persistent crimson pool under the corpse, grown over the next few seconds
     const pool = new THREE.Mesh(this.bloodGeo, this.bloodMatProto.clone());
-    pool.position.set(e.pos.x, 0.058, e.pos.z);
+    pool.position.set(e.pos.x, gyD0 + 0.058, e.pos.z);
     pool.rotation.y = rand(0, TAU);
     pool.scale.setScalar(this.bloodPoolScale(e.kind) * 0.22);
     pool.renderOrder = 2;
@@ -2255,13 +2258,13 @@ export class EnemyManager {
     });
     if (isBrute) {
       this.effects.explode(fxPos, 2.4, e.fxColor, true);
-      this.effects.shockwave(this.tmpA.set(e.pos.x, 0, e.pos.z), e.fxColor, 12);
+      this.effects.shockwave(this.tmpA.set(e.pos.x, gyD0, e.pos.z), e.fxColor, 12);
       this.audio.kill(true);
       this.host.shake(1.1);
     } else if (isBloater) {
       // toxic rupture: the lingering spore cloud is handled by sporeZones in update()
       this.effects.explode(fxPos, 1.9, this.sporeColor, false);
-      this.effects.shockwave(this.tmpA.set(e.pos.x, 0, e.pos.z), this.sporeColor, 4.5);
+      this.effects.shockwave(this.tmpA.set(e.pos.x, gyD0, e.pos.z), this.sporeColor, 4.5);
       this.audio.kill(false);
       this.host.shake(0.35);
       this.sporeZones.push({
@@ -2332,7 +2335,8 @@ export class EnemyManager {
 
     const px = playerFeet.x;
     const pz = playerFeet.z;
-    const chestY = playerFeet.y + 1.15;
+    const playerGroundY = terrainHeight(px, pz);
+    const chestY = playerGroundY + playerFeet.y + 1.15;
     // critically-damped joint easing so pose transitions and gait speed changes never pop
     const setR = (o: THREE.Object3D | undefined | null, axis: 'x' | 'y' | 'z', target: number, rate = 18): void => {
       if (!o) return;
@@ -2352,6 +2356,7 @@ export class EnemyManager {
 
       // ------------------------------------------------------------ dying
       if (e.state === 'dying') {
+        const gyD = terrainHeight(e.pos.x, e.pos.z);
         e.dyingT += dt;
         const FALL = 0.9;
         const LINGER = e.kind === 'brute' ? 16 : 11;
@@ -2367,7 +2372,7 @@ export class EnemyManager {
           const bounce = t > 0.72 ? Math.sin(((t - 0.72) / 0.28) * Math.PI) * 0.045 : 0;
           if (crawling) e.group.rotation.set(0, e.yaw, e.fallDir * (Math.PI / 2) * (ease + bounce));
           else e.group.rotation.set(e.fallDir * (Math.PI / 2) * (ease + bounce), e.yaw, 0);
-          e.group.position.y = restY * ease;
+          e.group.position.y = gyD + restY * ease;
           if (pool) pool.scale.setScalar(this.bloodPoolScale(e.kind) * (0.22 + 0.18 * ease));
         } else if (e.dyingT < LINGER) {
           // hold the final lying pose even if a long frame skipped the fall,
@@ -2378,7 +2383,7 @@ export class EnemyManager {
           const jx = Math.sin(tw * 38 + e.phase * 3.1) * 0.07 * twEnv;
           const jz = Math.cos(tw * 53 + e.phase * 5.3) * 0.09 * twEnv;
           const lift = Math.max(0, Math.sin(tw * 47 + e.phase * 7.7)) * 0.04 * twEnv;
-          e.group.position.y = restY + lift;
+          e.group.position.y = gyD + restY + lift;
           if (crawling) e.group.rotation.set(jx, e.yaw, e.fallDir * (Math.PI / 2) + jz);
           else e.group.rotation.set(e.fallDir * (Math.PI / 2) + jx, e.yaw, jz);
           // lie on the deck while the crimson pool spreads and drips
@@ -2389,7 +2394,7 @@ export class EnemyManager {
             e.nextBleedT = rand(0.22, 0.5);
             const wx = e.pos.x + rand(-0.35, 0.35) * e.radius;
             const wz = e.pos.z + rand(-0.35, 0.35) * e.radius;
-            this.effects.burst(this.tmpA.set(wx, rand(0.08, 0.28), wz), this.bloodColor, e.kind === 'brute' ? 5 : 3, {
+            this.effects.burst(this.tmpA.set(wx, gyD + rand(0.08, 0.28), wz), this.bloodColor, e.kind === 'brute' ? 5 : 3, {
               speed: 1.0,
               up: 0.15,
               life: 0.65,
@@ -2402,7 +2407,7 @@ export class EnemyManager {
         } else if (e.dyingT < LINGER + SINK) {
           // sink into the deck and fade the pool
           const t = clamp((e.dyingT - LINGER) / SINK, 0, 1);
-          e.group.position.y = restY - (restY + 1.7) * t * t;
+          e.group.position.y = gyD + restY - (restY + 1.7) * t * t;
           if (poolMat) poolMat.opacity = 0.96 * (1 - t);
         } else {
           this.removeEnemy(e);
@@ -2416,13 +2421,14 @@ export class EnemyManager {
         const t = clamp(e.stateT / 0.72, 0, 1);
         const k = easeOutCubic(t);
         e.hitBaseY = 0;
+        const gyS = terrainHeight(e.pos.x, e.pos.z);
         // ground-rise: claw up out of the floor
-        e.group.position.set(e.pos.x, -1.9 * e.modelScale * (1 - k), e.pos.z);
+        e.group.position.set(e.pos.x, gyS - 1.9 * e.modelScale * (1 - k), e.pos.z);
         if (e.stateT >= 0.72) {
           e.state = 'active';
           e.stateT = 0;
           e.scaleRoot.scale.setScalar(e.modelScale);
-          e.group.position.y = 0;
+          e.group.position.y = gyS;
           e.scaleRoot.rotation.x = 0;
         }
         continue;
@@ -2441,7 +2447,7 @@ export class EnemyManager {
         e.echoT -= dt;
         if (e.echoT <= 0) {
           e.echoT = rand(2.5, 4.5);
-          this.effects.ring(this.tmpA.set(e.pos.x, 1.9 * e.modelScale, e.pos.z), e.fxColor, {
+          this.effects.ring(this.tmpA.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 1.9 * e.modelScale, e.pos.z), e.fxColor, {
             from: 0.35,
             to: 20,
             life: 1.1,
@@ -2543,7 +2549,7 @@ export class EnemyManager {
           e.pos.x += e.vel.x * dt;
           e.pos.z += e.vel.z * dt;
           resolveCircle(e.pos, e.radius);
-          e.group.position.set(e.pos.x, e.group.position.y, e.pos.z);
+          e.group.position.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z), e.pos.z);
           e.group.rotation.y = e.yaw;
           e.telegraph = 0;
           e.chargeT = 0;
@@ -2595,7 +2601,7 @@ export class EnemyManager {
             e.attackCd = 0.6;
             this.host.hurtPlayer(15 * e.dmgMul, e.pos);
             this.audio.zap();
-            const fx = this.tmpA.set(e.pos.x + nx * 0.6, 0.55, e.pos.z + nz * 0.6);
+            const fx = this.tmpA.set(e.pos.x + nx * 0.6, terrainHeight(e.pos.x, e.pos.z) + 0.55, e.pos.z + nz * 0.6);
             this.effects.flash(fx, this.flashBlood, 1.3, 0.12);
             e.vel.x = -nx * 6;
             e.vel.z = -nz * 6;
@@ -2635,7 +2641,7 @@ export class EnemyManager {
         const crawl = clamp(Math.hypot(e.vel.x, e.vel.z) / (5.4 * Math.max(0.8, speedMul)), 0, 1);
         const cyc = elapsed * 11 + e.phase;
         const sw = Math.sin(cyc);
-        e.group.position.set(e.pos.x, Math.sin(cyc * 2 + 0.5) * 0.022 * crawl + Math.sin(elapsed * 2.6 + e.phase) * 0.008 - (stalking ? 0.13 : 0) - e.telegraph * 0.04, e.pos.z);
+        e.group.position.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + Math.sin(cyc * 2 + 0.5) * 0.022 * crawl + Math.sin(elapsed * 2.6 + e.phase) * 0.008 - (stalking ? 0.13 : 0) - e.telegraph * 0.04, e.pos.z);
         const roll = Math.sin(elapsed * 3.1 + e.phase) * 0.05 + sw * 0.15 * (0.35 + 0.65 * crawl) + (e.slamT > 0 || stalking || staring ? 0 : e.strafeDir * 0.2);
         setR(e.group, 'x', e.slamT > 0 ? -0.18 : stalking ? 0.08 : 0.02 + Math.sin(cyc * 2) * 0.025 * crawl, 10);
         setR(e.group, 'y', e.yaw + sw * 0.05 * crawl, 14);
@@ -2799,13 +2805,14 @@ export class EnemyManager {
         e.dashCd = rand(4.2, 6.0) / Math.max(0.85, e.speedMul);
         this.host.shake(0.5);
         this.effects.impact(
-          this.tmpA.set(e.pos.x - e.dashDirX * 0.6, 1.2 * e.modelScale, e.pos.z - e.dashDirZ * 0.6),
+          this.tmpA.set(e.pos.x - e.dashDirX * 0.6, terrainHeight(e.pos.x, e.pos.z) + 1.2 * e.modelScale, e.pos.z - e.dashDirZ * 0.6),
           e.fxColor,
           true,
         );
       }
       e.hitBaseY = 0;
-      e.group.position.set(e.pos.x, 0, e.pos.z);
+      const gyW = terrainHeight(e.pos.x, e.pos.z);
+      e.group.position.set(e.pos.x, gyW, e.pos.z);
 
       // gait + parts: smooth speed blend and gait rate so stride never snaps
       const spd = Math.hypot(e.vel.x, e.vel.z);
@@ -2988,7 +2995,7 @@ export class EnemyManager {
       // head aims at the player; the blind clicker sweeps its head to listen instead
       const head = e.parts.head!;
       let headX =
-        clamp(-Math.atan2(chestY - (bloater ? 1.68 : 1.95) * e.modelScale, dist), -0.5, 0.5) * 0.7 -
+        clamp(-Math.atan2(chestY - terrainHeight(e.pos.x, e.pos.z) - (bloater ? 1.68 : 1.95) * e.modelScale, dist), -0.5, 0.5) * 0.7 -
         (screamer ? e.telegraph * 0.7 : 0) +
         (shambler || bloater ? 0.08 : spitter ? 0.06 : 0) +
         (heavy ? Math.sin(e.gait * 2 + 0.2) * 0.05 * gaitAmt : 0);
@@ -3061,7 +3068,7 @@ export class EnemyManager {
               if (shambler) this.audio.screech();
               else this.audio.zap();
               this.effects.flash(
-                this.tmpA.set(e.pos.x + nx * 1.0, 1.3 * e.modelScale, e.pos.z + nz * 1.0),
+                this.tmpA.set(e.pos.x + nx * 1.0, terrainHeight(e.pos.x, e.pos.z) + 1.3 * e.modelScale, e.pos.z + nz * 1.0),
                 this.flashWarm,
                 1.1,
                 0.12,
@@ -3087,7 +3094,7 @@ export class EnemyManager {
         if (shambler) this.audio.screech();
         else this.audio.zap();
         this.effects.flash(
-          this.tmpA.set(e.pos.x + nx * 1.0, 1.3 * e.modelScale, e.pos.z + nz * 1.0),
+          this.tmpA.set(e.pos.x + nx * 1.0, terrainHeight(e.pos.x, e.pos.z) + 1.3 * e.modelScale, e.pos.z + nz * 1.0),
           heavy ? this.flashBlaze : spitter ? this.flashBlood : this.flashWarm,
           heavy ? 2.2 : spitter ? 1.5 : 1.1,
           0.12,
@@ -3159,7 +3166,7 @@ export class EnemyManager {
               e.telegraph = 0;
               e.slamCd = 3.4;
               e.armKick = 1;
-              const fxFloor = this.tmpA.set(e.pos.x, 0.15, e.pos.z);
+              const fxFloor = this.tmpA.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 0.15, e.pos.z);
               this.effects.shockwave(fxFloor, e.fxColor, 9.5);
               this.audio.kill(true);
               this.host.shake(0.85);
@@ -3215,14 +3222,15 @@ export class EnemyManager {
             e.armKick = 1;
             e.shootCd = rand(5.0, 7.0) / Math.max(0.8, speedMul);
             this.hearNoise(e.pos.x, e.pos.z, 28);
-            this.effects.explode(this.tmpA.set(e.pos.x, 1.1 * e.modelScale, e.pos.z), 0.55, this.sporeColor, false);
-            this.effects.ring(this.tmpA.set(e.pos.x, 1.0, e.pos.z), e.fxColor, {
+            const gys = terrainHeight(e.pos.x, e.pos.z);
+            this.effects.explode(this.tmpA.set(e.pos.x, gys + 1.1 * e.modelScale, e.pos.z), 0.55, this.sporeColor, false);
+            this.effects.ring(this.tmpA.set(e.pos.x, gys + 1.0, e.pos.z), e.fxColor, {
               from: 0.4,
               to: 4.5,
               life: 0.5,
               strength: 1.1,
               vertical: true,
-              face: this.tmpB.set(px, 1.0, pz),
+              face: this.tmpB.set(px, playerGroundY + 1.0, pz),
             });
           }
         } else if (e.grabT <= 0 && e.shootCd <= 0 && e.slamT <= 0) {
@@ -3256,7 +3264,7 @@ export class EnemyManager {
       if (z.puffT <= 0) {
         z.puffT = 0.8;
         this.effects.explode(
-          this.tmpA.set(z.x + rand(-1, 1) * z.r * 0.45, 0.45 + rand(0, 0.4), z.z + rand(-1, 1) * z.r * 0.45),
+          this.tmpA.set(z.x + rand(-1, 1) * z.r * 0.45, terrainHeight(z.x, z.z) + 0.45 + rand(0, 0.4), z.z + rand(-1, 1) * z.r * 0.45),
           0.32,
           z.color,
           false,
@@ -3264,7 +3272,7 @@ export class EnemyManager {
       }
       if (z.tick <= 0) {
         if (Math.hypot(playerFeet.x - z.x, playerFeet.z - z.z) <= z.r && playerFeet.y < 2.2) {
-          this.host.hurtPlayer(3, this.tmpA.set(z.x, 0.4, z.z));
+          this.host.hurtPlayer(3, this.tmpA.set(z.x, terrainHeight(z.x, z.z) + 0.4, z.z));
         }
         z.tick = 0.5;
       }
@@ -3320,9 +3328,10 @@ export class EnemyManager {
       m.y += p.vel.y * dt;
       m.z += p.vel.z * dt;
       p.sprite.position.copy(m);
-      // floor / building / boundary hit
-      if (m.y <= 0.1 || pointBlocked(m.x, m.y, m.z)) {
-        this.effects.impact(m.y <= 0.1 ? this.tmpA.set(m.x, 0.08, m.z) : m, p.fxColor, false);
+      // floor / building / boundary hit (terrain height at projectile)
+      const mgy = terrainHeight(m.x, m.z);
+      if (m.y <= mgy + 0.1 || pointBlocked(m.x, m.y, m.z)) {
+        this.effects.impact(m.y <= mgy + 0.1 ? this.tmpA.set(m.x, mgy + 0.08, m.z) : m, p.fxColor, false);
         p.active = false;
         p.mesh.visible = false;
         p.sprite.visible = false;
@@ -3332,7 +3341,8 @@ export class EnemyManager {
       const hitR = 0.42 + p.size;
       const dx = m.x - px;
       const dz = m.z - pz;
-      if (dx * dx + dz * dz < hitR * hitR && m.y > py + 0.05 && m.y < py + 1.85) {
+      const pgy = terrainHeight(px, pz) + py;
+      if (dx * dx + dz * dz < hitR * hitR && m.y > pgy + 0.05 && m.y < pgy + 1.85) {
         this.host.hurtPlayer(p.damage, m);
         this.effects.impact(m, p.fxColor, true);
         p.active = false;
