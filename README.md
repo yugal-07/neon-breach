@@ -1,7 +1,8 @@
-# INK YŌKAI BREACH
+# Neon Breach
 
-An ink-wash, old-Japan open-world FPS. Unseal five shrine seals across Akane Province,
-purify the yōkai, and survive the night — ending with Shuten-oni at the Grand Torii.
+Neon Breach is a procedural 3D action FPS set in a moonlit medieval Japanese province.
+Unseal five shrine seals across Akane Province, face the yōkai, and survive the night —
+ending with Shuten-oni at the Grand Torii.
 
 **Play online:** [yugal-07.github.io/neon-breach](https://yugal-07.github.io/neon-breach/)
 

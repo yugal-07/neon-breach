@@ -4,7 +4,7 @@ import { createInkToonMaterial } from './cel';
 import { createKoiCanal } from './fish';
 import { buildTree } from './foliage';
 import { terrainHeight } from './terrain';
-import { makeRng, TAU } from './utils';
+import { makeRng, smoothstep, TAU } from './utils';
 
 export interface LandmarksHandle {
   update(dt: number, elapsed: number): void;
@@ -31,6 +31,9 @@ const GOLD = lin('#C8963E');
 const GLOW = lin('#FFD98A');
 const MOSS = lin('#5E7B3D');
 const MOSS_DARK = lin('#3D5428');
+const MOSS_ROCK = lin('#263A1D');
+const MOSS_ROCK_MID = lin('#304825');
+const MOSS_ROCK_LIGHT = lin('#3A5329');
 const PINE = lin('#2F4A2A');
 const PINE_LIGHT = lin('#48663A');
 const TEAL = lin('#2F8585');
@@ -159,6 +162,166 @@ function addPine(ctx: GeoCtx, x: number, z: number, h: number, seed = 1): void {
   ctx.detail.push(buildTree(x, terrainHeight(x, z), z, h, seed, 'pine'));
 }
 
+/**
+ * Thin moss film hugging one boulder: subdivides the rock faces, keeps a
+ * per-boulder fraction of noisy upper/moist patches and lifts them ~1-2 cm
+ * along the rock normals in dark, subtly mottled greens.
+ */
+function addMossShell(
+  ctx: GeoCtx,
+  rock: THREE.BufferGeometry,
+  cx: number,
+  cy: number,
+  cz: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  seed: number,
+  coverage: number,
+): void {
+  const pos = rock.attributes.position as THREE.BufferAttribute;
+  const nrm = rock.attributes.normal as THREE.BufferAttribute;
+  const uv = rock.attributes.uv as THREE.BufferAttribute;
+  const idx = rock.index!;
+
+  const scoreAt = (px: number, py: number, pz: number, nx: number, ny: number, nz: number): number => {
+    const dx = (px - cx) / sx;
+    const dy = (py - cy) / sy;
+    const dz = (pz - cz) / sz;
+    const n =
+      0.5 +
+      0.28 * Math.sin(dx * 3.4 + seed * 2.1) * Math.cos(dz * 2.9 - seed * 1.3) +
+      0.2 * Math.sin(dy * 4.3 + dx * 2.1 + seed * 0.9) +
+      0.1 * Math.sin(dz * 7.1 + dy * 5.3 - seed * 1.7);
+    // Slope (up-facing) and height (upper rock, not the buried base) bias.
+    return n * 0.62 + smoothstep(-0.25, 0.45, ny) * 0.2 + smoothstep(-0.6, 0.1, dy) * 0.18;
+  };
+
+  // Quantile threshold on this boulder's own scores keeps coverage modest and varied per boulder.
+  const scores: number[] = [];
+  for (let v = 0; v < pos.count; v++) {
+    scores.push(scoreAt(pos.getX(v), pos.getY(v), pos.getZ(v), nrm.getX(v), nrm.getY(v), nrm.getZ(v)));
+  }
+  scores.sort((a, b) => a - b);
+  const thr = scores[Math.min(scores.length - 1, Math.floor((1 - coverage) * scores.length))];
+
+  const N = 4;
+  const P = ((N + 1) * (N + 2)) / 2;
+  const gi = (i: number, j: number): number => i * (N + 1) - (i * (i - 1)) / 2 + j;
+  const gp = new Float64Array(P * 3);
+  const gn = new Float64Array(P * 3);
+  const gc = new Float64Array(P * 3);
+  const guv = new Float64Array(P * 2);
+  const pass = new Uint8Array(P);
+  const used = new Int16Array(P);
+
+  const outPos: number[] = [];
+  const outNrm: number[] = [];
+  const outCol: number[] = [];
+  const outUv: number[] = [];
+  const outIdx: number[] = [];
+  let vcount = 0;
+
+  for (let f = 0; f < idx.count; f += 3) {
+    const va = idx.getX(f);
+    const vb = idx.getX(f + 1);
+    const vc = idx.getX(f + 2);
+    const ax = pos.getX(va), ay = pos.getY(va), az = pos.getZ(va);
+    const bx = pos.getX(vb), by = pos.getY(vb), bz = pos.getZ(vb);
+    const cx2 = pos.getX(vc), cy2 = pos.getY(vc), cz2 = pos.getZ(vc);
+    const anx = nrm.getX(va), any = nrm.getY(va), anz = nrm.getZ(va);
+    const bnx = nrm.getX(vb), bny = nrm.getY(vb), bnz = nrm.getZ(vb);
+    const cnx = nrm.getX(vc), cny = nrm.getY(vc), cnz = nrm.getZ(vc);
+    const au = uv.getX(va), av = uv.getY(va);
+    const bu = uv.getX(vb), bv = uv.getY(vb);
+    const cu = uv.getX(vc), cv = uv.getY(vc);
+
+    let anyPass = false;
+    for (let i = 0; i <= N; i++) {
+      for (let j = 0; j <= N - i; j++) {
+        const q = gi(i, j);
+        const wb = i / N;
+        const wc = j / N;
+        const wa = 1 - wb - wc;
+        const px = wa * ax + wb * bx + wc * cx2;
+        const py = wa * ay + wb * by + wc * cy2;
+        const pz = wa * az + wb * bz + wc * cz2;
+        let nx = wa * anx + wb * bnx + wc * cnx;
+        let ny = wa * any + wb * bny + wc * cny;
+        let nz = wa * anz + wb * bnz + wc * cnz;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nx /= nl;
+        ny /= nl;
+        nz /= nl;
+        const s = scoreAt(px, py, pz, nx, ny, nz);
+        if (s <= thr) {
+          pass[q] = 0;
+          continue;
+        }
+        pass[q] = 1;
+        anyPass = true;
+        const t = Math.min(1, (s - thr) / 0.25);
+        const tone = 0.5 + 0.5 * Math.sin(px * 8.3 + py * 6.7 + pz * 9.1 + seed * 3.1);
+        const lift = 0.011 + 0.012 * t;
+        gp[q * 3] = px + nx * lift;
+        gp[q * 3 + 1] = py + ny * lift;
+        gp[q * 3 + 2] = pz + nz * lift;
+        gn[q * 3] = nx;
+        gn[q * 3 + 1] = ny;
+        gn[q * 3 + 2] = nz;
+        for (let k = 0; k < 3; k++) {
+          const edge = MOSS_ROCK[k] + (MOSS_ROCK_MID[k] - MOSS_ROCK[k]) * t;
+          gc[q * 3 + k] = edge + (MOSS_ROCK_LIGHT[k] - edge) * t * tone * 0.55;
+        }
+        guv[q * 2] = wa * au + wb * bu + wc * cu;
+        guv[q * 2 + 1] = wa * av + wb * bv + wc * cv;
+      }
+    }
+    if (!anyPass) continue;
+
+    used.fill(-1);
+    const base = vcount;
+    const emit = (q: number): void => {
+      let vi = used[q];
+      if (vi < 0) {
+        vi = vcount++;
+        used[q] = vi;
+        outPos.push(gp[q * 3], gp[q * 3 + 1], gp[q * 3 + 2]);
+        outNrm.push(gn[q * 3], gn[q * 3 + 1], gn[q * 3 + 2]);
+        outCol.push(gc[q * 3], gc[q * 3 + 1], gc[q * 3 + 2]);
+        outUv.push(guv[q * 2], guv[q * 2 + 1]);
+      }
+      outIdx.push(base + vi);
+    };
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N - i; j++) {
+        const a0 = gi(i, j), a1 = gi(i + 1, j), a2 = gi(i, j + 1);
+        if (pass[a0] && pass[a1] && pass[a2]) {
+          emit(a0);
+          emit(a1);
+          emit(a2);
+        }
+        if (i + j <= N - 2) {
+          const b0 = gi(i + 1, j), b1 = gi(i + 1, j + 1), b2 = gi(i, j + 1);
+          if (pass[b0] && pass[b1] && pass[b2]) {
+            emit(b0);
+            emit(b1);
+            emit(b2);
+          }
+        }
+      }
+    }
+  }
+  if (!outIdx.length) return;
+  const shell = new THREE.BufferGeometry();
+  shell.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+  shell.setAttribute('normal', new THREE.Float32BufferAttribute(outNrm, 3));
+  shell.setAttribute('color', new THREE.Float32BufferAttribute(outCol, 3));
+  shell.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
+  shell.setIndex(outIdx);
+  ctx.detail.push(shell);
+}
+
 /** Compact mossy boulder cluster; footprint stays within ~0.62 × w of the centre. */
 function addCliff(ctx: GeoCtx, x: number, z: number, w: number, h: number, d: number, seed = 1): void {
   const rng = makeRng(seed * 3571 + 29);
@@ -195,11 +358,13 @@ function addCliff(ctx: GeoCtx, x: number, z: number, w: number, h: number, d: nu
     g.rotateY(rng() * TAU);
     const ang = (i / 4) * TAU + rng() * 1.3;
     const off = i === 0 ? 0 : 0.18 + rng() * 0.12;
-    g.translate(x + Math.cos(ang) * w * off, by + hh * 0.42, z + Math.sin(ang) * d * off);
+    const cx = x + Math.cos(ang) * w * off;
+    const cy = by + hh * 0.42;
+    const cz = z + Math.sin(ang) * d * off;
+    g.translate(cx, cy, cz);
     ctx.detail.push(g);
+    addMossShell(ctx, g, cx, cy, cz, ww, hh * 0.62, dd, seed, 0.16 + rng() * 0.3);
   }
-  sphere(ctx, w * 0.24, x, by + h * 0.78, z, MOSS, { ry: rng() * TAU }, 1, 0.22, 0.7);
-  sphere(ctx, w * 0.18, x + w * 0.2, by + h * 0.56, z + d * 0.12, MOSS_DARK, { ry: rng() * TAU }, 1, 0.2, 0.6);
 }
 
 const toriiPillarW = (span: number): number => Math.max(0.34, span * 0.065);
