@@ -19,14 +19,26 @@ generated in code. There are no servers, accounts, or external assets to downloa
 - **Yōkai:** Lantern Yōkai (horde melee), Tsuchigumo (fast pouncers), Nure-onna (ranged ink-spit),
   Bake-danuki (bursting brutes), Karasu-Tengu (screamers), and Shuten-oni (slam, volley, enrage).
   Headshots are critical hits.
-- **Weapons:** Sumi Repeater (auto), Tanegashima (break-action scatter gun),
-  and Hankyū Greatbow (drawn shot that pierces). Switch with `1`–`3` or the on-screen weapon slots.
+- **Weapons:** Sumi Repeater (auto, `ink` ammo), Tanegashima (break-action scatter gun, `powder` ammo),
+  Hankyū Greatbow (drawn shot that pierces, `arrow` ammo), and the Wakizashi (melee blade, no ammo).
+  Switch with `1`–`4`, the mouse wheel, or the on-screen weapon slots. Each gun has a magazine and its
+  own reserve; reloading moves rounds from reserve to magazine, and partial reloads are allowed.
+- **Ammo:** Each gun uses its own ammo (`ink`, `powder`, `arrow`). Yōkai can drop ammo pickups; the
+  type is weighted toward what you are short on. After 4 dry kills the next kill drops ammo, blade
+  kills have a higher drop chance, and Shuten-oni always drops two bundles of every type. Reserves
+  below one magazine are topped up at wave start. With an empty magazine and reserve the gun clicks
+  (`NO AMMO`); it never switches to another weapon on its own.
+- **Wakizashi:** Fast 100° slash that hits up to 3 yōkai in front, headshots for double damage, and
+  every third combo hit deals 1.5× damage with a wider arc. It cannot hit through walls and can
+  damage every yōkai, including Shuten-oni. Overdrive speeds it up.
 - **Movement:** Sprint, jump, aim down sights, dash with brief invulnerability (`Q`), and shove (`F`).
 - **Score:** Kills, headshot bonuses, wave bonuses, and combo multipliers. Best score,
   along with sensitivity, volume, touch settings, and quality settings, is saved in `localStorage`.
-- **Pickups:** Medicine Charms restore health; Fury Charms boost damage and fire rate.
+- **Pickups:** Medicine Charms restore health; Fury Charms boost damage and fire rate. Ammo pickups
+  (ink bottle, powder pouch, arrow bundle) sit in their own 10-slot pool separate from the 6 charm
+  slots, fade after 30 s, and are left on the ground while that reserve is full.
 - **Quality profiles:** Ultra / High / Turbo, switchable from the menu or pause screen. Phones use
-  lighter overlays automatically (LDR post-processing on High, a direct-to-canvas path on Turbo,
+  lighter overlays automatically (LDR post-processing on phones, a direct-to-canvas path on Turbo,
   reduced shadows/sky/textures, simplified phone-tier world geometry that cuts the world from
   ~1.7M to ~330k triangles, lighter weapon/world batching, and an adaptive resolution governor),
   and cap concurrent enemies (Turbo 4, High 5, boss included) to hold the phone draw-call budget.
@@ -49,7 +61,7 @@ generated in code. There are no servers, accounts, or external assets to downloa
 | `E` | Unseal shrine seal |
 | `F` | Shove |
 | `U` | Open Ink Blessing draft (when charged) |
-| `1` `2` `3` / wheel | Weapons |
+| `1` `2` `3` `4` / wheel | Weapons (4 = Wakizashi) |
 | `M` | Mute |
 | `Esc` | Pause |
 
@@ -73,8 +85,10 @@ Touch devices automatically switch to touch mode; `Pause → Touch Controls` can
   Both share the firing state — auto weapons repeat while held, Tanegashima/Greatbow fire once per
   fresh press, and releasing one finger keeps firing while the other stays down.
 - **Aim:** hold or toggle (setting); the rail scope overlay works on touch too.
-- **Weapons:** three direct-tap slots at the bottom centre (top centre on narrow phones), showing
-  mode and live ammo. On very narrow screens the slots move to the top so they clear the thumb arc.
+- **Weapons:** four direct-tap slots at the bottom centre (top centre on narrow phones), showing
+  mode and live ammo (the Wakizashi shows `∞` on its fourth slot). While the blade is equipped the
+  reload and aim buttons are visibly disabled. On very narrow screens the slots move to the top so
+  they clear the thumb arc.
 - **Actions:** `JUMP`, `DASH`, `SHOVE`, `RLD` (cooldown/reload rings), contextual `UNSEAL`, and the
   top-right pause button. The `INK BLESSING` chip is tappable when charged.
 - **Aim assist:** touch-only reticle friction near a live yōkai's body/head, off in mouse mode and
@@ -108,7 +122,7 @@ HTTPS (GitHub Pages or a tunnel); LAN HTTP cannot validate those APIs.
 | `npm run dev` | Dev server at `http://127.0.0.1:5173` |
 | `npm run build` | Type-check (`tsc --noEmit`) and production build into `dist/` |
 | `npm run preview` | Preview the production build at `http://127.0.0.1:4173` |
-| `npm test` | Unit tests for touch controls, mobile shell, quality profiles and paused audio (`node --test`, no extra deps) |
+| `npm test` | Unit tests for ammo/reloads/drops/pickups, touch controls, mobile shell, quality profiles, terrain and paused audio (`node --test`, no extra deps) |
 
 `npm run build` is the type-check gate; `npm test` covers the mobile input/shell/audio contracts with
 DOM/AudioContext stubs.
@@ -136,13 +150,15 @@ src/
     touch.ts          Multi-touch input engine (floating stick, look, fire, aim, slots)
     constants.ts      Weapons, waves, districts, quality profiles/overlays, touch tuning
     enemies.ts        Yōkai models/AI + merged draw groups and quality flags
-    weapon.ts         Weapon view-models and shooting
+    weapon.ts         Gun + wakizashi view-models, shooting, reloads and slashes
     world.ts          Province layout, collision, shrine seals, culling/sky quality
     city.ts           Province dressing and streets
     buildings.ts      Procedural Japanese buildings and signage
     textures.ts       Procedural canvas textures (desktop + phone tiers)
     effects.ts        Particles, tracers, explosions, rings
-    pickups.ts        Medicine / Fury charm pickups
+    ammo.ts           Ammo reserves, reload transactions and seeded drop rolls (no DOM/Three.js)
+    horror.ts         Shared-material horror additions for the six yōkai kinds
+    pickups.ts        Medicine / Fury charms + ammo pickups (separate pools)
     audio.ts          Procedural WebAudio SFX and music with voice governor
     cel.ts, anime.ts, utils.ts   Rendering helpers + HDR/LDR/direct post paths
 ```

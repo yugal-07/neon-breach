@@ -81,9 +81,9 @@ export const MOBILE_QUALITY_OVERLAY: Record<QualityName, Partial<QualitySettings
   ultra: {
     dprCap: 1.25,
     shadow: 1024,
-    msaa: 2,
-    bloom: 0.85,
-    post: 'hdr',
+    msaa: 0,
+    bloom: 0.8,
+    post: 'ldr',
     enemyShadows: true,
     outlines: true,
     skyDetail: 'full',
@@ -150,13 +150,55 @@ export interface DistrictDef {
   boss: boolean;
 }
 
-export type WeaponId = 'pulse' | 'breacher' | 'rail';
+export type AmmoType = 'ink' | 'powder' | 'arrow';
+
+/** Reserve ammo tuning per ammo type. Magazines start full; reserve is counted separately. */
+export const AMMO: Record<AmmoType, { start: number; max: number; drop: number; label: string }> = {
+  ink: { start: 128, max: 256, drop: 24, label: 'INK' },
+  powder: { start: 24, max: 42, drop: 5, label: 'POWDER' },
+  arrow: { start: 15, max: 30, drop: 4, label: 'ARROWS' },
+};
+export const AMMO_TYPES: AmmoType[] = ['ink', 'powder', 'arrow'];
+
+/** Ammo drop chances per yokai kind, plus pity/blade/weight tuning. */
+export const AMMO_DROP_CHANCE = {
+  shambler: 0.35,
+  crawler: 0.35,
+  spitter: 0.55,
+  bloater: 0.6,
+  screamer: 0.55,
+  brute: 1,
+} as const;
+export const AMMO_PITY_KILLS = 4;
+export const AMMO_BLADE_BONUS = 0.2;
+export const AMMO_WEIGHT_FLOOR = 0.1;
+export const AMMO_PICKUP_LIFETIME = 30;
+export const AMMO_PICKUP_BLINK = 5;
+export const AMMO_PICKUP_CAP = 10;
+export const AMMO_BUNDLE_BOSS = 2;
+
+export const WAKIZASHI = {
+  SWING_INTERVAL: 0.42,
+  HIT_TIME: 0.12,
+  RANGE: 2.4,
+  ARC_DEG: 100,
+  WIDE_ARC_DEG: 140,
+  TARGETS: 3,
+  COMBO_MULT: 1.5,
+  COMBO_WINDOW: 1.25,
+  HIT_STOP: 0.04,
+  KICK: 0.12,
+} as const;
+
+export type WeaponId = 'pulse' | 'breacher' | 'rail' | 'wakizashi';
 
 export interface WeaponDef {
   id: WeaponId;
   name: string;
   short: string;
   mode: string;
+  kind: 'gun' | 'melee';
+  ammoType: AmmoType | null;
   mag: number;
   damage: number;
   pellets: number;
@@ -181,6 +223,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     name: 'SUMI REPEATER',
     short: 'SUMI',
     mode: 'AUTO',
+    kind: 'gun',
+    ammoType: 'ink',
     mag: 32,
     damage: 26,
     pellets: 1,
@@ -203,6 +247,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     name: 'TANEGASHIMA',
     short: 'TANE',
     mode: 'BREAK',
+    kind: 'gun',
+    ammoType: 'powder',
     mag: 6,
     damage: 13,
     pellets: 8,
@@ -225,6 +271,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     name: 'HANKYŪ GREATBOW',
     short: 'HANKYŪ',
     mode: 'DRAW',
+    kind: 'gun',
+    ammoType: 'arrow',
     mag: 5,
     damage: 150,
     pellets: 1,
@@ -242,9 +290,33 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     auto: false,
     pierce: 3,
   },
+  wakizashi: {
+    id: 'wakizashi',
+    name: 'WAKIZASHI',
+    short: 'WAKI',
+    mode: 'SLASH',
+    kind: 'melee',
+    ammoType: null,
+    mag: 0,
+    damage: 55,
+    pellets: 1,
+    critMult: 2,
+    fireInterval: WAKIZASHI.SWING_INTERVAL,
+    reloadTime: 1,
+    range: WAKIZASHI.RANGE,
+    hipSpread: 0,
+    adsSpread: 0,
+    moveSpread: 0,
+    maxBloom: 0,
+    adsFov: 78,
+    recoilPitch: 0,
+    recoilYaw: 0,
+    auto: true,
+    pierce: 0,
+  },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['pulse', 'breacher', 'rail'];
+export const WEAPON_ORDER: WeaponId[] = ['pulse', 'breacher', 'rail', 'wakizashi'];
 
 export const WEAPON = {
   HIP_FOV: 78,

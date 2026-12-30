@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { MobileShell } from '../mobile-shell';
+import { AmmoStore, rollAmmoDrop, type AmmoKind } from './ammo';
 import { AnimePass } from './anime';
 import { AudioEngine } from './audio';
 import { BUILDINGS, raycastCity, resolveCircle, spawnPointAround } from './city';
-import { terrainHeight } from './terrain';
+import { walkHeight } from './terrain';
 import {
   ADS_TOGGLE_KEY,
+  AMMO,
+  AMMO_TYPES,
   ARENA,
   BEST_CAMPAIGN_KEY,
   BEST_ENDLESS_KEY,
@@ -36,11 +39,13 @@ import {
   TOUCH_MODE_KEY,
   TOUCH_ONBOARDED_KEY,
   TOUCH_SENS_KEY,
+  WAKIZASHI,
   WAVES,
   WEAPON,
   WEAPON_ORDER,
   WEAPONS,
   WORLD,
+  type AmmoType,
   type BeaconState,
   type DistrictDef,
   type QualityName,
@@ -53,7 +58,7 @@ import { EnemyManager, type Enemy, type EnemyKind } from './enemies';
 import { PICKUP_HEAL, PICKUP_LIFETIME, Pickups, type PickupKind } from './pickups';
 import { createGlowTexture } from './textures';
 import { TouchControls, type TouchAction } from './touch';
-import { clamp, damp, formatScore, formatTime, lerp, rand, randBell } from './utils';
+import { clamp, damp, formatScore, formatTime, lerp, rand, randBell, yieldToMain } from './utils';
 import { Weapon } from './weapon';
 import { createWorld, type World } from './world';
 
@@ -82,12 +87,6 @@ const UPGRADE_MAP: Record<UpgradeId, UpgradeDef> = Object.fromEntries(UPGRADES.m
 const pad2 = (n: number): string => Math.max(0, Math.floor(n)).toString().padStart(2, '0');
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
-/** Yields to the event loop without rAF so boot also completes in background tabs. */
-const yieldToMain = (): Promise<void> => {
-  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (scheduler && typeof scheduler.yield === 'function') return scheduler.yield();
-  return new Promise<void>((resolve) => setTimeout(resolve, 0));
-};
 
 function collectEls() {
   const pips: HTMLElement[] = [];
@@ -143,6 +142,7 @@ function collectEls() {
     weaponName: $('weapon-name'),
     weaponMode: $('weapon-mode'),
     ammoMax: $('ammo-max'),
+    ammoReserve: $('ammo-reserve'),
     dashFill: $('dash-fill'),
     buffOverdrive: $('buff-overdrive'),
     buffTimer: $('buff-timer'),
@@ -224,6 +224,7 @@ interface HudCache {
   hp: number;
   regen: number;
   ammo: number;
+  ammoReserve: number;
   ammoKey: string;
   weapon: string;
   reload: number;
@@ -261,6 +262,15 @@ export class Game {
   private effects!: Effects;
   private arsenal!: Record<WeaponId, Weapon>;
   private activeWeapon: WeaponId = 'pulse';
+  private readonly ammoStore = new AmmoStore();
+  private killsSinceDrop = 0;
+  private bladeHitT = -1;
+  private bladeCombo = 0;
+  private bladeComboT = 0;
+  private bladeThird = false;
+  private bladeArc = WAKIZASHI.ARC_DEG as number;
+  private bladeDmg = 0;
+  private hitStopT = 0;
   private enemies!: EnemyManager;
   private pickups!: Pickups;
   private readonly audio = new AudioEngine();
@@ -311,6 +321,12 @@ export class Game {
   private bootMs = 0;
   private readonly bootStages: Array<{ label: string; ms: number }> = [];
   private initPromise: Promise<void> | null = null;
+  private bootDone = false;
+  private contextLost = false;
+  private contextReloadArmed = false;
+  private contextRecoverTimer = 0;
+  private contextRetryTimer = 0;
+  private contextRestoreExt: WEBGL_lose_context | null = null;
 
   // mobile / touch shell
   private shell!: MobileShell;
@@ -497,6 +513,13 @@ export class Game {
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.info.autoReset = false;
+    try {
+      this.contextRestoreExt = this.renderer.getContext().getExtension('WEBGL_lose_context');
+    } catch {
+      this.contextRestoreExt = null;
+    }
+    this.canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.camera = new THREE.PerspectiveCamera(48, this.width / this.height, 0.06, 900);
     this.camera.rotation.order = 'YXZ';
@@ -517,9 +540,10 @@ export class Game {
     this.effects = new Effects(this.scene, this.glowTex);
     await stage('BRUSHING WEAPONS');
     this.arsenal = {
-      pulse: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.pulse),
-      breacher: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.breacher),
-      rail: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.rail),
+      pulse: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.pulse, this.ammoStore),
+      breacher: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.breacher, this.ammoStore),
+      rail: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.rail, this.ammoStore),
+      wakizashi: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.wakizashi, this.ammoStore),
     };
     for (const id of WEAPON_ORDER) this.arsenal[id].group.visible = false;
     await stage('SETTING OUT PICKUPS');
@@ -540,7 +564,7 @@ export class Game {
     await stage('SUMMONING YOKAI');
     this.enemies = new EnemyManager(this.scene, this.effects, this.audio, this.glowTex, {
       hurtPlayer: (amount, from) => this.hurtPlayer(amount, from),
-      onKilled: (e, crit) => this.onEnemyKilled(e, crit),
+      onKilled: (e, crit, byBlade) => this.onEnemyKilled(e, crit, byBlade),
       shake: (amount) => {
         this.shakeAmt = Math.min(1.2, this.shakeAmt + amount);
       },
@@ -549,12 +573,16 @@ export class Game {
     // ---- 5. DOM references, pips, persisted settings, audio prefs
     await stage('INKING THE HUD');
     this.el = collectEls();
+    this.el.boot.addEventListener('click', () => {
+      if (this.contextReloadArmed) window.location.reload();
+    });
     this.mapCtx = this.el.minimap.getContext('2d')!;
 
     this.hudCache = {
       hp: -1,
       regen: -1,
       ammo: -1,
+      ammoReserve: -1,
       ammoKey: '',
       weapon: '',
       reload: -1,
@@ -686,7 +714,8 @@ export class Game {
     // ---- 7. boot overlay, perf probe, first frame, menu camera, onboarding
     await stage('READY');
     this.bootMs = performance.now();
-    this.el.boot.classList.add('done');
+    this.bootDone = true;
+    if (!this.contextLost) this.el.boot.classList.add('done');
     this.setupPerfProbe();
     this.lastTime = performance.now();
     this.updateMenuCamera(0.016);
@@ -700,6 +729,63 @@ export class Game {
     };
     requestAnimationFrame(loop);
   }
+
+  private showBootOverlay(text: string): void {
+    const boot = document.getElementById('boot');
+    const label = document.getElementById('boot-label');
+    if (label) label.textContent = text;
+    if (boot) boot.classList.remove('done');
+  }
+
+  /** Mobile GPUs can drop the WebGL context on memory pressure or app switches. */
+  private readonly handleContextLost = (event: Event): void => {
+    event.preventDefault();
+    if (this.contextLost) return;
+    this.contextLost = true;
+    this.contextReloadArmed = false;
+    if (this.state === 'playing') this.pauseGame();
+    this.showBootOverlay('RESTORING RENDERER');
+    document.getElementById('boot')?.classList.remove('retry');
+    window.clearTimeout(this.contextRecoverTimer);
+    window.clearTimeout(this.contextRetryTimer);
+    // Ask the browser to restore after a short grace period; most phones restore on their own.
+    this.contextRecoverTimer = window.setTimeout(() => {
+      if (!this.contextLost) return;
+      try {
+        if (this.renderer.getContext().isContextLost()) this.contextRestoreExt?.restoreContext();
+      } catch {
+        /* browser may refuse or already be restoring */
+      }
+    }, 900);
+    this.contextRetryTimer = window.setTimeout(() => {
+      if (!this.contextLost) return;
+      this.contextReloadArmed = true;
+      this.showBootOverlay('RENDERER STOPPED — TAP TO RELOAD');
+      document.getElementById('boot')?.classList.add('retry');
+    }, 6000);
+  };
+
+  private readonly handleContextRestored = (): void => {
+    if (!this.contextLost) return;
+    this.contextLost = false;
+    this.contextReloadArmed = false;
+    window.clearTimeout(this.contextRecoverTimer);
+    window.clearTimeout(this.contextRetryTimer);
+    this.anime?.invalidate();
+    try {
+      this.renderer.shadowMap.needsUpdate = true;
+    } catch {
+      /* renderer not ready yet */
+    }
+    if (this.effects) this.onResize();
+    const boot = document.getElementById('boot');
+    const label = document.getElementById('boot-label');
+    if (this.bootDone) {
+      boot?.classList.remove('retry');
+      boot?.classList.add('done');
+      if (label) label.textContent = 'READY';
+    }
+  };
 
   // ================================================================== settings
 
@@ -976,6 +1062,7 @@ export class Game {
   }
 
   private onTouchAimDown(): void {
+    if (this.weapon.isMelee) return;
     this.touchAimHeld = true;
     this.aiming = this.adsToggle ? !this.aiming : true;
     this.touchControls.setAimActive(this.aiming);
@@ -1288,6 +1375,7 @@ export class Game {
       if (e.code === 'Digit1' && !e.repeat) this.switchWeapon('pulse');
       if (e.code === 'Digit2' && !e.repeat) this.switchWeapon('breacher');
       if (e.code === 'Digit3' && !e.repeat) this.switchWeapon('rail');
+      if (e.code === 'Digit4' && !e.repeat) this.switchWeapon('wakizashi');
       if (e.code === 'KeyQ' && !e.repeat) this.tryDash();
       if (e.code === 'KeyE' && !e.repeat) this.tryActivateBeacon();
       if (e.code === 'KeyF' && !e.repeat) this.tryMelee();
@@ -1411,6 +1499,13 @@ export class Game {
     this.enemies.clear();
     this.pickups.reset();
     this.effects.clear();
+    this.ammoStore.reset();
+    this.killsSinceDrop = 0;
+    this.bladeHitT = -1;
+    this.bladeCombo = 0;
+    this.bladeComboT = 0;
+    this.bladeThird = false;
+    this.hitStopT = 0;
     for (const id of WEAPON_ORDER) {
       const wp = this.arsenal[id];
       wp.reset();
@@ -1515,6 +1610,7 @@ export class Game {
       hp: -1,
       regen: -1,
       ammo: -1,
+      ammoReserve: -1,
       ammoKey: '',
       weapon: '',
       reload: -1,
@@ -1642,6 +1738,10 @@ export class Game {
     this.enemies.clear();
     this.pickups.reset();
     this.effects.clear();
+    this.ammoStore.reset();
+    this.killsSinceDrop = 0;
+    this.bladeHitT = -1;
+    this.hitStopT = 0;
     for (const id of WEAPON_ORDER) {
       this.arsenal[id].group.visible = false;
       this.arsenal[id].reset();
@@ -1663,7 +1763,7 @@ export class Game {
     el.draft.classList.add('hidden');
     this.upgradeCharges = 0;
     el.hitDir.classList.remove('show');
-    el.crosshair.classList.remove('hit', 'crit', 'kill', 'ads', 'reloading');
+    el.crosshair.classList.remove('hit', 'crit', 'kill', 'ads', 'reloading', 'melee');
     this.supplyLife = 0;
     this.supplyPillar.visible = false;
     this.districtStates = ['available', 'available', 'available', 'available', 'locked'];
@@ -1762,7 +1862,7 @@ export class Game {
     el.end.setAttribute('aria-hidden', 'false');
     el.body.dataset.state = 'over';
     el.body.dataset.low = 'false';
-    el.crosshair.classList.remove('hit', 'crit', 'kill', 'ads', 'reloading');
+    el.crosshair.classList.remove('hit', 'crit', 'kill', 'ads', 'reloading', 'melee');
     this.endT = 0;
     this.combo = 0;
     this.shell.refresh();
@@ -1797,7 +1897,7 @@ export class Game {
 
   private spawnSupplyDrop(): void {
     const p = spawnPointAround(this.player.pos.x, this.player.pos.z, 12, 26, 1.1);
-    const gyDrop = terrainHeight(p.x, p.z);
+    const gyDrop = walkHeight(p.x, p.z);
     const dropPos = new THREE.Vector3(p.x, gyDrop, p.z);
     this.pickups.spawn(dropPos, 'repair');
     this.pickups.spawn(dropPos, 'overdrive');
@@ -1951,8 +2051,31 @@ export class Game {
     }
   }
 
+  private ammoTypeOf(kind: PickupKind): AmmoType | null {
+    if (kind === 'ammo-ink') return 'ink';
+    if (kind === 'ammo-powder') return 'powder';
+    if (kind === 'ammo-arrow') return 'arrow';
+    return null;
+  }
+
+  private canCollectPickup(kind: PickupKind): boolean {
+    const type = this.ammoTypeOf(kind);
+    if (!type) return true;
+    return this.ammoStore.get(type) < AMMO[type].max;
+  }
+
   private onPickup(kind: PickupKind): void {
     if (this.state !== 'playing') return;
+    const ammoType = this.ammoTypeOf(kind);
+    if (ammoType) {
+      const got = this.ammoStore.add(ammoType, AMMO[ammoType].drop);
+      if (got <= 0) return;
+      this.audio.pickupAmmo();
+      this.addFeed(`${AMMO[ammoType].label} RESERVE`, `+${got}`, 'crit');
+      this.showNotice(`+${got} ${AMMO[ammoType].label}`, true, 1.25);
+      this.hudCache.ammoReserve = -1;
+      return;
+    }
     if (kind === 'overdrive') {
       this.overdriveT = OVERDRIVE.DURATION;
       this.audio.pickup(true);
@@ -1966,7 +2089,7 @@ export class Game {
     this.addFeed('MEDICINE CHARM', `+${PICKUP_HEAL} LIFE`, 'crit');
   }
 
-  private onEnemyKilled(e: Enemy, crit: boolean): void {
+  private onEnemyKilled(e: Enemy, crit: boolean, byBlade = false): void {
     if (this.state !== 'playing') return;
     const s = this.stats;
     // combo chain
@@ -2054,6 +2177,17 @@ export class Game {
       if (Math.random() < (this.player.hp < 50 ? 0.28 : 0.13)) this.pickups.spawn(e.pos, 'repair');
       if (Math.random() < 0.06) this.pickups.spawn(e.pos, 'overdrive');
     }
+
+    // Ammo drops: separate pool, weighted toward scarce reserves, pity after 4 dry kills.
+    const drops = rollAmmoDrop(e.kind as AmmoKind, this.ammoStore.snapshot(), this.killsSinceDrop, byBlade);
+    if (drops.length > 0) {
+      this.killsSinceDrop = 0;
+      for (const drop of drops) {
+        for (let b = 0; b < drop.bundles; b++) this.pickups.spawn(e.pos, `ammo-${drop.type}` as PickupKind);
+      }
+    } else {
+      this.killsSinceDrop++;
+    }
   }
 
   // ================================================================== combat
@@ -2062,6 +2196,9 @@ export class Game {
     if (this.state !== 'playing' || id === this.activeWeapon) return;
     this.weapon.group.visible = false;
     this.activeWeapon = id;
+    this.bladeHitT = -1;
+    this.bladeCombo = 0;
+    this.bladeComboT = 0;
     const w = this.weapon;
     w.group.visible = true;
     w.raise();
@@ -2073,6 +2210,7 @@ export class Game {
     this.audio.uiClick();
     const c = this.hudCache;
     c.ammo = -1;
+    c.ammoReserve = -1;
     c.ammoKey = '';
     c.weapon = '';
     c.gap = -1;
@@ -2109,7 +2247,7 @@ export class Game {
       p.onGround = false;
     }
     this.audio.dash();
-    const pgy = terrainHeight(p.pos.x, p.pos.z);
+    const pgy = walkHeight(p.pos.x, p.pos.z);
     const fxPos = this.tmpMuzzle.set(p.pos.x, pgy + p.pos.y + 0.9, p.pos.z);
     this.effects.ring(fxPos, this.colCyan, {
       from: 0.3,
@@ -2139,7 +2277,7 @@ export class Game {
     this.audio.zap();
     const fxPos = this.tmpMuzzle.set(
       p.pos.x - Math.sin(p.yaw) * 1.15,
-      terrainHeight(p.pos.x, p.pos.z) + p.pos.y + 1.15,
+      walkHeight(p.pos.x, p.pos.z) + p.pos.y + 1.15,
       p.pos.z - Math.cos(p.yaw) * 1.15,
     );
     this.effects.flash(fxPos, this.colCyan, hits > 0 ? 1.5 : 0.9, 0.1);
@@ -2154,6 +2292,68 @@ export class Game {
     });
     this.shakeAmt = Math.min(1, this.shakeAmt + (hits > 0 ? 0.14 : 0.05));
     if (hits > 0) this.showHitmarker(false, false);
+  }
+
+  private startBladeSwing(): void {
+    const w = this.weapon;
+    if (!w.isMelee) return;
+    const over = this.overdriveT > 0;
+    const rate = (over ? OVERDRIVE.RATE_MUL : 1) * this.upgrades.fireRate;
+    const combo = this.bladeComboT > 0 ? this.bladeCombo % 3 : 0;
+    if (!w.startSwing(rate, combo)) return;
+    this.bladeCombo = combo + 1;
+    this.bladeComboT = WAKIZASHI.COMBO_WINDOW;
+    this.bladeThird = combo === 2;
+    this.bladeArc = this.bladeThird ? WAKIZASHI.WIDE_ARC_DEG : WAKIZASHI.ARC_DEG;
+    this.bladeDmg =
+      WEAPONS.wakizashi.damage *
+      (over ? OVERDRIVE.DAMAGE_MUL : 1) *
+      this.upgrades.damage *
+      (this.bladeThird ? WAKIZASHI.COMBO_MULT : 1);
+    this.bladeHitT = WAKIZASHI.HIT_TIME;
+    this.audio.bladeSwing();
+  }
+
+  private applyBladeHit(): void {
+    const p = this.player;
+    const res = this.enemies.meleeSlash(p.pos.x, p.pos.z, p.yaw, p.pitch, {
+      range: WAKIZASHI.RANGE,
+      arcDeg: this.bladeArc,
+      maxTargets: WAKIZASHI.TARGETS,
+      damage: this.bladeDmg,
+    });
+    const gy = walkHeight(p.pos.x, p.pos.z);
+    const reach = 1.55;
+    const sideA = p.yaw - (this.bladeArc * Math.PI) / 360;
+    const sideB = p.yaw + (this.bladeArc * Math.PI) / 360;
+    const hitY = gy + p.pos.y + 1.3;
+    const ax = p.pos.x - Math.sin(sideA) * reach;
+    const az = p.pos.z - Math.cos(sideA) * reach;
+    const bx = p.pos.x - Math.sin(sideB) * reach;
+    const bz = p.pos.z - Math.cos(sideB) * reach;
+    // Ink slash trail across the arc, with an extra broad stroke on the third hit.
+    this.effects.tracer(this.tmpBase.set(ax, hitY, az), this.tmpEnd.set(bx, hitY, bz), this.colCyan, this.bladeThird ? 0.13 : 0.075);
+    if (this.bladeThird) {
+      const mid = p.yaw;
+      this.effects.tracer(
+        this.tmpBase.set(p.pos.x - Math.sin(mid) * 0.7, hitY + 0.25, p.pos.z - Math.cos(mid) * 0.7),
+        this.tmpEnd.set(p.pos.x - Math.sin(mid) * 2.15, hitY, p.pos.z - Math.cos(mid) * 2.15),
+        this.colRail,
+        0.12,
+      );
+    }
+    for (const point of res.points) this.effects.impact(point, this.colCyan, res.crits > 0);
+    // Small camera kick (goes away with the screen-shake setting).
+    if (this.shakeEnabled) {
+      this.recoilPitch += res.hits > 0 ? 0.009 : 0.004;
+      this.shakeAmt = Math.min(1, this.shakeAmt + (res.hits > 0 ? 0.1 : 0.035));
+    }
+    if (res.hits > 0) {
+      this.enemies.hearNoise(p.pos.x, p.pos.z, 12);
+      this.audio.bladeHit(res.crits > 0);
+      this.showHitmarker(res.crits > 0, res.kills > 0);
+      if (this.shakeEnabled) this.hitStopT = Math.max(this.hitStopT, WAKIZASHI.HIT_STOP);
+    }
   }
 
   private shoot(): void {
@@ -2391,7 +2591,7 @@ export class Game {
     const shakeY = (Math.sin(t * 73.1 + 1.3) + Math.sin(t * 47.9) * 0.6) * 0.018 * sh;
     const shakeR = Math.sin(t * 59.7) * 0.025 * sh;
 
-    const gy = terrainHeight(p.pos.x, p.pos.z);
+    const gy = walkHeight(p.pos.x, p.pos.z);
     if (Math.abs(gy - this.camGroundY) > 3) this.camGroundY = gy;
     this.camGroundY = damp(this.camGroundY, gy, 20, dt);
     cam.position.set(p.pos.x, this.camGroundY + p.pos.y + ARENA.EYE_HEIGHT + bobAmt - this.landDip, p.pos.z);
@@ -2460,6 +2660,12 @@ export class Game {
     this.activeDistrict = district;
     this.waveIndex = waveIdx;
     this.waveActive = true;
+    // Each wave starts with at least one full magazine in reserve for every gun.
+    for (const id of WEAPON_ORDER) {
+      const def = WEAPONS[id];
+      if (def.ammoType) this.ammoStore.floor(def.ammoType, def.mag);
+    }
+    this.hudCache.ammoReserve = -1;
     this.pendingVictory = false;
     this.pendingReopen = -1;
     this.intermission = 0;
@@ -2709,6 +2915,10 @@ export class Game {
       this.showNotice('FURY CHARM FADES', false, 1.1);
     }
     this.multiT -= dt;
+    if (this.bladeComboT > 0) {
+      this.bladeComboT -= dt;
+      if (this.bladeComboT <= 0) this.bladeCombo = 0;
+    }
     if (this.multiT <= 0) this.multiCount = 0;
   }
 
@@ -2904,7 +3114,16 @@ export class Game {
       ctx.stroke();
     }
     this.pickups.forEachActive((x, z, kind) => {
-      ctx.fillStyle = kind === 'overdrive' ? '#C8963E' : '#2F8585';
+      ctx.fillStyle =
+        kind === 'overdrive'
+          ? '#C8963E'
+          : kind === 'ammo-powder'
+            ? '#D98A32'
+            : kind === 'ammo-arrow'
+              ? '#C8402A'
+              : kind === 'ammo-ink'
+                ? '#3BA7C9'
+                : '#2F8585';
       ctx.fillRect(tx(x) - 1.5, tz(z) - 1.5, 3, 3);
       ctx.strokeStyle = 'rgba(26, 23, 20, 0.8)';
       ctx.lineWidth = 0.75;
@@ -2991,7 +3210,8 @@ export class Game {
     this.touchControls.setWeaponActive(this.activeWeapon);
     for (const id of WEAPON_ORDER) {
       const wp = this.arsenal[id];
-      this.touchControls.setWeaponAmmo(id, wp.ammo, wp.def.mag, wp.reloading);
+      if (wp.isMelee) this.touchControls.setWeaponAmmo(id, -1, 0, false);
+      else this.touchControls.setWeaponAmmo(id, wp.ammo, wp.def.mag, wp.reloading);
     }
 
     // overdrive buff chip
@@ -3021,27 +3241,56 @@ export class Game {
 
     // weapon + ammo
     const def = w.def;
+    const melee = w.isMelee;
+    const reserve = def.ammoType ? this.ammoStore.get(def.ammoType) : 0;
     if (def.id !== c.weapon) {
       c.weapon = def.id;
       el.weaponName.textContent = def.name;
       el.weaponMode.textContent = def.mode;
+      el.ammoPanel.classList.toggle('melee', melee);
+      el.crosshair.classList.toggle('melee', melee);
       el.ammoMax.textContent = String(def.mag);
-      for (let i = 0; i < el.pips.length; i++) el.pips[i]!.style.display = i < def.mag ? '' : 'none';
+      for (let i = 0; i < el.pips.length; i++) el.pips[i]!.style.display = !melee && i < def.mag ? '' : 'none';
+      this.touchControls.setMelee(melee);
+      c.ammo = -1;
+      c.ammoReserve = -1;
     }
-    const lowAmmo = Math.max(2, Math.ceil(def.mag * 0.25));
-    if (w.ammo !== c.ammo) {
-      c.ammo = w.ammo;
-      el.ammoCurrent.textContent = String(w.ammo);
-      const spent = def.mag - w.ammo;
-      for (let i = 0; i < el.pips.length; i++) el.pips[i]!.classList.toggle('spent', i < spent);
-      el.ammoPanel.classList.toggle('low', w.ammo <= lowAmmo && w.ammo > 0);
-      el.ammoPanel.classList.toggle('empty', w.ammo === 0);
-    }
-    const stateKey = w.reloading ? 'reloading' : w.ammo === 0 ? 'empty' : w.ammo <= lowAmmo ? 'low' : 'ready';
-    if (stateKey !== c.ammoKey) {
-      c.ammoKey = stateKey;
-      el.ammoState.textContent =
-        stateKey === 'reloading' ? 'RELOADING…' : stateKey === 'empty' ? 'MAGAZINE EMPTY' : stateKey === 'low' ? 'LOW AMMO' : 'MAGAZINE READY';
+    if (melee) {
+      if (c.ammo !== -2) {
+        c.ammo = -2;
+        el.ammoCurrent.textContent = '∞';
+        el.ammoReserve.textContent = '—';
+        el.ammoState.textContent = 'NO AMMO NEEDED';
+        el.ammoPanel.classList.remove('low', 'empty');
+      }
+      c.ammoKey = '';
+    } else {
+      const total = w.ammo + reserve;
+      const lowTotal = total <= def.mag;
+      if (w.ammo !== c.ammo || reserve !== c.ammoReserve) {
+        c.ammo = w.ammo;
+        c.ammoReserve = reserve;
+        el.ammoCurrent.textContent = String(w.ammo);
+        el.ammoReserve.textContent = String(reserve);
+        const spent = def.mag - w.ammo;
+        for (let i = 0; i < el.pips.length; i++) el.pips[i]!.classList.toggle('spent', i < spent);
+        el.ammoPanel.classList.toggle('low', lowTotal && total > 0);
+        el.ammoPanel.classList.toggle('empty', total === 0);
+      }
+      const stateKey = w.reloading ? 'reloading' : total === 0 ? 'noammo' : w.ammo === 0 ? 'empty' : lowTotal ? 'low' : 'ready';
+      if (stateKey !== c.ammoKey) {
+        c.ammoKey = stateKey;
+        el.ammoState.textContent =
+          stateKey === 'reloading'
+            ? 'RELOADING…'
+            : stateKey === 'noammo'
+              ? 'NO AMMO'
+              : stateKey === 'empty'
+                ? 'MAGAZINE EMPTY'
+                : stateKey === 'low'
+                  ? 'LOW AMMO'
+                  : 'MAGAZINE READY';
+      }
     }
     const rp = Math.round(w.reloadProgress * 100);
     if (rp !== c.reload) {
@@ -3289,7 +3538,11 @@ export class Game {
         this.runTime += dt;
         const slowed = this.slowT > 0;
         if (slowed) this.slowT = Math.max(0, this.slowT - dt);
-        const gdt = slowed ? dt * 0.35 : dt;
+        let gdt = slowed ? dt * 0.35 : dt;
+        if (this.hitStopT > 0) {
+          this.hitStopT = Math.max(0, this.hitStopT - dt);
+          gdt = 0;
+        }
         this.fireBuffer = Math.max(0, this.fireBuffer - dt);
         this.updatePlayer(gdt);
         this.updateCamera(dt);
@@ -3304,9 +3557,28 @@ export class Game {
           reloadMul: this.upgrades.reload,
         });
 
-        if (this.firing && !w.reloading) {
+        if (w.isMelee) {
+          if ((this.firing || this.fireBuffer > 0) && w.canFire()) this.startBladeSwing();
+          if (this.bladeHitT >= 0) {
+            this.bladeHitT -= gdt;
+            if (this.bladeHitT <= 0) {
+              this.bladeHitT = -1;
+              this.applyBladeHit();
+            }
+          }
+        } else if (this.firing && !w.reloading) {
           if (w.ammo <= 0) {
-            if (def.auto || this.fireBuffer > 0) w.startReload();
+            const type = def.ammoType;
+            const reserve = type ? this.ammoStore.get(type) : 0;
+            if (reserve <= 0) {
+              if (this.fireBuffer > 0) {
+                this.audio.emptyClick();
+                this.showNotice('NO AMMO', false, 1.1);
+                this.fireBuffer = 0;
+              }
+            } else if (def.auto || this.fireBuffer > 0) {
+              w.startReload();
+            }
           } else if ((def.auto || this.fireBuffer > 0) && w.canFire()) {
             this.shoot();
             this.fireBuffer = 0;
@@ -3314,7 +3586,7 @@ export class Game {
         }
 
         this.enemies.update(gdt, this.elapsed, this.player.pos, this.player.vel);
-        this.pickups.update(gdt, this.elapsed, this.player.pos, (kind) => this.onPickup(kind), this.upgrades.magnet);
+        this.pickups.update(gdt, this.elapsed, this.player.pos, (kind) => this.onPickup(kind), this.upgrades.magnet, (kind) => this.canCollectPickup(kind));
         this.updateSupplyPillar(gdt);
         this.updateWaves(gdt);
         if (this.state === 'playing') {
@@ -3431,6 +3703,13 @@ export class Game {
 
   debugSetHp(hp: number): void {
     this.player.hp = clamp(hp, 1, this.maxHp);
+  }
+
+  debugSetAmmo(type: AmmoType, n: number): void {
+    const id = AMMO_TYPES.includes(type) ? type : 'ink';
+    this.ammoStore.take(id, this.ammoStore.get(id));
+    this.ammoStore.add(id, n);
+    this.hudCache.ammoReserve = -1;
   }
 
   debugEnd(win: boolean): void {

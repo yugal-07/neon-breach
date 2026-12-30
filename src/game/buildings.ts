@@ -5,14 +5,7 @@ import { createInkToonMaterial } from './cel';
 import { WORLD } from './constants';
 import { terrainHeight } from './terrain';
 import { createFacadeTextures, createRoofTextures, getTextureTier } from './textures';
-import { clamp, makeRng } from './utils';
-
-/** Yields to the event loop without rAF so boot also completes in background tabs. */
-const yieldToMain = (): Promise<void> => {
-  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (scheduler && typeof scheduler.yield === 'function') return scheduler.yield();
-  return new Promise<void>((resolve) => setTimeout(resolve, 0));
-};
+import { clamp, makeRng, yieldToMain } from './utils';
 
 export interface BuildingsHandle {
   dispose(): void;

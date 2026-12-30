@@ -302,3 +302,110 @@ export function createWashMaterial(opts: CelOptions = {}): THREE.ShaderMaterial 
   mat.name = 'Wash';
   return mat;
 }
+
+// ------------------------------------------------------------------ batched cel material
+
+const batchCelVert = /* glsl */ `
+  attribute vec3 aColor;
+  attribute vec3 aEmissive;
+  attribute vec3 aCel;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+  varying vec3 vColor;
+  varying vec3 vEmissive;
+  varying vec3 vCel;
+  #include <fog_pars_vertex>
+  void main() {
+    vUv = uv;
+    vColor = aColor;
+    vEmissive = aEmissive;
+    vCel = aCel;
+    mat4 instModel = modelMatrix;
+    #ifdef USE_INSTANCING
+      instModel = modelMatrix * instanceMatrix;
+    #endif
+    vec4 wp = instModel * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vNormalW = normalize(mat3(instModel) * normal);
+    vec4 mvPosition = viewMatrix * wp;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }
+`;
+
+const batchCelFrag = /* glsl */ `
+  uniform vec3 uShadowColor;
+  uniform vec3 uLightDir;
+  uniform float uShadowThreshold;
+  uniform float uShadowSoftness;
+  uniform vec3 uRimColor;
+  uniform vec3 uRimDir;
+  uniform float uRimPower;
+  uniform sampler2D uMap;
+
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+  varying vec3 vColor;
+  varying vec3 vEmissive;
+  varying vec3 vCel;
+  #include <fog_pars_fragment>
+
+  void main() {
+    vec3 N = normalize(vNormalW);
+    vec3 L = normalize(uLightDir);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+
+    float ndl = dot(N, L);
+    float lit = smoothstep(
+      uShadowThreshold - uShadowSoftness,
+      uShadowThreshold + uShadowSoftness,
+      ndl);
+    // Per-vertex colour, pattern map, shadow mix/darken and rim strength replace the
+    // per-material uniforms so one material serves every batched yokai part.
+    vec3 base = vColor * texture2D(uMap, vUv).rgb;
+    vec3 shadowCol = mix(base, uShadowColor, vCel.x) * vCel.y;
+    vec3 col = mix(shadowCol, base, lit);
+
+    float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), uRimPower);
+    float rimMask = smoothstep(-0.35, 0.35, dot(N, normalize(uRimDir)));
+    col += uRimColor * fres * rimMask * vCel.z;
+    col += vEmissive;
+
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`;
+
+/**
+ * Shared cel material for merged/instanced character parts. Reads the base colour,
+ * emissive term and shadow/rim params from vertex attributes (`aColor`, `aEmissive`,
+ * `aCel`) and one atlas map, so parts with different paints merge into one draw call.
+ */
+export function createCelBatchMaterial(map: THREE.Texture): THREE.ShaderMaterial {
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.fog,
+    {
+      uShadowColor: { value: new THREE.Color(DEFAULT_SHADOW_INDIGO) },
+      uLightDir: { value: DEFAULT_LIGHT_DIR.clone() },
+      uShadowThreshold: { value: 0.05 },
+      uShadowSoftness: { value: 0.06 },
+      uRimColor: { value: new THREE.Color(0xf1e6cc) },
+      uRimDir: { value: DEFAULT_RIM_DIR.clone() },
+      uRimPower: { value: 3.2 },
+      uMap: { value: map },
+    },
+  ]);
+  uniforms.uLightDir.value = SHARED_LIGHT_DIR;
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: batchCelVert,
+    fragmentShader: batchCelFrag,
+    fog: true,
+  });
+  mat.name = 'CelBatch';
+  return mat;
+}

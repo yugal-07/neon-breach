@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { AudioEngine } from './audio';
-import { type WeaponDef } from './constants';
+import { ReloadTransaction, type AmmoSource } from './ammo';
+import { WAKIZASHI, type WeaponDef } from './constants';
 import { createCelMaterial, createOutlineMaterial, type CelOptions } from './cel';
-import { clamp, damp, lerp, rand, smoothstep } from './utils';
+import { clamp, damp, easeOutCubic, lerp, rand, smoothstep } from './utils';
 
 export interface WeaponPose {
   ads: boolean;
@@ -21,6 +22,36 @@ const SPRINT_POS = new THREE.Vector3(0.2, -0.285, -0.38);
 const SPRINT_ROT = new THREE.Euler(0.24, 0.62, 0.16);
 const RELOAD_INSERT = 0.5;
 const RELOAD_CHARGE = 0.76;
+
+// Hankyu (rail) framing: the tall bow sits to the RIGHT of screen like the guns (positive
+// local x; set RAIL_SIDE = -1 to flip it to the left), yawed, rolled and scaled down so its
+// limbs tuck into the lower-right corner instead of crossing screen centre. Values are
+// authored for the right side; RAIL_MIRROR flips x, yaw and roll in one place.
+const RAIL_SIDE = 1;
+const RAIL_MIRROR = -RAIL_SIDE;
+const RAIL_HIP_POS = new THREE.Vector3(-0.33 * RAIL_MIRROR, -0.35, -0.54);
+const RAIL_HIP_ROT = new THREE.Euler(0.06, 0.18 * RAIL_MIRROR, 0.24 * RAIL_MIRROR);
+const RAIL_HIP_SCALE = 0.72;
+const RAIL_SPRINT_POS = new THREE.Vector3(-0.26 * RAIL_MIRROR, -0.34, -0.45);
+const RAIL_SPRINT_ROT = new THREE.Euler(0.22, 0.3 * RAIL_MIRROR, 0.15 * RAIL_MIRROR);
+// Raised loading pose offset from the hip framing (tilt/raise while the string draws).
+const RAIL_LOAD_POS = new THREE.Vector3(0.09 * RAIL_MIRROR, 0.09, 0.03);
+const RAIL_LOAD_ROT = new THREE.Euler(0.1, -0.12 * RAIL_MIRROR, 0.28 * RAIL_MIRROR);
+// Bowstring / nock rig: the nock point rides from rest (limb-tip plane) back by RAIL_DRAW_BACK.
+const RAIL_STRING_X = 0.016;
+const RAIL_NOCK_Y = 0.045;
+const RAIL_REST_Z = -0.6;
+const RAIL_DRAW_BACK = 0.18;
+const RAIL_UPPER_TIP = new THREE.Vector3(RAIL_STRING_X, 0.435, RAIL_REST_Z);
+const RAIL_LOWER_TIP = new THREE.Vector3(RAIL_STRING_X, -0.228, RAIL_REST_Z);
+const RAIL_SNAP = 0.07; // seconds for the string to snap from full draw to rest
+const RAIL_VIB_FREQ = 58;
+const RAIL_VIB_DECAY = 9;
+const RAIL_VIB_AMP = 0.032;
+const RAIL_FLY_DUR = 0.12; // launched arrow flight time before hiding
+const RAIL_FLY_DIST = 3.0; // local z travelled downrange while flying
+const RAIL_REDRAW_START = 0.16; // seconds after firing before the next arrow nocks
+const RAIL_REDRAW_DUR = 0.3;
 
 // Viewmodel key light (world space, as the cel shader expects): from the upper right and
 // slightly behind, so the camera-facing flank shades into indigo ink, the top and bevels
@@ -184,10 +215,12 @@ export class Weapon {
   private charging!: THREE.Object3D;
   private chargingBaseZ = 0;
   private flashScale = 1;
-  private readonly flash: THREE.Sprite;
-  private readonly flashMat: THREE.SpriteMaterial;
-  private readonly flashLight: THREE.PointLight;
+  private flash!: THREE.Sprite;
+  private flashMat!: THREE.SpriteMaterial;
+  private flashLight!: THREE.PointLight;
   private readonly audio: AudioEngine;
+  private readonly ammoStore: AmmoSource;
+  private readonly reloadTx = new ReloadTransaction();
 
   ammo: number;
   reloading = false;
@@ -196,6 +229,10 @@ export class Weapon {
   cooldown = 0;
   bloom = 0;
   triggerReleasedAt = 0;
+  private swingActive = false;
+  private swingT = 0;
+  private swingDur: number = WAKIZASHI.SWING_INTERVAL;
+  private swingIndex = 0;
 
   private adsT = 0;
   private sprintT = 0;
@@ -210,12 +247,31 @@ export class Weapon {
   private bobT = 0;
   private lowerT = 0;
 
-  constructor(camera: THREE.PerspectiveCamera, glowTex: THREE.Texture, audio: AudioEngine, def: WeaponDef) {
+  // Hankyu (rail) string / arrow animation state.
+  private railStringUpper!: THREE.Mesh;
+  private railStringLower!: THREE.Mesh;
+  private railServing!: THREE.Mesh;
+  private railDraw = 1; // 0 = string at rest, 1 = fully drawn
+  private railNockZ = RAIL_REST_Z + RAIL_DRAW_BACK;
+  private railFlyStartZ = RAIL_REST_Z + RAIL_DRAW_BACK;
+  private railShotT = 10; // seconds since last shot; 10 = settled
+  private railReloadDraw0 = 0; // string draw when the current reload began
+  private readonly railDir = new THREE.Vector3();
+  private readonly railNock = new THREE.Vector3();
+
+  constructor(camera: THREE.PerspectiveCamera, glowTex: THREE.Texture, audio: AudioEngine, def: WeaponDef, ammoStore: AmmoSource) {
     this.audio = audio;
     this.def = def;
+    this.ammoStore = ammoStore;
     this.ammo = def.mag;
     const g = this.group;
-    g.position.copy(HIP_POS);
+    if (def.id === 'rail') {
+      g.position.copy(RAIL_HIP_POS);
+      g.rotation.copy(RAIL_HIP_ROT);
+      g.scale.setScalar(RAIL_HIP_SCALE);
+    } else {
+      g.position.copy(HIP_POS);
+    }
     camera.add(g);
 
     // Shared viewmodel palette: lit cel surfaces for bodies/wood/metal, HDR unlit accents
@@ -314,6 +370,53 @@ export class Weapon {
       s.scale.setScalar(scale);
       return s;
     };
+
+    if (def.kind === 'melee') {
+      // Wakizashi: curved single-edged blade, iron guard, wrapped grip and vermilion cord, ink contours.
+      const steel = vmCel(0xcbd5d8, { shadowColor: 0x2b3b56, shadowMix: 0.4, shadowDarken: 0.7, rimStrength: 0.4, rimPower: 2.1 });
+      const steelEdge = vmCel(0xf2ead6, { shadowColor: 0x4a5a72, shadowMix: 0.32, shadowDarken: 0.75, rimStrength: 0.55, rimPower: 2.4 });
+      const ironDark = vmCel(0x1d1f26, { shadowMix: 0.3, shadowDarken: 0.82, rimStrength: 0.32, rimPower: 2.2 });
+      const blade = add(
+        extrudeProfile((s) => {
+          s.moveTo(0.025, 0.03);
+          s.quadraticCurveTo(0.36, 0.075, 0.62, 0.094);
+          s.quadraticCurveTo(0.73, 0.095, 0.8, 0.062); // upturned kissaki
+          s.quadraticCurveTo(0.69, 0.014, 0.58, -0.016); // edge curve into tip
+          s.quadraticCurveTo(0.34, -0.035, 0.025, -0.042);
+          s.closePath();
+        }, 0.014, 0.003, 0.002),
+        steel,
+        0,
+        0.012,
+        0,
+      );
+      ink(blade);
+      // Bright cutting edge and a short gold hamon inlay near the guard.
+      add(new THREE.BoxGeometry(0.01, 0.012, 0.55), steelEdge, 0, -0.018, -0.32, 0, 0, -0.035);
+      add(new THREE.BoxGeometry(0.016, 0.009, 0.12), hdrGold, 0, 0.012, -0.09);
+      // Iron guard (tsuba), brass collar (habaki) and pommel.
+      const guard = add(new RoundedBoxGeometry(0.062, 0.15, 0.024, 3, 0.009), ironDark, 0, 0, -0.028);
+      ink(guard);
+      add(new RoundedBoxGeometry(0.024, 0.068, 0.056, 2, 0.006), brass, 0, 0.012, -0.065);
+      // Wrapped grip: dark lacquer core with cream cord bands and vermilion end wrap.
+      const grip = add(new RoundedBoxGeometry(0.042, 0.06, 0.19, 3, 0.014), dark, 0, -0.002, 0.088, 0.1, 0, 0);
+      ink(grip);
+      for (let i = 0; i < 6; i++) {
+        const z = 0.006 + i * 0.032;
+        const wrap = add(new RoundedBoxGeometry(0.047, 0.065, 0.014, 2, 0.004), i === 5 ? verm : cord, 0, -0.002 + z * 0.1, z, 0.1, 0, (i % 2 === 0 ? 1 : -1) * 0.16);
+        wrap.scale.set(0.94, 1.0, 0.9);
+      }
+      add(new RoundedBoxGeometry(0.05, 0.068, 0.032, 2, 0.009), brass, 0, 0.012, 0.19);
+      add(new THREE.SphereGeometry(0.018, 10, 8), hdrTeal, 0, 0.012, 0.208);
+      const bladePos = new THREE.Vector3(0.34, -0.285, -0.5);
+      g.position.copy(bladePos);
+      g.rotation.set(0.34, 0.52, 0.22);
+      mergeStatic(g);
+      g.traverse((o) => {
+        o.frustumCulled = false;
+      });
+      return;
+    }
 
     const muzzlePos = new THREE.Vector3();
     const flashColor = new THREE.Color();
@@ -568,8 +671,8 @@ export class Weapon {
       for (const y of [0.082, -0.082]) {
         add(new RoundedBoxGeometry(0.06, 0.014, 0.072, 2, 0.005), verm, 0, y, -0.13);
       }
-      add(new THREE.CylinderGeometry(0.016, 0.016, 0.006, 18), hdrGold, -0.031, 0, -0.128, 0, 0, Math.PI / 2);
-      add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.007, 12), dark, -0.032, 0, -0.128, 0, 0, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.016, 0.016, 0.006, 18), hdrGold, 0.031 * RAIL_MIRROR, 0, -0.128, 0, 0, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.007, 12), dark, 0.032 * RAIL_MIRROR, 0, -0.128, 0, 0, Math.PI / 2);
       // Arrow shelf on the right flank and horn limb sockets above/below the riser
       add(new RoundedBoxGeometry(0.034, 0.012, 0.05, 2, 0.004), dark, 0.022, 0.036, -0.155);
       add(new RoundedBoxGeometry(0.044, 0.026, 0.068, 2, 0.009), dark, 0, 0.104, -0.155);
@@ -617,17 +720,21 @@ export class Weapon {
       const lowerRadii = [0.021, 0.019, 0.0165, 0.014, 0.0115, 0.0085];
       buildLimb(upperPts, upperRadii);
       buildLimb(lowerPts, lowerRadii);
-      // HDR gold nock tips, cream string and a vermilion centre serving where the arrow nocks
-      add(new THREE.SphereGeometry(0.0125, 10, 8), hdrGold, 0, 0.435, -0.6);
-      add(new THREE.SphereGeometry(0.012, 10, 8), hdrGold, 0, -0.228, -0.6);
-      add(new THREE.CylinderGeometry(0.0032, 0.0032, 0.663, 6), cream, 0.016, 0.1035, -0.6);
-      add(new THREE.CylinderGeometry(0.0042, 0.0042, 0.06, 6), verm, 0.016, 0.045, -0.6);
+      // HDR gold nock tips plus an animated cream string: two segments from the limb tips to
+      // the moving nock point (collinear at rest, a visible V when drawn) and a vermilion
+      // centre serving that rides the nock.
+      add(new THREE.SphereGeometry(0.0125, 10, 8), hdrGold, 0, 0.435, RAIL_REST_Z);
+      add(new THREE.SphereGeometry(0.012, 10, 8), hdrGold, 0, -0.228, RAIL_REST_Z);
+      const stringGeo = new THREE.CylinderGeometry(0.0032, 0.0032, 1, 6);
+      this.railStringUpper = add(stringGeo, cream);
+      this.railStringLower = add(stringGeo, cream);
+      this.railServing = add(new THREE.CylinderGeometry(0.0042, 0.0042, 0.06, 6), verm, RAIL_STRING_X, RAIL_NOCK_Y, RAIL_REST_Z);
       // Nocked arrow (charging handle): shaft spans local z -0.62..0, tip sits at group z -1.22
       const arrowGeo = new THREE.CylinderGeometry(0.0056, 0.0056, 0.62, 8);
       arrowGeo.rotateX(Math.PI / 2);
       arrowGeo.translate(0, 0, -0.31);
       chargingHandle = new THREE.Mesh(arrowGeo, cream);
-      chargingHandle.position.set(0.03, 0.045, -0.6);
+      chargingHandle.position.set(0.03, 0.045, RAIL_REST_Z);
       const head = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.058, 6), iron);
       head.rotation.x = -Math.PI / 2;
       head.position.set(0, 0, -0.591);
@@ -651,11 +758,11 @@ export class Weapon {
       const nock = new THREE.Mesh(new THREE.SphereGeometry(0.0095, 8, 6), hdrGold);
       nock.position.set(0, 0, -0.004);
       chargingHandle.add(nock);
-      this.chargingBaseZ = -0.6;
-      // Quiver (mag) slung on the camera-facing left side of the riser
+      this.chargingBaseZ = RAIL_REST_Z;
+      // Quiver (mag) slung on the camera-facing side of the riser so the dip reads on reload
       this.magBaseY = -0.02;
       this.magBaseZ = -0.14;
-      this.mag.position.set(-0.05, this.magBaseY, this.magBaseZ);
+      this.mag.position.set(0.05 * RAIL_MIRROR, this.magBaseY, this.magBaseZ);
       magBodySize = [0.048, 0.17, 0.07, 0.012];
       magBodyColor = woodDark;
       magStripColor = verm;
@@ -765,18 +872,41 @@ export class Weapon {
     g.add(this.flashLight);
 
     // Merge all static meshes by material; keep animated parts and effect objects separate.
-    mergeStatic(g, new Set<THREE.Object3D>([this.charging, this.mag, this.muzzle, this.flash, this.flashLight]));
+    mergeStatic(
+      g,
+      new Set<THREE.Object3D>([
+        this.charging,
+        this.mag,
+        this.muzzle,
+        this.flash,
+        this.flashLight,
+        ...(def.id === 'rail' ? [this.railStringUpper, this.railStringLower, this.railServing] : []),
+      ]),
+    );
     g.traverse((o) => {
       o.frustumCulled = false;
     });
+    if (def.id === 'rail') this.resetRail();
+  }
+
+  get isMelee(): boolean {
+    return this.def.kind === 'melee';
+  }
+
+  get swinging(): boolean {
+    return this.swingActive;
   }
 
   reset(): void {
     this.ammo = this.def.mag;
+    this.reloadTx.cancel();
     this.reloading = false;
     this.reloadT = 0;
     this.reloadStage = 0;
     this.cooldown = 0;
+    this.swingActive = false;
+    this.swingT = 0;
+    this.swingIndex = 0;
     this.bloom = 0;
     this.kick = 0;
     this.kickRoll = 0;
@@ -786,15 +916,22 @@ export class Weapon {
     this.lowerT = 0;
     this.reloadDur = this.def.reloadTime;
     this.swayX = this.swayY = this.swayTX = this.swayTY = 0;
+    if (this.def.id === 'rail') this.resetRail();
   }
 
   /** Play the raise-from-holster animation after switching weapons. */
   raise(): void {
     this.lowerT = 1;
     this.adsT = 0;
+    this.reloadTx.cancel();
     this.reloading = false;
     this.reloadT = 0;
     this.reloadStage = 0;
+    this.swingActive = false;
+    this.swingT = 0;
+    this.swingIndex = 0;
+    if (this.def.id === 'rail') this.resetRail();
+    if (this.ammo === 0) this.startReload();
   }
 
   get reloadProgress(): number {
@@ -807,12 +944,31 @@ export class Weapon {
   }
 
   canFire(): boolean {
+    if (this.isMelee) return !this.reloading && this.cooldown <= 0 && this.lowerT < 0.3;
     return !this.reloading && this.cooldown <= 0 && this.ammo > 0 && this.lowerT < 0.3;
   }
 
+  canReload(): boolean {
+    const type = this.def.ammoType;
+    if (this.isMelee || !type) return false;
+    return !this.reloading && this.ammo < this.def.mag && this.ammoStore.get(type) > 0;
+  }
+
+  /** Start a blade swing (0/1 diagonal slashes, 2 thrust) with its own cooldown. */
+  startSwing(rateMul = 1, index = 0): boolean {
+    if (!this.isMelee || !this.canFire()) return false;
+    this.cooldown = this.def.fireInterval / Math.max(0.1, rateMul);
+    this.swingDur = Math.max(0.16, this.cooldown);
+    this.swingT = 0;
+    this.swingIndex = index;
+    this.swingActive = true;
+    return true;
+  }
+
   fire(rateMul = 1): boolean {
-    if (!this.canFire()) return false;
+    if (this.isMelee || !this.canFire()) return false;
     this.ammo--;
+    if (this.ammo === 0) this.startReload();
     this.cooldown = this.def.fireInterval / Math.max(0.1, rateMul);
     this.kick = Math.min(this.kick + (this.def.id === 'breacher' ? 1.5 : this.def.id === 'rail' ? 1.4 : 1), 2.6);
     this.kickRoll += rand(-0.5, 0.5);
@@ -820,15 +976,22 @@ export class Weapon {
     this.flashMat.rotation = rand(0, Math.PI * 2);
     this.flash.scale.setScalar(rand(0.3, 0.42) * this.flashScale);
     this.flash.visible = true;
+    if (this.def.id === 'rail') {
+      this.railFlyStartZ = this.railNockZ;
+      this.railShotT = 0;
+    }
     this.audio.shoot(this.def.id);
     return true;
   }
 
   startReload(): boolean {
-    if (this.reloading || this.ammo >= this.def.mag) return false;
+    const type = this.def.ammoType;
+    if (this.isMelee || !type) return false;
+    if (this.reloading || !this.reloadTx.start(type, this.def.mag, this.ammo, this.ammoStore)) return false;
     this.reloading = true;
     this.reloadT = 0;
     this.reloadStage = 1;
+    if (this.def.id === 'rail') this.railReloadDraw0 = this.railDraw;
     this.audio.reload('eject');
     return true;
   }
@@ -845,6 +1008,51 @@ export class Weapon {
   update(dt: number, pose: WeaponPose): void {
     // timers
     this.cooldown = Math.max(0, this.cooldown - dt);
+    if (this.isMelee) {
+      this.lowerT = damp(this.lowerT, 0, 11, dt);
+      if (this.swingActive) {
+        this.swingT += dt;
+        if (this.swingT >= this.swingDur) this.swingActive = false;
+      }
+      this.swayX = damp(this.swayX, this.swayTX, 14, dt);
+      this.swayY = damp(this.swayY, this.swayTY, 14, dt);
+      this.swayTX = damp(this.swayTX, 0, 11, dt);
+      this.swayTY = damp(this.swayTY, 0, 11, dt);
+      this.bobT += dt * (3.2 + pose.move * 7.5);
+      const bobAmt = pose.move * (1 - this.lowerT);
+      const bobX = Math.cos(this.bobT * 0.5) * 0.011 * bobAmt;
+      const bobY = Math.abs(Math.sin(this.bobT * 0.5)) * 0.01 * bobAmt - 0.004 * Math.sin(this.bobT * 0.6);
+      const k = this.swingActive ? clamp(this.swingT / this.swingDur, 0, 1) : -1;
+      const e = k >= 0 ? Math.sin(Math.PI * k) : 0;
+      let x = 0.34 + bobX + this.swayX * 0.5;
+      let y = -0.285 + bobY - this.swayY * 0.35 - this.lowerT * 0.34;
+      let z = -0.5 + this.lowerT * 0.05;
+      let rx = 0.34 + this.swayY * 0.8 + this.lowerT * 0.55;
+      let ry = 0.52 + this.swayX * 1.0 + this.lowerT * 0.18;
+      let rz = 0.22 + this.swayX * 0.5 + this.lowerT * 0.2;
+      if (k >= 0) {
+        const dir = this.swingIndex % 2 === 0 ? 1 : -1;
+        if (this.swingIndex % 3 === 2) {
+          // third combo hit: straight thrust
+          z -= e * 0.27;
+          y += e * 0.05;
+          rx -= e * 0.22;
+          ry += e * 0.06;
+        } else {
+          // alternating diagonal slashes
+          const arc = Math.sin(Math.PI * k) * (k < 0.5 ? 1.25 : 1);
+          x += dir * (-0.13 + arc * 0.28);
+          y += e * 0.09;
+          rz += dir * (-0.6 + arc * 1.35);
+          ry += dir * (-0.42 + arc * 0.92);
+          rx += -0.35 + e * 0.75;
+        }
+      }
+      this.group.position.set(x, y, z);
+      this.group.rotation.set(rx, ry, rz);
+      this.group.visible = true;
+      return;
+    }
     this.bloom = Math.max(0, this.bloom - dt * (this.def.id === 'pulse' ? 3.4 : 2.6));
     this.kick = damp(this.kick, 0, 13, dt);
     this.kickRoll = damp(this.kickRoll, 0, 9, dt);
@@ -865,7 +1073,8 @@ export class Weapon {
       if (this.reloadT >= reloadTime) {
         this.reloading = false;
         this.reloadT = 0;
-        this.ammo = this.def.mag;
+        const done = this.reloadTx.complete(this.def.mag, this.ammo, this.ammoStore);
+        this.ammo = done.ammo;
         this.audio.reload('done');
       }
     }
@@ -878,19 +1087,34 @@ export class Weapon {
     let adsY = ADS_POS.y;
     if (this.def.id === 'breacher') adsY = -0.146; // ghost ring centre (ring at local y = 0.146)
     else if (this.def.id === 'rail') adsY = -0.155; // scope tube centre
-    let tx = lerp(HIP_POS.x, ADS_POS.x, this.adsT);
-    let ty = lerp(HIP_POS.y, adsY, this.adsT);
-    let tz = lerp(HIP_POS.z, ADS_POS.z, this.adsT);
+    const rail = this.def.id === 'rail';
+    const hipPos = rail ? RAIL_HIP_POS : HIP_POS;
+    let tx = lerp(hipPos.x, ADS_POS.x, this.adsT);
+    let ty = lerp(hipPos.y, adsY, this.adsT);
+    let tz = lerp(hipPos.z, ADS_POS.z, this.adsT);
     let rx = lerp(-this.kick * 0.055, -this.kick * 0.022, this.adsT);
     let ry = 0;
     let rz = this.kickRoll * 0.03 * (1 - this.adsT * 0.6);
+    if (rail) {
+      rx += RAIL_HIP_ROT.x * (1 - this.adsT);
+      ry += RAIL_HIP_ROT.y * (1 - this.adsT);
+      rz += RAIL_HIP_ROT.z * (1 - this.adsT);
+    }
 
-    tx = lerp(tx, SPRINT_POS.x, this.sprintT);
-    ty = lerp(ty, SPRINT_POS.y, this.sprintT);
-    tz = lerp(tz, SPRINT_POS.z, this.sprintT);
-    rx = lerp(rx, SPRINT_ROT.x, this.sprintT);
-    ry = lerp(ry, SPRINT_ROT.y, this.sprintT);
-    rz = lerp(rz, SPRINT_ROT.z, this.sprintT);
+    const sprintPos = rail ? RAIL_SPRINT_POS : SPRINT_POS;
+    const sprintRot = rail ? RAIL_SPRINT_ROT : SPRINT_ROT;
+    tx = lerp(tx, sprintPos.x, this.sprintT);
+    ty = lerp(ty, sprintPos.y, this.sprintT);
+    tz = lerp(tz, sprintPos.z, this.sprintT);
+    rx = lerp(rx, sprintRot.x, this.sprintT);
+    ry = lerp(ry, sprintRot.y, this.sprintT);
+    rz = lerp(rz, sprintRot.z, this.sprintT);
+
+    if (rail) {
+      // extra bow rock on top of the shared kick
+      rx += this.kick * 0.12;
+      rz += this.kick * 0.14;
+    }
 
     // recoil translation
     tz += this.kick * 0.036 * (1 - this.adsT * 0.45);
@@ -913,28 +1137,43 @@ export class Weapon {
     let reloadTilt = 0;
     let magDrop = 0;
     let chargePull = 0;
+    let railLoad = 0;
     if (this.reloading) {
       const rp = clamp(this.reloadT / reloadTime, 0, 1);
-      reloadTilt = Math.sin(Math.min(1, rp * 1.08) * Math.PI);
       magDrop = clamp((rp - 0.08) / 0.24, 0, 1) * (1 - clamp((rp - 0.48) / 0.26, 0, 1));
-      const pullT = clamp((rp - 0.76) / 0.1, 0, 1);
-      const snapT = clamp((rp - 0.86) / 0.07, 0, 1);
-      chargePull = pullT * (1 - snapT);
+      if (rail) {
+        // (a) tilt/raise up and side, (c) snap back to the ready aim pose at the end
+        railLoad = smoothstep(0, 0.2, rp) * (1 - smoothstep(0.76, 1, rp));
+      } else {
+        reloadTilt = Math.sin(Math.min(1, rp * 1.08) * Math.PI);
+        const pullT = clamp((rp - 0.76) / 0.1, 0, 1);
+        const snapT = clamp((rp - 0.86) / 0.07, 0, 1);
+        chargePull = pullT * (1 - snapT);
+      }
     }
 
-    this.group.position.x = tx + bobX + this.swayX * 0.5 * swayScale + reloadTilt * 0.06;
-    this.group.position.y = ty + bobY + idle - this.swayY * 0.35 * swayScale - reloadTilt * 0.09 - this.lowerT * 0.34;
-    this.group.position.z = tz + this.lowerT * 0.05;
-    this.group.rotation.x = rx + this.swayY * 0.9 * swayScale + reloadTilt * -0.25 + this.lowerT * 0.55;
-    this.group.rotation.y = ry + this.swayX * 1.1 * swayScale - reloadTilt * 0.12 + this.lowerT * 0.18;
-    this.group.rotation.z = rz + this.swayX * 0.6 * swayScale + reloadTilt * 0.4 + this.lowerT * 0.2;
+    this.group.position.x =
+      tx + bobX + this.swayX * 0.5 * swayScale + reloadTilt * 0.06 + railLoad * RAIL_LOAD_POS.x;
+    this.group.position.y =
+      ty + bobY + idle - this.swayY * 0.35 * swayScale - reloadTilt * 0.09 - this.lowerT * 0.34 + railLoad * RAIL_LOAD_POS.y;
+    this.group.position.z = tz + this.lowerT * 0.05 + railLoad * RAIL_LOAD_POS.z;
+    this.group.rotation.x =
+      rx + this.swayY * 0.9 * swayScale + reloadTilt * -0.25 + this.lowerT * 0.55 + railLoad * RAIL_LOAD_ROT.x;
+    this.group.rotation.y =
+      ry + this.swayX * 1.1 * swayScale - reloadTilt * 0.12 + this.lowerT * 0.18 + railLoad * RAIL_LOAD_ROT.y;
+    this.group.rotation.z =
+      rz + this.swayX * 0.6 * swayScale + reloadTilt * 0.4 + this.lowerT * 0.2 + railLoad * RAIL_LOAD_ROT.z;
 
     // magazine + charging handle
     this.mag.position.y = this.magBaseY - magDrop * 0.26;
     this.mag.position.z = this.magBaseZ - magDrop * 0.04;
     this.mag.rotation.x = 0.12 + magDrop * 0.5;
     this.mag.visible = magDrop < 0.98;
-    this.charging.position.z = this.chargingBaseZ + chargePull * (this.def.id === 'breacher' ? 0.1 : 0.075);
+    if (rail) {
+      this.updateRail(dt);
+    } else {
+      this.charging.position.z = this.chargingBaseZ + chargePull * (this.def.id === 'breacher' ? 0.1 : 0.075);
+    }
 
     // muzzle flash decay
     if (this.flashT > 0) {
@@ -949,8 +1188,84 @@ export class Weapon {
     }
 
     // The rail driver uses a full-screen scope overlay once aimed; tuck the viewmodel away.
-    if (this.def.id === 'rail') {
+    if (rail) {
       this.group.visible = this.adsT < 0.55;
     }
+  }
+
+  /** Settle the Hankyu into its drawn-and-nocked (or slack, if empty) resting pose. */
+  private resetRail(): void {
+    this.railShotT = 10;
+    this.railDraw = this.ammo > 0 ? 1 : 0;
+    this.railNockZ = RAIL_REST_Z + this.railDraw * RAIL_DRAW_BACK;
+    this.railFlyStartZ = this.railNockZ;
+    this.charging.visible = this.ammo > 0;
+    this.charging.position.z = this.railNockZ;
+    this.updateRailString(this.railNockZ);
+    this.mag.position.y = this.magBaseY;
+    this.mag.position.z = this.magBaseZ;
+    this.mag.rotation.x = 0.12;
+    this.mag.visible = true;
+  }
+
+  /** Hankyu string draw, nocked arrow, launch flight and post-shot redraw. */
+  private updateRail(dt: number): void {
+    this.railShotT = Math.min(10, this.railShotT + dt);
+    const age = this.railShotT;
+    let draw: number;
+    let arrowVisible: boolean;
+    let arrowZ: number;
+
+    if (this.reloading) {
+      const rp = clamp(this.reloadT / this.reloadDur, 0, 1);
+      // let any drawn string down as the bow lifts, then draw the fresh arrow to the latch at 0.76
+      const release = this.railReloadDraw0 * (1 - easeOutCubic(clamp(this.reloadT / RAIL_SNAP, 0, 1)));
+      const pull = smoothstep(0.4, 0.76, rp);
+      draw = Math.max(release, pull);
+      arrowVisible = rp >= 0.3;
+    } else if (this.ammo > 0) {
+      // fired: snap to rest, then nock and redraw during the cooldown
+      draw =
+        age < RAIL_REDRAW_START
+          ? 1 - easeOutCubic(clamp(age / RAIL_SNAP, 0, 1))
+          : smoothstep(0, 1, clamp((age - RAIL_REDRAW_START) / RAIL_REDRAW_DUR, 0, 1));
+      arrowVisible = age >= RAIL_REDRAW_START;
+    } else {
+      draw = 1 - easeOutCubic(clamp(age / RAIL_SNAP, 0, 1));
+      arrowVisible = false;
+    }
+
+    // string vibration rings out after firing
+    const vib = age < 1 ? Math.sin(age * RAIL_VIB_FREQ) * Math.exp(-age * RAIL_VIB_DECAY) * RAIL_VIB_AMP : 0;
+    const nockZ = RAIL_REST_Z + draw * RAIL_DRAW_BACK + vib;
+    this.railDraw = draw;
+    this.railNockZ = nockZ;
+    this.updateRailString(nockZ);
+
+    // launched arrow flies downrange along -Z before hiding; otherwise it rides the nock
+    if (age < RAIL_FLY_DUR) {
+      arrowVisible = true;
+      arrowZ = this.railFlyStartZ - RAIL_FLY_DIST * (age / RAIL_FLY_DUR);
+    } else {
+      arrowZ = nockZ;
+    }
+    this.charging.visible = arrowVisible;
+    this.charging.position.z = arrowZ;
+  }
+
+  /** Stretch the two bowstring segments from the limb tips to the nock point. */
+  private updateRailString(nockZ: number): void {
+    this.railNock.set(RAIL_STRING_X, RAIL_NOCK_Y, nockZ);
+    this.stretchString(this.railStringUpper, RAIL_UPPER_TIP, this.railNock);
+    this.stretchString(this.railStringLower, RAIL_LOWER_TIP, this.railNock);
+    this.railServing.position.z = nockZ;
+  }
+
+  private stretchString(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3): void {
+    this.railDir.subVectors(b, a);
+    const len = this.railDir.length();
+    mesh.position.addVectors(a, b).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(UP, this.railDir.multiplyScalar(1 / len));
+    mesh.scale.set(1, len, 1);
   }
 }

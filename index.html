@@ -107,7 +107,7 @@
 
           <div class="ammo hud-panel">
             <div class="panel-head"><span class="hud-kicker" id="weapon-name">SUMI REPEATER</span><span class="fire-mode"><i></i> <span id="weapon-mode">AUTO</span></span></div>
-            <div class="ammo-row"><span id="ammo-current">32</span><span class="ammo-slash">/</span><span class="ammo-max" id="ammo-max">32</span></div>
+            <div class="ammo-row"><span id="ammo-current">32</span><span class="ammo-slash">/</span><span class="ammo-max" id="ammo-reserve">128</span><span class="ammo-max ammo-mag-ref" id="ammo-max">32</span></div>
             <div class="ammo-pips" id="ammo-pips"></div>
             <div class="reload-track"><div id="reload-fill"></div></div>
             <div class="ammo-foot"><span id="ammo-state">READY</span><span class="dim">[R] RELOAD</span></div>
@@ -152,6 +152,12 @@
             <span class="tw-name">HANKYŪ</span>
             <span class="tw-mode">DRAW</span>
             <span class="tw-ammo">5/5</span>
+          </button>
+          <button id="touch-weapon-wakizashi" class="touch-btn touch-weapon" type="button" data-weapon="wakizashi" aria-pressed="false">
+            <span class="tw-key">4</span>
+            <span class="tw-name">WAKI</span>
+            <span class="tw-mode">SLASH</span>
+            <span class="tw-ammo">∞</span>
           </button>
         </div>
 
@@ -208,7 +214,7 @@
               </div>
               <div class="brief-item">
                 <span class="num">02</span>
-                <div><b>PURIFY</b><p>Swap weapons, dash, and chain kills for score.</p></div>
+                <div><b>PURIFY</b><p>Swap weapons, dash, and chain kills for score. Break charms or use the blade for ammo.</p></div>
               </div>
               <div class="brief-item">
                 <span class="num">03</span>
@@ -238,7 +244,7 @@
             <span><kbd>Q</kbd> DASH</span>
             <span><kbd>E</kbd> UNSEAL</span>
             <span><kbd>F</kbd> SHOVE</span>
-            <span><kbd>1 2 3</kbd> WEAPONS</span>
+            <span><kbd>1 2 3 4</kbd> WEAPONS</span>
             <span><kbd>ESC</kbd> PAUSE</span>
           </div>
           <div class="control-strip touch-strip">
@@ -246,7 +252,7 @@
             <span>DRAG LOOK</span>
             <span>FIRE L / FIRE R</span>
             <span>AIM · JUMP · DASH · SHOVE · RELOAD</span>
-            <span>1-2-3 WEAPONS</span>
+            <span>1-2-3-4 WEAPONS</span>
             <span>TAP UNSEAL ON PROMPT</span>
           </div>
         </footer>
@@ -351,7 +357,7 @@
           </div>
 
           <div class="pause-foot">
-            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> UNSEAL</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> BLESSING</span><span><kbd>1-3</kbd> WEAPONS</span><span><kbd>M</kbd> MUTE</span></div>
+            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> UNSEAL</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> BLESSING</span><span><kbd>1-4</kbd> WEAPONS</span><span><kbd>M</kbd> MUTE</span></div>
             <div class="pause-foot-actions">
               <button id="btn-fullscreen" class="text-btn">FULLSCREEN</button>
               <button id="btn-controls" class="text-btn">CONTROLS</button>
@@ -384,7 +390,7 @@
             <div class="onboard-item"><b>MOVE</b><span>Left floating stick. Push forward to sprint.</span></div>
             <div class="onboard-item"><b>LOOK</b><span>Drag anywhere on the open screen.</span></div>
             <div class="onboard-item"><b>FIGHT</b><span>FIRE R for right thumb, FIRE L for index finger. Hold AIM or set it to TOGGLE in pause.</span></div>
-            <div class="onboard-item"><b>SWITCH</b><span>Tap 1 · 2 · 3 to switch weapons directly. Tap UNSEAL when it appears.</span></div>
+            <div class="onboard-item"><b>SWITCH</b><span>Tap 1 · 2 · 3 · 4 to switch weapons directly. The blade needs no ammo. Tap UNSEAL when it appears.</span></div>
           </div>
           <p class="onboard-note">Aim assist is tuned for touch and can be switched off in pause. All controls are in PAUSE → CONTROLS.</p>
           <p class="onboard-ios hidden" id="onboard-ios">iPhone tip: Share → Add to Home Screen opens the game in true landscape fullscreen.</p>
@@ -433,6 +439,51 @@
       <strong>ROTATE TO LANDSCAPE</strong>
       <span>This game is played in fullscreen landscape.</span>
     </div>
+    <script>
+      // Boot watchdog: if the module never runs, an asset fails to load, or boot stalls, show a
+      // retry action instead of leaving the loading screen up forever.
+      (function () {
+        var state = (window.__neonBoot = { done: false, failed: false, keyBound: false });
+        function retry(message) {
+          if (state.done) return;
+          state.failed = true;
+          var boot = document.getElementById('boot');
+          var label = document.getElementById('boot-label');
+          if (label) label.textContent = message;
+          if (boot) boot.classList.add('retry');
+          function reload() {
+            if (state.failed) window.location.reload();
+          }
+          if (boot && !boot.__retryBound) {
+            boot.__retryBound = true;
+            boot.addEventListener('click', reload);
+          }
+          if (!state.keyBound) {
+            state.keyBound = true;
+            window.addEventListener('keydown', function (e) {
+              if (state.failed && (e.key === 'Enter' || e.key === ' ')) reload();
+            });
+          }
+        }
+        var timer = window.setTimeout(function () {
+          if (!state.done && !state.failed) retry('LOADING TOOK TOO LONG — TAP TO RETRY');
+        }, 15000);
+        state.finish = function () {
+          state.done = true;
+          window.clearTimeout(timer);
+        };
+        state.retry = retry;
+        window.addEventListener(
+          'error',
+          function (event) {
+            if (state.done || state.failed) return;
+            var target = event && event.target;
+            if (target && target.tagName === 'SCRIPT') retry('ASSETS FAILED TO LOAD — TAP TO RETRY');
+          },
+          true,
+        );
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

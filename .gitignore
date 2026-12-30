@@ -9,3 +9,4 @@ plan*.md
 
 .vite/
 .playwright-mcp/
+.freebuff/

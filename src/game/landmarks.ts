@@ -3,16 +3,9 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import { createInkToonMaterial } from './cel';
 import { createKoiCanal } from './fish';
 import { buildTree } from './foliage';
-import { terrainHeight } from './terrain';
+import { BRIDGE, bridgeDeckTop, terrainHeight } from './terrain';
 import { getTextureTier } from './textures';
-import { makeRng, smoothstep, TAU } from './utils';
-
-/** Yields to the event loop without rAF so boot also completes in background tabs. */
-const yieldToMain = (): Promise<void> => {
-  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (scheduler && typeof scheduler.yield === 'function') return scheduler.yield();
-  return new Promise<void>((resolve) => setTimeout(resolve, 0));
-};
+import { makeRng, smoothstep, TAU, yieldToMain } from './utils';
 
 export interface LandmarksHandle {
   update(dt: number, elapsed: number): void;
@@ -526,16 +519,17 @@ function addTorii(
 function addArchedBridge(ctx: GeoCtx, cx: number, cz: number, spanX: number, spanZ: number): void {
   const n = 11;
   const segL = spanZ / n;
-  const rise = 0.2;
+  const rise = BRIDGE.crownY - BRIDGE.endY;
+  const deckT = BRIDGE.thickness;
   const halfW = spanX / 2;
-  const deckY = (t: number) => 0.08 + Math.sin(Math.PI * t) * rise;
+  const deckY = (t: number) => bridgeDeckTop(cz - spanZ / 2 + t * spanZ) - deckT / 2;
   const slope = (t: number) => (Math.cos(Math.PI * t) * Math.PI * rise) / spanZ;
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n;
     const z = cz - spanZ / 2 + (i + 0.5) * segL;
     const y = deckY(t);
-    const ang = Math.atan(slope(t));
-    box(ctx, spanX, 0.14, segL + 0.06, cx, y, z, i % 2 === 0 ? WOOD : WOOD_LIGHT, { rx: ang });
+    const ang = -Math.atan(slope(t));
+    box(ctx, spanX, deckT, segL + 0.06, cx, y, z, i % 2 === 0 ? WOOD : WOOD_LIGHT, { rx: ang });
     // Side beams under the deck.
     for (const sx of [-1, 1]) {
       box(ctx, 0.22, 0.28, segL + 0.05, cx + sx * (halfW - 0.14), y - 0.16, z, VERM_DARK, { rx: ang });
@@ -553,18 +547,21 @@ function addArchedBridge(ctx: GeoCtx, cx: number, cz: number, spanX: number, spa
       }
     }
   }
-  // Stone abutments at both ends.
+  // Stone abutments at both ends, cap tops flush with the deck ends.
+  const capH = 0.14;
   for (const sz of [-1, 1]) {
-    box(ctx, spanX + 0.8, 0.5, 0.7, cx, 0.18, cz + sz * (spanZ / 2 + 0.25), STONE);
-    box(ctx, spanX + 0.9, 0.14, 0.9, cx, 0.48, cz + sz * (spanZ / 2 + 0.25), STONE_LIGHT);
+    const az = cz + sz * (spanZ / 2 + 0.25);
+    box(ctx, spanX + 0.8, 0.5, 0.7, cx, BRIDGE.endY - capH - 0.25, az, STONE);
+    box(ctx, spanX + 0.9, capH, 0.9, cx, BRIDGE.endY - capH / 2, az, STONE_LIGHT);
   }
-  // Lantern posts at the four bridge corners.
+  // Lantern posts at the four bridge corners, standing on the raised abutments.
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const px = cx + sx * (halfW - 0.08);
       const pz = cz + sz * (spanZ / 2 + 0.15);
-      box(ctx, 0.14, 1.8, 0.14, px, 0.9, pz, WOOD_DARK);
-      addArmLantern(ctx, px, 1.78, pz, sz, 0.2, GLOW);
+      const postH = 1.8;
+      box(ctx, 0.14, postH, 0.14, px, BRIDGE.endY + postH / 2, pz, WOOD_DARK);
+      addArmLantern(ctx, px, BRIDGE.endY + postH - 0.02, pz, sz, 0.2, GLOW);
     }
   }
 }
@@ -1560,7 +1557,6 @@ interface SwayDef {
 }
 
 const CANAL = { x0: -28, x1: -6, z: 25, half: 1.8 };
-const BRIDGE = { x: -17, z: 25, spanX: 4.2, spanZ: 5.6 };
 const TOWER = { x: -20.9, z: 20.9 };
 const SHRINE = { x: -58.6, z: -58.6, ry: Math.PI / 4 };
 const PAGODA = { x: 17, z: -59.0 };

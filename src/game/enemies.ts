@@ -2,14 +2,28 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { AudioEngine } from './audio';
 import { pointBlocked, resolveCircle, sampleFlow, segmentBlocked, segmentSteer, spawnPointAround, updateFlowField } from './city';
-import { addInkOutline, createCelMaterial, createOutlineMaterial, createWashMaterial } from './cel';
-import { WORLD, type QualitySettings } from './constants';
-import { terrainHeight } from './terrain';
+import { addInkOutline, createCelBatchMaterial, createCelMaterial, createOutlineMaterial, createWashMaterial } from './cel';
+import { ARENA, WAKIZASHI, WORLD, type QualitySettings } from './constants';
+import { walkHeight } from './terrain';
 import type { Effects } from './effects';
+import { applyHorrorDetails as applyHorrorPass } from './horror';
 import { createBloodTexture, createYokaiTextures } from './textures';
 import { clamp, damp, easeOutCubic, rand, randBell, raySphere, TAU } from './utils';
 
 export type EnemyKind = 'shambler' | 'crawler' | 'spitter' | 'bloater' | 'screamer' | 'brute';
+export type DamageSource = 'gun' | 'blade' | 'shove';
+
+/** Per-enemy animated horror props (boundary groups; merged rigid bits stay in shared batches). */
+interface HorrorRig {
+  tongue?: THREE.Object3D;
+  danglingEye?: THREE.Object3D;
+  legs?: THREE.Object3D[];
+  mandibles?: THREE.Object3D[];
+  hair?: THREE.Object3D;
+  bellyGlow?: THREE.Object3D;
+  wings?: THREE.Object3D[];
+  flare?: THREE.Object3D[];
+}
 
 interface EnemyParts {
   core?: THREE.Mesh;
@@ -30,6 +44,63 @@ interface KindMats {
   skin: THREE.ShaderMaterial;
   cloth: THREE.ShaderMaterial;
   accent: THREE.ShaderMaterial;
+}
+
+/** Per-material cel params baked into vertex attributes so one batch material draws them all. */
+interface CelBake {
+  base: [number, number, number];
+  emissive: [number, number, number];
+  cel: [number, number, number];
+  cell: number;
+}
+
+// Yokai pattern atlas: 7 128px pattern canvases + one white cell, 2px edge padding per cell.
+const ATLAS_ORDER = ['washi', 'cloth', 'scales', 'fur', 'feathers', 'oni', 'chitin'] as const;
+const ATLAS_COLS = 4;
+const ATLAS_ROWS = 2;
+const ATLAS_CELL = 128;
+const ATLAS_PAD = 2;
+const ATLAS_STEP = ATLAS_CELL + ATLAS_PAD * 2;
+const ATLAS_W = ATLAS_COLS * ATLAS_STEP;
+const ATLAS_H = ATLAS_ROWS * ATLAS_STEP;
+const ATLAS_WHITE_CELL = ATLAS_ORDER.length;
+
+function buildYokaiAtlas(tex: Record<(typeof ATLAS_ORDER)[number], THREE.CanvasTexture>): {
+  atlas: THREE.CanvasTexture;
+  cells: Map<THREE.Texture, number>;
+} {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_W;
+  canvas.height = ATLAS_H;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, ATLAS_W, ATLAS_H);
+  const cells = new Map<THREE.Texture, number>();
+  ATLAS_ORDER.forEach((name, i) => {
+    const source = tex[name];
+    cells.set(source, i);
+    const img = source.image as CanvasImageSource;
+    const x = (i % ATLAS_COLS) * ATLAS_STEP + ATLAS_PAD;
+    // Cell rows are numbered bottom-up in UV space; canvas y grows down.
+    const y = ATLAS_H - (Math.floor(i / ATLAS_COLS) + 1) * ATLAS_STEP + ATLAS_PAD;
+    ctx.drawImage(img, x, y, ATLAS_CELL, ATLAS_CELL);
+    // Replicate the border texels so linear filtering and mipmaps never bleed between cells.
+    ctx.drawImage(img, 0, 0, ATLAS_CELL, 1, x, y - ATLAS_PAD, ATLAS_CELL, ATLAS_PAD);
+    ctx.drawImage(img, 0, ATLAS_CELL - 1, ATLAS_CELL, 1, x, y + ATLAS_CELL, ATLAS_CELL, ATLAS_PAD);
+    ctx.drawImage(img, 0, 0, 1, ATLAS_CELL, x - ATLAS_PAD, y, ATLAS_PAD, ATLAS_CELL);
+    ctx.drawImage(img, ATLAS_CELL - 1, 0, 1, ATLAS_CELL, x + ATLAS_CELL, y, ATLAS_PAD, ATLAS_CELL);
+    ctx.drawImage(img, 0, 0, 1, 1, x - ATLAS_PAD, y - ATLAS_PAD, ATLAS_PAD, ATLAS_PAD);
+    ctx.drawImage(img, ATLAS_CELL - 1, 0, 1, 1, x + ATLAS_CELL, y - ATLAS_PAD, ATLAS_PAD, ATLAS_PAD);
+    ctx.drawImage(img, 0, ATLAS_CELL - 1, 1, 1, x - ATLAS_PAD, y + ATLAS_CELL, ATLAS_PAD, ATLAS_PAD);
+    ctx.drawImage(img, ATLAS_CELL - 1, ATLAS_CELL - 1, 1, 1, x + ATLAS_CELL, y + ATLAS_CELL, ATLAS_PAD, ATLAS_PAD);
+  });
+  const atlas = new THREE.CanvasTexture(canvas);
+  atlas.colorSpace = THREE.NoColorSpace;
+  atlas.wrapS = atlas.wrapT = THREE.ClampToEdgeWrapping;
+  atlas.minFilter = THREE.LinearMipmapLinearFilter;
+  atlas.magFilter = THREE.LinearFilter;
+  atlas.anisotropy = 4;
+  return { atlas, cells };
 }
 
 export interface Enemy {
@@ -107,6 +178,8 @@ export interface Enemy {
   batchSlot?: number;
   /** Hidden per-enemy transform proxies feeding the shared instanced parts. */
   batchRefs?: EnemyBatchRef[];
+  /** Animated horror props added by the Phase 5 pass. */
+  horror?: HorrorRig;
 }
 
 /** One shared instanced draw for a rigid enemy part (all live enemies of a kind share it). */
@@ -124,7 +197,7 @@ interface EnemyBatchRef {
 
 export interface EnemyHost {
   hurtPlayer(amount: number, from: THREE.Vector3): void;
-  onKilled(e: Enemy, crit: boolean): void;
+  onKilled(e: Enemy, crit: boolean, byBlade: boolean): void;
   shake(amount: number): void;
 }
 
@@ -198,6 +271,13 @@ export class EnemyManager {
   private readonly bloodTex: THREE.Texture;
   private readonly bloodGeo: THREE.BufferGeometry;
   private readonly bloodMatProto: THREE.MeshBasicMaterial;
+  private readonly horrorEye: THREE.MeshBasicMaterial;
+  private readonly horrorRed: THREE.MeshBasicMaterial;
+  private readonly horrorInk: THREE.MeshBasicMaterial;
+  private readonly horrorTongue: THREE.MeshBasicMaterial;
+  private readonly celBatchMat: THREE.ShaderMaterial;
+  private readonly yokaiAtlas: THREE.CanvasTexture;
+  private readonly bake = new Map<THREE.Material, CelBake>();
 
   // quality flags (setQuality); defaults match desktop quality so spawns before the first call are unchanged
   private enemyShadows = true;
@@ -231,6 +311,7 @@ export class EnemyManager {
   private readonly bloodColor = new THREE.Color(0.32, 0.035, 0.02);
   private readonly sporeColor = new THREE.Color(0.05, 0.24, 0.2);
   private readonly sporeZones: Array<{ x: number; z: number; r: number; life: number; tick: number; puffT: number; color: THREE.Color }> = [];
+  private readonly pendingBursts: Array<{ x: number; z: number; t: number }> = [];
 
   constructor(scene: THREE.Scene, effects: Effects, audio: AudioEngine, glowTex: THREE.Texture, host: EnemyHost) {
     this.scene = scene;
@@ -293,11 +374,58 @@ export class EnemyManager {
     this.dark = createWashMaterial({ baseColor: 0x1a1714 });
     this.pants = cel(0x2c4666, T.cloth);
     this.bone = cel(0xf1e6cc);
-    this.eye = cel(0xc8963e, null, 0.95, { emissive: 0xffb347, emissiveStrength: 1.1, rimStrength: 0.05 });
+    this.eye = cel(0xc8963e, null, 0.95, { emissive: 0xffb347, emissiveStrength: 2.4, rimStrength: 0.05 });
     this.face = cel(0xe8d9bc, T.washi);
     this.gore = cel(0xc8402a, null, 0.92);
     this.fungus = cel(0xc8963e);
     this.slime = cel(0x2b5f5a, null, 0.9, { emissive: 0x1a4f48, emissiveStrength: 0.18, rimStrength: 0.05 });
+    // Shared HDR eye/vein/tongue/ink materials for the horror pass (never per-enemy).
+    this.horrorEye = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(3.4, 1.65, 0.38) });
+    this.horrorRed = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(3.2, 0.28, 0.18) });
+    this.horrorInk = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.025, 0.018, 0.014) });
+    this.horrorTongue = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(1.8, 0.22, 0.28) });
+
+    // One atlas + one vertex-attribute cel material replaces every yokai material at draw time,
+    // so a merged boundary group costs one lit batch instead of one per paint.
+    const atlas = buildYokaiAtlas(this.yokaiTex);
+    this.yokaiAtlas = atlas.atlas;
+    this.celBatchMat = createCelBatchMaterial(atlas.atlas);
+    const addCelBake = (mat: THREE.ShaderMaterial): void => {
+      const u = mat.uniforms;
+      const mapTex = u.uMap?.value as THREE.Texture | undefined;
+      this.bake.set(mat, {
+        base: [u.uBaseColor.value.r, u.uBaseColor.value.g, u.uBaseColor.value.b],
+        emissive: [u.uEmissive.value.r, u.uEmissive.value.g, u.uEmissive.value.b],
+        cel: [u.uShadowMix.value, u.uShadowDarken.value, u.uRimStrength.value],
+        cell: (mapTex && atlas.cells.get(mapTex)) ?? ATLAS_WHITE_CELL,
+      });
+    };
+    const addBasicBake = (mat: THREE.MeshBasicMaterial): void => {
+      // Unlit HDR horror accents: black base, full colour as emissive, no shading or rim.
+      this.bake.set(mat, {
+        base: [0, 0, 0],
+        emissive: [mat.color.r, mat.color.g, mat.color.b],
+        cel: [0, 0, 0],
+        cell: ATLAS_WHITE_CELL,
+      });
+    };
+    for (const k of Object.values(this.kinds)) {
+      addCelBake(k.skin);
+      addCelBake(k.cloth);
+      addCelBake(k.accent);
+    }
+    addCelBake(this.dark);
+    addCelBake(this.pants);
+    addCelBake(this.bone);
+    addCelBake(this.eye);
+    addCelBake(this.face);
+    addCelBake(this.gore);
+    addCelBake(this.fungus);
+    addCelBake(this.slime);
+    addBasicBake(this.horrorEye);
+    addBasicBake(this.horrorRed);
+    addBasicBake(this.horrorInk);
+    addBasicBake(this.horrorTongue);
 
     this.bloodTex = createBloodTexture();
     this.bloodGeo = new THREE.PlaneGeometry(1, 1);
@@ -314,11 +442,11 @@ export class EnemyManager {
     });
 
     const sph = (r: number, w = 12, h = 9) => new THREE.SphereGeometry(r, w, h);
-    const cap = (r: number, len: number, w = 8) => new THREE.CapsuleGeometry(r, len, 4, w);
+    const cap = (r: number, len: number, w = 8) => new THREE.CapsuleGeometry(r, len, 3, w);
     const coneG = (r: number, h: number, seg = 6) => new THREE.ConeGeometry(r, h, seg);
     this.geo = {
       // organic shared base shapes (mostly scaled per mesh)
-      ball: sph(1, 14, 10),
+      ball: sph(1, 12, 8),
       upperArm: cap(0.07, 0.26, 8),
       foreArm: cap(0.056, 0.25, 8),
       finger: cap(0.021, 0.08, 6),
@@ -335,6 +463,7 @@ export class EnemyManager {
       knob: sph(0.04, 8, 6),
       legSeg: cap(0.028, 0.34, 6),
       cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
+      coil: new THREE.TorusGeometry(1, 0.2, 6, 14),
     };
 
     // projectile pool
@@ -537,6 +666,7 @@ export class EnemyManager {
     for (const e of [...this.enemies]) this.removeEnemy(e);
     this.enemies.length = 0;
     this.sporeZones.length = 0;
+    this.pendingBursts.length = 0;
     for (const p of this.proj) {
       p.active = false;
       p.mesh.visible = false;
@@ -568,6 +698,12 @@ export class EnemyManager {
     this.gore.dispose();
     this.fungus.dispose();
     this.slime.dispose();
+    this.horrorEye.dispose();
+    this.horrorRed.dispose();
+    this.horrorInk.dispose();
+    this.horrorTongue.dispose();
+    this.celBatchMat.dispose();
+    this.yokaiAtlas.dispose();
     this.inkMat.dispose();
     for (const t of Object.values(this.yokaiTex)) t.dispose();
     for (const g of Object.values(this.geo)) g.dispose();
@@ -588,7 +724,7 @@ export class EnemyManager {
     const minR = kind === 'brute' ? 9.5 : 11.5;
     const maxR = kind === 'brute' ? 15 : 24;
     const p = spawnPointAround(this.playerPos.x, this.playerPos.z, minR, maxR, kind === 'brute' ? 1.15 : 0.85);
-    return new THREE.Vector3(p.x, terrainHeight(p.x, p.z), p.z);
+    return new THREE.Vector3(p.x, walkHeight(p.x, p.z), p.z);
   }
 
   spawn(kind: EnemyKind, hp: number, speedMul: number, dmgMul: number, at?: THREE.Vector3): Enemy | null {
@@ -596,7 +732,7 @@ export class EnemyManager {
     for (const e of this.enemies) if (e.state !== 'dying') live++;
     if (live >= MAX_ENEMIES) return null;
     const pos = at ? new THREE.Vector3(at.x, 0, at.z) : this.pickSpawnPoint(kind);
-    if (at) pos.y = terrainHeight(pos.x, pos.z);
+    if (at) pos.y = walkHeight(pos.x, pos.z);
 
     // Spawn/death effects read as yokai pigment (lantern gold, ink, vermilion, teal), never neon glow.
     const fxRgb: Record<EnemyKind, [number, number, number]> = {
@@ -713,6 +849,7 @@ export class EnemyManager {
         kind === 'brute' ? 1.9 : kind === 'bloater' ? 1.5 : kind === 'screamer' ? 1.12 : kind === 'spitter' ? 1.05 : 1.0,
         kind,
       );
+    this.applyHorrorDetails(e);
     this.applyVariation(e);
     this.mergeEnemyMeshes(e);
     this.setupEnemyBatch(e, kind);
@@ -722,7 +859,7 @@ export class EnemyManager {
     this.syncEnemyBatches();
 
     // portal effect
-    const portalPos = this.tmpA.set(pos.x, terrainHeight(pos.x, pos.z), pos.z);
+    const portalPos = this.tmpA.set(pos.x, walkHeight(pos.x, pos.z), pos.z);
     this.effects.portal(portalPos, fxColor, kind === 'brute');
     this.audio.spawnPortal();
     return e;
@@ -835,6 +972,46 @@ export class EnemyManager {
     e.group.updateMatrixWorld(true);
   }
 
+  /** Bakes one part's paint, emissive, cel params and atlas UVs into vertex attributes. */
+  private bakeCelGeometry(g: THREE.BufferGeometry, info: CelBake): void {
+    const n = g.attributes.position?.count ?? 0;
+    const aColor = new Float32Array(n * 3);
+    const aEmissive = new Float32Array(n * 3);
+    const aCel = new Float32Array(n * 3);
+    const [br, bg, bb] = info.base;
+    const [er, eg, eb] = info.emissive;
+    const [sm, sd, rs] = info.cel;
+    const cell = info.cell;
+    const uOff = ((cell % ATLAS_COLS) * ATLAS_STEP + ATLAS_PAD) / ATLAS_W;
+    const vOff = (Math.floor(cell / ATLAS_COLS) * ATLAS_STEP + ATLAS_PAD) / ATLAS_H;
+    const uScale = ATLAS_CELL / ATLAS_W;
+    const vScale = ATLAS_CELL / ATLAS_H;
+    let uv = g.attributes.uv as THREE.BufferAttribute | undefined;
+    if (!uv) {
+      uv = new THREE.BufferAttribute(new Float32Array(n * 2), 2);
+      g.setAttribute('uv', uv);
+    }
+    for (let i = 0; i < n; i++) {
+      const i3 = i * 3;
+      aColor[i3] = br;
+      aColor[i3 + 1] = bg;
+      aColor[i3 + 2] = bb;
+      aEmissive[i3] = er;
+      aEmissive[i3 + 1] = eg;
+      aEmissive[i3 + 2] = eb;
+      aCel[i3] = sm;
+      aCel[i3 + 1] = sd;
+      aCel[i3 + 2] = rs;
+      const u = clamp(uv.getX(i), 0, 1);
+      const v = clamp(uv.getY(i), 0, 1);
+      uv.setXY(i, uOff + u * uScale, vOff + v * vScale);
+    }
+    g.setAttribute('aColor', new THREE.BufferAttribute(aColor, 3));
+    g.setAttribute('aEmissive', new THREE.BufferAttribute(aEmissive, 3));
+    g.setAttribute('aCel', new THREE.BufferAttribute(aCel, 3));
+    uv.needsUpdate = true;
+  }
+
   private mergeRegion(root: THREE.Object3D, boundary: Set<THREE.Object3D>, created: THREE.BufferGeometry[], batchPrefix: string): void {
     interface OutlineItem {
       outline: THREE.Mesh;
@@ -902,18 +1079,74 @@ export class EnemyManager {
     walk(root);
     if (entries.length === 0) return;
 
-    const litBuckets = new Map<string, Bucket<Entry>>();
+    let mergedAny = false;
+    let litSeq = 0;
+    let outlineSeq = 0;
+    const consumed = new Set<Entry>();
+
+    // Painted yokai parts all bake into one vertex-coloured cel material, so the whole boundary
+    // group collapses to a single lit draw (one batch per animated group per kind).
+    const unified: Entry[] = [];
+    const remaining: Entry[] = [];
     for (const en of entries) {
+      if (this.bake.has(en.material)) unified.push(en);
+      else remaining.push(en);
+    }
+    if (unified.length > 0) {
+      // Keep authored shadow casters separate from non-casters: merging them would make every
+      // detail part cast and inflate the shadow pass. Most groups yield 1-2 draws.
+      const castGroups: Entry[][] = [[], []];
+      for (const en of unified) castGroups[en.castShadow ? 1 : 0]!.push(en);
+      for (let c = 0; c < 2; c++) {
+        const list = castGroups[c]!;
+        if (list.length === 0) continue;
+        const geos: THREE.BufferGeometry[] = [];
+        for (const en of list) {
+          const g = en.mesh.geometry.clone();
+          g.applyMatrix4(en.matrix);
+          this.bakeCelGeometry(g, this.bake.get(en.material)!);
+          geos.push(g);
+        }
+        const mergedGeo = geos.length > 1 ? mergeGeometries(geos, false) : geos[0]!;
+        if (mergedGeo) {
+          if (geos.length > 1) for (const g of geos) g.dispose();
+          const merged = new THREE.Mesh(mergedGeo, this.celBatchMat);
+          merged.castShadow = c === 1;
+          merged.receiveShadow = list.some((en) => en.receiveShadow);
+          merged.renderOrder = list[0]!.renderOrder;
+          merged.frustumCulled = list[0]!.frustumCulled;
+          merged.userData.batchKey = `${batchPrefix}|u${c}`;
+          root.add(merged);
+          created.push(mergedGeo);
+          for (const en of list) consumed.add(en);
+        } else {
+          // Fallback (attribute mismatch): keep each baked mesh as its own batch.
+          for (let i = 0; i < list.length; i++) {
+            const en = list[i]!;
+            const g = geos[i]!;
+            const m = new THREE.Mesh(g, this.celBatchMat);
+            m.castShadow = c === 1;
+            m.receiveShadow = en.receiveShadow;
+            m.renderOrder = en.renderOrder;
+            m.frustumCulled = en.frustumCulled;
+            m.userData.batchKey = `${batchPrefix}|u${c}_${i}`;
+            root.add(m);
+            created.push(g);
+            consumed.add(en);
+          }
+        }
+        mergedAny = true;
+      }
+    }
+
+    const litBuckets = new Map<string, Bucket<Entry>>();
+    for (const en of remaining) {
       const key = `${en.material.uuid}|${en.castShadow ? 1 : 0}|${en.receiveShadow ? 1 : 0}|${en.renderOrder}|${en.frustumCulled ? 1 : 0}`;
       const b = litBuckets.get(key);
       if (b) b.list.push(en);
       else litBuckets.set(key, { material: en.material, list: [en] });
     }
 
-    let mergedAny = false;
-    let litSeq = 0;
-    let outlineSeq = 0;
-    const consumed = new Set<Entry>();
     for (const b of litBuckets.values()) {
       if (b.list.length < 2) continue;
       const geos: THREE.BufferGeometry[] = [];
@@ -924,6 +1157,7 @@ export class EnemyManager {
       }
       const mergedGeo = mergeGeometries(geos, false);
       if (!mergedGeo) continue;
+      for (const g of geos) g.dispose();
       const first = b.list[0]!;
       const merged = new THREE.Mesh(mergedGeo, first.material);
       merged.castShadow = first.castShadow;
@@ -2521,7 +2755,7 @@ export class EnemyManager {
     for (const e of this.enemies) {
       if (e.state === 'dying' || e.state === 'spawning') continue;
       if (exclude && exclude.has(e)) continue;
-      const baseY = e.hitBaseY + terrainHeight(e.pos.x, e.pos.z);
+      const baseY = e.hitBaseY + walkHeight(e.pos.x, e.pos.z);
       const body = this.tmpA.set(e.pos.x, baseY + e.bodyY, e.pos.z);
       const tb = raySphere(origin, dir, body, e.bodyR);
       const crit = this.tmpB.set(
@@ -2564,14 +2798,14 @@ export class EnemyManager {
     }
   }
 
-  damage(e: Enemy, amount: number, crit: boolean): boolean {
+  damage(e: Enemy, amount: number, crit: boolean, source: DamageSource = 'gun'): boolean {
     if (e.state === 'dying' || e.state === 'spawning') return false;
     // Bloater fungal plates absorb body shots; crits (headshots) bypass the armor.
     if (e.kind === 'bloater' && !crit) amount *= 0.4;
     e.hp -= amount;
     e.flash = 1;
     // red blood spray on every hit (and a sickly puff for the bloater)
-    const hitY = e.hitBaseY + terrainHeight(e.pos.x, e.pos.z) + (crit ? e.critY : e.bodyY);
+    const hitY = e.hitBaseY + walkHeight(e.pos.x, e.pos.z) + (crit ? e.critY : e.bodyY);
     this.effects.burst(this.tmpA.set(e.pos.x, hitY, e.pos.z), this.bloodColor, crit ? 14 : 8, {
       speed: crit ? 4.2 : 3.0,
       up: 0.45,
@@ -2583,7 +2817,7 @@ export class EnemyManager {
     });
     if (e.kind === 'bloater') {
       // small sickly spore puff on every hit (visual only)
-      this.effects.explode(this.tmpA.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 1.05 * e.modelScale, e.pos.z), 0.24, this.sporeColor, false);
+      this.effects.explode(this.tmpA.set(e.pos.x, walkHeight(e.pos.x, e.pos.z) + 1.05 * e.modelScale, e.pos.z), 0.24, this.sporeColor, false);
     }
     // small knockback from the hit
     if (e.kind !== 'brute') {
@@ -2591,7 +2825,7 @@ export class EnemyManager {
       e.vel.z *= 0.86;
     }
     if (e.hp <= 0) {
-      this.kill(e, crit);
+      this.kill(e, crit, source);
     }
     return true;
   }
@@ -2614,7 +2848,7 @@ export class EnemyManager {
       }
       const nx = d > 0.001 ? dx / d : fx;
       const nz = d > 0.001 ? dz / d : fz;
-      if (!this.damage(e, damage, false)) continue;
+      if (!this.damage(e, damage, false, 'shove')) continue;
       hits++;
       const kb = e.kind === 'brute' ? 2.2 : e.kind === 'bloater' ? 4.5 : 7.5;
       e.vel.x += nx * kb;
@@ -2630,12 +2864,100 @@ export class EnemyManager {
     return hits;
   }
 
+  /**
+   * Wakizashi slash: up to three reachable yokai inside a forward arc, no hits through walls.
+   * A crosshair on the crit sphere doubles damage. Returns hit points for impact effects.
+   */
+  meleeSlash(
+    px: number,
+    pz: number,
+    yaw: number,
+    pitch: number,
+    opts: { range?: number; arcDeg?: number; maxTargets?: number; damage?: number } = {},
+  ): { hits: number; crits: number; kills: number; points: THREE.Vector3[] } {
+    const range = opts.range ?? WAKIZASHI.RANGE;
+    const arcDeg = opts.arcDeg ?? WAKIZASHI.ARC_DEG;
+    const maxTargets = opts.maxTargets ?? WAKIZASHI.TARGETS;
+    const baseDamage = opts.damage ?? 55;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const cosArc = Math.cos((arcDeg * Math.PI) / 360);
+    const gy = walkHeight(px, pz);
+    const eyeY = gy + ARENA.EYE_HEIGHT;
+    const cp = Math.cos(pitch);
+    const lookX = -Math.sin(yaw) * cp;
+    const lookY = Math.sin(pitch);
+    const lookZ = -Math.cos(yaw) * cp;
+    const origin = new THREE.Vector3(px, eyeY, pz);
+    const look = new THREE.Vector3(lookX, lookY, lookZ);
+    const candidates: Array<{ e: Enemy; d: number }> = [];
+    for (const e of this.enemies) {
+      if (e.state !== 'active') continue;
+      const dx = e.pos.x - px;
+      const dz = e.pos.z - pz;
+      const d = Math.hypot(dx, dz);
+      if (d > range + e.radius) continue;
+      if (d > 0.001) {
+        const dot = (dx * fx + dz * fz) / d;
+        if (dot < cosArc) continue;
+      }
+      if (segmentBlocked(px, pz, e.pos.x, e.pos.z, 0.2)) continue;
+      candidates.push({ e, d });
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    const points: THREE.Vector3[] = [];
+    let hits = 0;
+    let crits = 0;
+    let kills = 0;
+    for (let i = 0; i < candidates.length && i < maxTargets; i++) {
+      const e = candidates[i]!.e;
+      const baseY = e.hitBaseY + walkHeight(e.pos.x, e.pos.z);
+      const critPoint = new THREE.Vector3(
+        e.pos.x + Math.sin(e.yaw) * e.critFwd,
+        baseY + e.critY,
+        e.pos.z + Math.cos(e.yaw) * e.critFwd,
+      );
+      const crit = raySphere(origin, look, critPoint, e.critR) > 0;
+      const dmg = baseDamage * (crit ? 2 : 1);
+      if (!this.damage(e, dmg, crit, 'blade')) continue;
+      hits++;
+      if (crit) crits++;
+      if (e.state === 'dying') kills++;
+      const py = e.hitBaseY + walkHeight(e.pos.x, e.pos.z) + (crit ? e.critY : e.bodyY);
+      points.push(new THREE.Vector3(e.pos.x, py, e.pos.z));
+    }
+    return { hits, crits, kills, points };
+  }
+
+  private applyHorrorDetails(e: Enemy): void {
+    const K = this.kinds[e.kind];
+    applyHorrorPass(
+      {
+        geo: this.geo,
+        face: this.face,
+        dark: this.dark,
+        bone: this.bone,
+        gore: this.gore,
+        slime: this.slime,
+        cloth: K.cloth,
+        skin: K.skin,
+        accent: K.accent,
+        eye: this.eye,
+        horrorEye: this.horrorEye,
+        horrorRed: this.horrorRed,
+        horrorInk: this.horrorInk,
+        horrorTongue: this.horrorTongue,
+      },
+      e,
+    );
+  }
+
   /** Largest diameter of the blood pool left under a given corpse kind. */
   private bloodPoolScale(kind: EnemyKind): number {
     return kind === 'brute' ? 5.4 : kind === 'bloater' ? 4.4 : kind === 'crawler' ? 2.4 : kind === 'screamer' ? 2.9 : 2.9;
   }
 
-  private kill(e: Enemy, crit: boolean): void {
+  private kill(e: Enemy, crit: boolean, source: DamageSource = 'gun'): void {
     // cap lingering corpses (setQuality-tunable) so big waves don't pile up hundreds of meshes
     const cap = Math.max(0, Math.floor(this.corpseCap));
     this.trimCorpses(Math.max(0, cap - 1));
@@ -2659,7 +2981,7 @@ export class EnemyManager {
     e.scaleRoot.scale.setScalar(e.modelScale);
     e.scaleRoot.rotation.set(0, 0, 0);
     e.scaleRoot.position.set(0, 0, 0);
-    const gyD0 = terrainHeight(e.pos.x, e.pos.z);
+    const gyD0 = walkHeight(e.pos.x, e.pos.z);
     e.group.rotation.set(0, e.yaw, 0);
     e.group.position.set(e.pos.x, gyD0, e.pos.z);
 
@@ -2682,7 +3004,7 @@ export class EnemyManager {
     pool.renderOrder = 2;
     this.scene.add(pool);
     e.bloodMesh = pool;
-    // initial arterial spray
+    // initial arterial spray plus a black ink-splatter collapse.
     this.effects.burst(fxPos, this.bloodColor, isBrute ? 34 : 18, {
       speed: isBrute ? 7.5 : 5.0,
       up: 0.35,
@@ -2692,32 +3014,22 @@ export class EnemyManager {
       drag: 2.2,
       radius: 0.2,
     });
+    this.effects.inkBurst(fxPos, isBrute ? 26 : 14, isBrute ? 0.15 : 0.1);
     if (isBrute) {
       this.effects.explode(fxPos, 2.4, e.fxColor, true);
       this.effects.shockwave(this.tmpA.set(e.pos.x, gyD0, e.pos.z), e.fxColor, 12);
       this.audio.kill(true);
       this.host.shake(1.1);
     } else if (isBloater) {
-      // toxic rupture: the lingering spore cloud is handled by sporeZones in update()
-      this.effects.explode(fxPos, 1.9, this.sporeColor, false);
-      this.effects.shockwave(this.tmpA.set(e.pos.x, gyD0, e.pos.z), this.sporeColor, 4.5);
+      // delayed toxic rupture: corpse swells for 0.9s, giving the player a moment to back away.
       this.audio.kill(false);
-      this.host.shake(0.35);
-      this.sporeZones.push({
-        x: e.pos.x,
-        z: e.pos.z,
-        r: 3.5,
-        life: 6,
-        tick: 0,
-        puffT: 0.35,
-        color: this.sporeColor.clone(),
-      });
+      this.pendingBursts.push({ x: e.pos.x, z: e.pos.z, t: 0.9 });
     } else {
       this.effects.explode(fxPos, e.kind === 'spitter' || e.kind === 'screamer' ? 1.25 : e.kind === 'crawler' ? 1.05 : 0.95, e.fxColor, false);
       this.audio.kill(false);
       if (e.kind === 'spitter') this.host.shake(0.25);
     }
-    this.host.onKilled(e, crit);
+    this.host.onKilled(e, crit, source === 'blade');
     if (cap <= 0) this.removeEnemy(e);
   }
 
@@ -2772,7 +3084,7 @@ export class EnemyManager {
 
     const px = playerFeet.x;
     const pz = playerFeet.z;
-    const playerGroundY = terrainHeight(px, pz);
+    const playerGroundY = walkHeight(px, pz);
     const chestY = playerGroundY + playerFeet.y + 1.15;
     // critically-damped joint easing so pose transitions and gait speed changes never pop
     const setR = (o: THREE.Object3D | undefined | null, axis: 'x' | 'y' | 'z', target: number, rate = 18): void => {
@@ -2793,8 +3105,12 @@ export class EnemyManager {
 
       // ------------------------------------------------------------ dying
       if (e.state === 'dying') {
-        const gyD = terrainHeight(e.pos.x, e.pos.z);
+        const gyD = walkHeight(e.pos.x, e.pos.z);
         e.dyingT += dt;
+        if (e.kind === 'bloater' && e.horror?.bellyGlow) {
+          const swell = 1 + Math.min(1, e.dyingT / 0.9) * 1.6 + Math.sin(e.dyingT * 38) * 0.14;
+          e.horror.bellyGlow.scale.setScalar(swell);
+        }
         const FALL = 0.9;
         const LINGER = e.kind === 'brute' ? 16 : 11;
         const SINK = 1.5;
@@ -2858,7 +3174,7 @@ export class EnemyManager {
         const t = clamp(e.stateT / 0.72, 0, 1);
         const k = easeOutCubic(t);
         e.hitBaseY = 0;
-        const gyS = terrainHeight(e.pos.x, e.pos.z);
+        const gyS = walkHeight(e.pos.x, e.pos.z);
         // ground-rise: claw up out of the floor
         e.group.position.set(e.pos.x, gyS - 1.9 * e.modelScale * (1 - k), e.pos.z);
         if (e.stateT >= 0.72) {
@@ -2884,7 +3200,7 @@ export class EnemyManager {
         e.echoT -= dt;
         if (e.echoT <= 0) {
           e.echoT = rand(2.5, 4.5);
-          this.effects.ring(this.tmpA.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 1.9 * e.modelScale, e.pos.z), e.fxColor, {
+          this.effects.ring(this.tmpA.set(e.pos.x, walkHeight(e.pos.x, e.pos.z) + 1.9 * e.modelScale, e.pos.z), e.fxColor, {
             from: 0.35,
             to: 20,
             life: 1.1,
@@ -2903,10 +3219,13 @@ export class EnemyManager {
       // sparse ambient groans drifting out of the fog (no constant loop)
       e.moanT -= dt;
       if (e.moanT <= 0) {
-        e.moanT = rand(12, 26) * (e.kind === 'brute' ? 0.55 : e.kind === 'crawler' ? 0.8 : 1);
-        if (dist < 22) {
-          if (e.kind === 'bloater' || e.kind === 'screamer') this.audio.wheeze();
+        const near = dist < 10;
+        e.moanT = (near ? rand(3.6, 7.5) : rand(12, 26)) * (e.kind === 'brute' ? 0.55 : e.kind === 'crawler' ? 0.8 : 1);
+        if (dist < 26) {
+          if (dist < 7 && (e.kind === 'spitter' || e.kind === 'crawler')) this.audio.whisper();
+          else if (e.kind === 'bloater' || e.kind === 'screamer') this.audio.wheeze();
           else this.audio.moan(e.kind === 'brute' || (e.kind === 'spitter' && Math.random() < 0.25));
+          if (near && e.kind === 'crawler' && Math.random() < 0.35) this.audio.screech();
         }
       }
 
@@ -2986,7 +3305,7 @@ export class EnemyManager {
           e.pos.x += e.vel.x * dt;
           e.pos.z += e.vel.z * dt;
           resolveCircle(e.pos, e.radius);
-          e.group.position.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z), e.pos.z);
+          e.group.position.set(e.pos.x, walkHeight(e.pos.x, e.pos.z), e.pos.z);
           e.group.rotation.y = e.yaw;
           e.telegraph = 0;
           e.chargeT = 0;
@@ -3038,7 +3357,7 @@ export class EnemyManager {
             e.attackCd = 0.6;
             this.host.hurtPlayer(15 * e.dmgMul, e.pos);
             this.audio.zap();
-            const fx = this.tmpA.set(e.pos.x + nx * 0.6, terrainHeight(e.pos.x, e.pos.z) + 0.55, e.pos.z + nz * 0.6);
+            const fx = this.tmpA.set(e.pos.x + nx * 0.6, walkHeight(e.pos.x, e.pos.z) + 0.55, e.pos.z + nz * 0.6);
             this.effects.flash(fx, this.flashBlood, 1.3, 0.12);
             e.vel.x = -nx * 6;
             e.vel.z = -nz * 6;
@@ -3078,9 +3397,9 @@ export class EnemyManager {
         const crawl = clamp(Math.hypot(e.vel.x, e.vel.z) / (5.4 * Math.max(0.8, speedMul)), 0, 1);
         const cyc = elapsed * 11 + e.phase;
         const sw = Math.sin(cyc);
-        e.group.position.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + Math.sin(cyc * 2 + 0.5) * 0.022 * crawl + Math.sin(elapsed * 2.6 + e.phase) * 0.008 - (stalking ? 0.13 : 0) - e.telegraph * 0.04, e.pos.z);
+        e.group.position.set(e.pos.x, walkHeight(e.pos.x, e.pos.z) + Math.sin(cyc * 2 + 0.5) * 0.022 * crawl + Math.sin(elapsed * 2.6 + e.phase) * 0.008 - (stalking ? 0.13 : 0) - e.telegraph * 0.04, e.pos.z);
         const roll = Math.sin(elapsed * 3.1 + e.phase) * 0.05 + sw * 0.15 * (0.35 + 0.65 * crawl) + (e.slamT > 0 || stalking || staring ? 0 : e.strafeDir * 0.2);
-        setR(e.group, 'x', e.slamT > 0 ? -0.18 : stalking ? 0.08 : 0.02 + Math.sin(cyc * 2) * 0.025 * crawl, 10);
+        setR(e.group, 'x', (e.slamT > 0 ? -0.18 : stalking ? 0.08 : 0.02 + Math.sin(cyc * 2) * 0.025 * crawl) - e.flash * 0.12, 10);
         setR(e.group, 'y', e.yaw + sw * 0.05 * crawl, 14);
         setR(e.group, 'z', roll, 10);
         const pulse = 1 + e.lungeT * 0.2 + e.telegraph * 0.08;
@@ -3139,6 +3458,14 @@ export class EnemyManager {
         if (e.parts.jaw) {
           const open = e.chargeT > 0 ? 0.3 + e.telegraph * 0.65 : e.slamT > 0 ? 0.8 : 0.3;
           e.parts.jaw.rotation.x = damp(e.parts.jaw.rotation.x, open, 14, dt);
+        }
+        if (e.horror?.legs) {
+          for (let li = 0; li < e.horror.legs.length; li++) {
+            const leg = e.horror.legs[li]!;
+            const side = li === 0 ? -1 : 1;
+            leg.rotation.x = Math.sin(cyc * 1.35 + li * Math.PI) * 0.36 * crawl + Math.sin(elapsed * 26 + e.phase + li * 1.7) * 0.07;
+            leg.rotation.z = Math.sin(cyc * 0.8 + li * 2.1) * 0.11 + side * 0.02;
+          }
         }
         if (e.chargeT > 0 || e.slamT > 0) {
           e.chargeSprite.visible = true;
@@ -3242,13 +3569,13 @@ export class EnemyManager {
         e.dashCd = rand(4.2, 6.0) / Math.max(0.85, e.speedMul);
         this.host.shake(0.5);
         this.effects.impact(
-          this.tmpA.set(e.pos.x - e.dashDirX * 0.6, terrainHeight(e.pos.x, e.pos.z) + 1.2 * e.modelScale, e.pos.z - e.dashDirZ * 0.6),
+          this.tmpA.set(e.pos.x - e.dashDirX * 0.6, walkHeight(e.pos.x, e.pos.z) + 1.2 * e.modelScale, e.pos.z - e.dashDirZ * 0.6),
           e.fxColor,
           true,
         );
       }
       e.hitBaseY = 0;
-      const gyW = terrainHeight(e.pos.x, e.pos.z);
+      const gyW = walkHeight(e.pos.x, e.pos.z);
       e.group.position.set(e.pos.x, gyW, e.pos.z);
 
       // gait + parts: smooth speed blend and gait rate so stride never snaps
@@ -3281,11 +3608,12 @@ export class EnemyManager {
       const bodyBob = Math.abs(Math.sin(e.gait)) * (heavy ? 0.095 : bloater ? 0.06 : shambler ? 0.075 : spitter ? 0.052 : 0.045) * gaitAmt;
       const model = e.scaleRoot;
       const dashCrouch = heavy && e.dashWindT > 0 ? clamp(1 - e.dashWindT / 0.6, 0, 1) : 0;
-      model.position.y = damp(model.position.y, bodyBob - dashCrouch * 0.22, 14, dt);
+      const lurch = Math.pow(Math.abs(Math.sin(e.gait * 0.5 + e.phase * 0.7)), 5) * 0.055 * gaitAmt;
+      model.position.y = damp(model.position.y, bodyBob - dashCrouch * 0.22 + lurch, 14, dt);
       setR(
         model,
         'x',
-        charging
+        (charging
           ? e.slamT > 0
             ? -0.1
             : e.dashWindT > 0
@@ -3295,7 +3623,7 @@ export class EnemyManager {
             ? Math.sin(e.gait * 2 + 0.6) * 0.05 * gaitAmt
             : shambler
               ? 0.08 * gaitAmt
-              : 0,
+              : 0) - e.flash * (heavy ? 0.07 : 0.17),
         12,
       );
       setR(model, 'z', Math.sin(e.gait) * (shambler ? 0.085 : bloater ? 0.115 : spitter ? 0.06 : heavy ? 0.055 : 0.032) * gaitAmt + limpRoll, 12);
@@ -3432,7 +3760,7 @@ export class EnemyManager {
       // head aims at the player; the blind clicker sweeps its head to listen instead
       const head = e.parts.head!;
       let headX =
-        clamp(-Math.atan2(chestY - terrainHeight(e.pos.x, e.pos.z) - (bloater ? 1.68 : 1.95) * e.modelScale, dist), -0.5, 0.5) * 0.7 -
+        clamp(-Math.atan2(chestY - walkHeight(e.pos.x, e.pos.z) - (bloater ? 1.68 : 1.95) * e.modelScale, dist), -0.5, 0.5) * 0.7 -
         (screamer ? e.telegraph * 0.7 : 0) +
         (shambler || bloater ? 0.08 : spitter ? 0.06 : 0) +
         (heavy ? Math.sin(e.gait * 2 + 0.2) * 0.05 * gaitAmt : 0);
@@ -3464,6 +3792,37 @@ export class EnemyManager {
         if (bloater) jawX += Math.sin(e.gait * 2 - 0.4) * 0.06 * gaitAmt;
         if (screamer) jawX += e.telegraph * 0.2 + Math.cos(elapsed * 1.9 + e.phase) * 0.035 * (1 - e.telegraph);
         setR(e.parts.jaw, 'x', jawX, 12);
+      }
+
+      const rig = e.horror;
+      if (rig?.tongue) {
+        rig.tongue.rotation.x = 0.24 + Math.sin(elapsed * 2.4 + e.phase) * 0.26;
+        rig.tongue.rotation.z = Math.sin(elapsed * 1.7 + e.phase) * 0.32;
+      }
+      if (rig?.danglingEye) {
+        rig.danglingEye.rotation.z = Math.sin(elapsed * 2.1 + e.phase) * 0.48;
+        rig.danglingEye.rotation.x = Math.sin(elapsed * 1.3 + e.phase) * 0.22;
+      }
+      if (rig?.hair) {
+        rig.hair.rotation.z = Math.sin(elapsed * 1.2 + e.phase) * 0.07;
+        rig.hair.rotation.x = 0.04 + Math.sin(elapsed * 1.7 + e.phase) * 0.06 + e.telegraph * 0.12;
+      }
+      if (rig?.bellyGlow) {
+        const hurt = 1 - clamp(e.hp / e.maxHp, 0, 1);
+        rig.bellyGlow.scale.setScalar(1 + Math.sin(elapsed * 4.5 + e.phase) * 0.12 + hurt * 0.28);
+      }
+      if (rig?.wings) {
+        for (let wi = 0; wi < rig.wings.length; wi++) {
+          const w = rig.wings[wi]!;
+          const side = wi === 0 ? -1 : 1;
+          w.rotation.z = side * (0.06 + Math.sin(elapsed * 2.2 + e.phase) * 0.09 + e.telegraph * 0.18);
+          w.rotation.x = Math.sin(elapsed * 1.6 + e.phase) * 0.06;
+        }
+      }
+      if (rig?.flare) {
+        const hurt = 1 - clamp(e.hp / e.maxHp, 0, 1);
+        const fs = 0.72 + hurt * 0.55 + Math.sin(elapsed * 5 + e.phase) * 0.05 + (e.enraged ? 0.14 : 0);
+        for (const r of rig.flare) r.scale.setScalar(fs);
       }
 
       // footsteps: brute stomp keeps land()+shake; other kinds get soft per-kind shuffles
@@ -3505,7 +3864,7 @@ export class EnemyManager {
               if (shambler) this.audio.screech();
               else this.audio.zap();
               this.effects.flash(
-                this.tmpA.set(e.pos.x + nx * 1.0, terrainHeight(e.pos.x, e.pos.z) + 1.3 * e.modelScale, e.pos.z + nz * 1.0),
+                this.tmpA.set(e.pos.x + nx * 1.0, walkHeight(e.pos.x, e.pos.z) + 1.3 * e.modelScale, e.pos.z + nz * 1.0),
                 this.flashWarm,
                 1.1,
                 0.12,
@@ -3531,7 +3890,7 @@ export class EnemyManager {
         if (shambler) this.audio.screech();
         else this.audio.zap();
         this.effects.flash(
-          this.tmpA.set(e.pos.x + nx * 1.0, terrainHeight(e.pos.x, e.pos.z) + 1.3 * e.modelScale, e.pos.z + nz * 1.0),
+          this.tmpA.set(e.pos.x + nx * 1.0, walkHeight(e.pos.x, e.pos.z) + 1.3 * e.modelScale, e.pos.z + nz * 1.0),
           heavy ? this.flashBlaze : spitter ? this.flashBlood : this.flashWarm,
           heavy ? 2.2 : spitter ? 1.5 : 1.1,
           0.12,
@@ -3603,7 +3962,7 @@ export class EnemyManager {
               e.telegraph = 0;
               e.slamCd = 3.4;
               e.armKick = 1;
-              const fxFloor = this.tmpA.set(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 0.15, e.pos.z);
+              const fxFloor = this.tmpA.set(e.pos.x, walkHeight(e.pos.x, e.pos.z) + 0.15, e.pos.z);
               this.effects.shockwave(fxFloor, e.fxColor, 9.5);
               this.audio.kill(true);
               this.host.shake(0.85);
@@ -3659,7 +4018,7 @@ export class EnemyManager {
             e.armKick = 1;
             e.shootCd = rand(5.0, 7.0) / Math.max(0.8, speedMul);
             this.hearNoise(e.pos.x, e.pos.z, 28);
-            const gys = terrainHeight(e.pos.x, e.pos.z);
+            const gys = walkHeight(e.pos.x, e.pos.z);
             this.effects.explode(this.tmpA.set(e.pos.x, gys + 1.1 * e.modelScale, e.pos.z), 0.55, this.sporeColor, false);
             this.effects.ring(this.tmpA.set(e.pos.x, gys + 1.0, e.pos.z), e.fxColor, {
               from: 0.4,
@@ -3688,7 +4047,26 @@ export class EnemyManager {
       }
     }
 
-    // lingering bloater spore clouds: visual puffs + damage tick every 0.5s
+    // delayed bloater rupture wind-ups, then lingering spore clouds with damage ticks.
+    for (let i = this.pendingBursts.length - 1; i >= 0; i--) {
+      const b = this.pendingBursts[i]!;
+      b.t -= dt;
+      if (b.t > 0) continue;
+      this.pendingBursts.splice(i, 1);
+      const gy = walkHeight(b.x, b.z);
+      this.effects.explode(this.tmpA.set(b.x, gy + 1.1, b.z), 1.9, this.sporeColor, false);
+      this.effects.shockwave(this.tmpB.set(b.x, gy, b.z), this.sporeColor, 4.5);
+      this.host.shake(0.35);
+      this.sporeZones.push({
+        x: b.x,
+        z: b.z,
+        r: 3.5,
+        life: 6,
+        tick: 0.15,
+        puffT: 0.1,
+        color: this.sporeColor.clone(),
+      });
+    }
     for (let i = this.sporeZones.length - 1; i >= 0; i--) {
       const z = this.sporeZones[i]!;
       z.life -= dt;
@@ -3701,7 +4079,7 @@ export class EnemyManager {
       if (z.puffT <= 0) {
         z.puffT = 0.8;
         this.effects.explode(
-          this.tmpA.set(z.x + rand(-1, 1) * z.r * 0.45, terrainHeight(z.x, z.z) + 0.45 + rand(0, 0.4), z.z + rand(-1, 1) * z.r * 0.45),
+          this.tmpA.set(z.x + rand(-1, 1) * z.r * 0.45, walkHeight(z.x, z.z) + 0.45 + rand(0, 0.4), z.z + rand(-1, 1) * z.r * 0.45),
           0.32,
           z.color,
           false,
@@ -3709,7 +4087,7 @@ export class EnemyManager {
       }
       if (z.tick <= 0) {
         if (Math.hypot(playerFeet.x - z.x, playerFeet.z - z.z) <= z.r && playerFeet.y < 2.2) {
-          this.host.hurtPlayer(3, this.tmpA.set(z.x, terrainHeight(z.x, z.z) + 0.4, z.z));
+          this.host.hurtPlayer(3, this.tmpA.set(z.x, walkHeight(z.x, z.z) + 0.4, z.z));
         }
         z.tick = 0.5;
       }
@@ -3767,7 +4145,7 @@ export class EnemyManager {
       m.z += p.vel.z * dt;
       p.sprite.position.copy(m);
       // floor / building / boundary hit (terrain height at projectile)
-      const mgy = terrainHeight(m.x, m.z);
+      const mgy = walkHeight(m.x, m.z);
       if (m.y <= mgy + 0.1 || pointBlocked(m.x, m.y, m.z)) {
         this.effects.impact(m.y <= mgy + 0.1 ? this.tmpA.set(m.x, mgy + 0.08, m.z) : m, p.fxColor, false);
         p.active = false;
@@ -3779,7 +4157,7 @@ export class EnemyManager {
       const hitR = 0.42 + p.size;
       const dx = m.x - px;
       const dz = m.z - pz;
-      const pgy = terrainHeight(px, pz) + py;
+      const pgy = walkHeight(px, pz) + py;
       if (dx * dx + dz * dz < hitR * hitR && m.y > pgy + 0.05 && m.y < pgy + 1.85) {
         this.host.hurtPlayer(p.damage, m);
         this.effects.impact(m, p.fxColor, true);

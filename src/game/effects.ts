@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainHeight } from './terrain';
+import { walkHeight } from './terrain';
 import { clamp, easeOutCubic, rand, randBell } from './utils';
 
 interface ParticleOpts {
@@ -374,6 +374,34 @@ export class Effects {
     }
   }
 
+  /** Dark ink droplets for yokai death collapses (no HDR normalisation). */
+  inkBurst(pos: THREE.Vector3, count: number, size = 0.1): void {
+    const n = Math.max(1, Math.round(count * this.particleScale));
+    for (let i = 0; i < n; i++) {
+      const dx = randBell();
+      const dy = randBell() + 0.5;
+      const dz = randBell();
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const sp = rand(2.4, 5.6);
+      this.spawnParticle(
+        pos.x + randBell() * 0.15,
+        pos.y + randBell() * 0.15,
+        pos.z + randBell() * 0.15,
+        (dx / len) * sp,
+        (dy / len) * sp + 1.4,
+        (dz / len) * sp,
+        0.022,
+        0.018,
+        0.016,
+        rand(0.5, 0.95),
+        size * rand(0.8, 1.4),
+        size * 0.25,
+        11,
+        2.1,
+      );
+    }
+  }
+
   ring(
     pos: THREE.Vector3,
     color: THREE.Color,
@@ -457,7 +485,7 @@ export class Effects {
     this.burst(pos, PAPER_CREAM, 10 * s, { speed: 12 * s, up: 0.25, life: 0.42, size: 0.1 * s, gravity: 6, drag: 3.2 });
     this.ring(pos, color, { from: 0.4 * s, to: 4.6 * s, life: heavy ? 0.6 : 0.42, strength: 1.25 });
     if (heavy) {
-      const floorPos = this.tmpB.set(pos.x, terrainHeight(pos.x, pos.z) + 0.1, pos.z);
+      const floorPos = this.tmpB.set(pos.x, walkHeight(pos.x, pos.z) + 0.1, pos.z);
       this.ring(floorPos, color, { from: 0.6, to: 11, life: 0.8, strength: 1.2 });
       this.ring(floorPos, INK_GOLD, { from: 0.3, to: 6.5, life: 0.55, strength: 1.0 });
       this.burst(pos, color, 30, { speed: 13, up: 0.55, life: 1.2, size: 0.2, gravity: 9, drag: 1.7, radius: 0.6 });
@@ -466,7 +494,7 @@ export class Effects {
 
   /** Boss ground slam shockwave on the deck. */
   shockwave(pos: THREE.Vector3, color: THREE.Color, to = 8.5): void {
-    const gy = terrainHeight(pos.x, pos.z);
+    const gy = walkHeight(pos.x, pos.z);
     const floorPos = this.tmpB.set(pos.x, gy + 0.1, pos.z);
     this.ring(floorPos, color, { from: 0.5, to, life: 0.55, strength: 1.35 });
     this.ring(floorPos, INK_GOLD, { from: 0.3, to: to * 0.6, life: 0.4, strength: 1.0 });

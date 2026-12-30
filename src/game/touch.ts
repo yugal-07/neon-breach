@@ -19,7 +19,7 @@ export interface TouchHandlers {
 }
 
 const isTouchPointer = (e: PointerEvent): boolean => e.pointerType === 'touch' || e.pointerType === 'pen';
-const isWeaponId = (v: string | null): v is WeaponId => v === 'pulse' || v === 'breacher' || v === 'rail';
+const isWeaponId = (v: string | null): v is WeaponId => v === 'pulse' || v === 'breacher' || v === 'rail' || v === 'wakizashi';
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 
 function capture(el: Element | null, pointerId: number): void {
@@ -74,6 +74,7 @@ export class TouchControls {
   private stickRadius = 0;
   private aimPointerId: number | null = null;
   private aimLatched = false;
+  private melee = false;
 
   // Latched visuals and DOM write caches.
   private lastKnob = '';
@@ -163,10 +164,20 @@ export class TouchControls {
     });
   }
 
+  /** Visually disable aim and reload while the wakizashi is equipped. */
+  setMelee(melee: boolean): void {
+    if (this.melee === melee) return;
+    this.melee = melee;
+    this.aimBtn?.classList.toggle('disabled', melee);
+    this.reloadBtn?.classList.toggle('disabled', melee);
+    this.aimBtn?.setAttribute('aria-disabled', melee ? 'true' : 'false');
+    this.reloadBtn?.setAttribute('aria-disabled', melee ? 'true' : 'false');
+  }
+
   setWeaponAmmo(id: WeaponId, ammo: number, mag: number, reloading: boolean): void {
     const slot = this.weaponSlots.get(id);
     if (!slot) return;
-    const key = reloading ? 'RLD' : `${ammo}/${mag}`;
+    const key = reloading ? 'RLD' : ammo < 0 ? '∞' : `${ammo}/${mag}`;
     if (slot.ammoKey !== key) {
       slot.ammoKey = key;
       if (slot.ammoEl) slot.ammoEl.textContent = key;
@@ -309,7 +320,7 @@ export class TouchControls {
       (e) => {
         if (!isTouchPointer(e)) return;
         this.handlers.onTouchActivity();
-        if (!this.enabled) return;
+        if (!this.enabled || this.melee) return;
         e.preventDefault();
         e.stopPropagation();
         if (this.aimPointerId !== null) return;
@@ -336,7 +347,7 @@ export class TouchControls {
         (e) => {
           if (!isTouchPointer(e)) return;
           this.handlers.onTouchActivity();
-          if (!this.enabled) return;
+          if (!this.enabled || (this.melee && action === 'reload')) return;
           if (requireShow && !btn.classList.contains('show')) return;
           e.preventDefault();
           e.stopPropagation();

@@ -37,6 +37,14 @@ test('phone high overlay uses ldr/no msaa/512 shadows/cheap sky', () => {
   assert.equal(high.skyDetail, 'cheap');
 });
 
+test('phone ultra overlay uses ldr without msaa to avoid HDR render targets', () => {
+  const ultra = effectiveQuality('ultra', true);
+  assert.equal(ultra.post, 'ldr');
+  assert.equal(ultra.msaa, 0);
+  assert.equal(ultra.shadow, 1024);
+  assert.equal(ultra.enemyShadows, true);
+});
+
 test('merging overlays does not mutate base profile tables', () => {
   const qualityBefore = JSON.parse(JSON.stringify(QUALITY));
   const overlayBefore = JSON.parse(JSON.stringify(MOBILE_QUALITY_OVERLAY));

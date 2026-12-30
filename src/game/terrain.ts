@@ -28,6 +28,27 @@ export interface TerrainBiome {
   field: number;
 }
 
+/**
+ * Vermilion Bridge deck footprint and gentle arch profile.
+ * Shared by the landmark mesh (landmarks.ts) and walkHeight so both stay aligned.
+ */
+export const BRIDGE = {
+  x: -17,
+  z: 25,
+  spanX: 4.2,
+  spanZ: 5.6,
+  /** Deck top height where the span meets the stone abutments. */
+  endY: 0.4,
+  /** Deck top height at the arch crown. */
+  crownY: 1.0,
+  /** Deck slab thickness (slab centre sits half of this below the top). */
+  thickness: 0.14,
+  /** Outer face of the stone abutment cap beyond each span end. */
+  abutmentReach: 0.7,
+  /** Length of the ground approach ramp beyond each abutment. */
+  approach: 1.4,
+} as const;
+
 export interface HillMound {
   x: number;
   z: number;
@@ -307,6 +328,32 @@ export function terrainHeight(x: number, z: number): number {
   }
 
   return h;
+}
+
+/** Rendered bridge deck top height at world z (clamped to the span ends). */
+export function bridgeDeckTop(z: number): number {
+  const t = clamp01((z - (BRIDGE.z - BRIDGE.spanZ / 2)) / BRIDGE.spanZ);
+  return BRIDGE.endY + (BRIDGE.crownY - BRIDGE.endY) * Math.sin(Math.PI * t);
+}
+
+/**
+ * Walkable ground height in metres: terrain everywhere except over the Vermilion
+ * Bridge, where it follows the rendered deck top and ramps smoothly up/down the
+ * abutment approaches. Pure deterministic math (no THREE).
+ */
+export function walkHeight(x: number, z: number): number {
+  const dx = Math.abs(x - BRIDGE.x);
+  const dz = Math.abs(z - BRIDGE.z);
+  const halfSpan = BRIDGE.spanZ / 2;
+  const abutmentOuter = halfSpan + BRIDGE.abutmentReach;
+  const outer = abutmentOuter + BRIDGE.approach;
+  if (dx > BRIDGE.spanX / 2 || dz >= outer) return terrainHeight(x, z);
+  if (dz <= halfSpan) return bridgeDeckTop(z);
+  if (dz <= abutmentOuter) return BRIDGE.endY;
+  const t = (outer - dz) / BRIDGE.approach;
+  const s = t * t * (3 - 2 * t);
+  const base = terrainHeight(x, z);
+  return base + (BRIDGE.endY - base) * s;
 }
 
 function gradient(x: number, z: number, eps: number): [number, number] {

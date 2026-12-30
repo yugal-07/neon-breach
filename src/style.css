@@ -773,6 +773,18 @@ body[data-state='paused'] #hud {
   opacity: 1;
   animation: spin 0.95s linear infinite;
 }
+/* wakizashi: simple dot only — no ticks, hitmarker or reload ring */
+.crosshair.melee .ch-t,
+.crosshair.melee .ch-r,
+.crosshair.melee .ch-b,
+.crosshair.melee .ch-l,
+.crosshair.melee .ch-hit,
+.crosshair.melee .ch-reload {
+  display: none;
+}
+.crosshair.melee .ch-dot {
+  opacity: 1;
+}
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -977,6 +989,17 @@ body[data-state='paused'] #hud {
   font-family: var(--font-mono);
   font-size: 16px;
   color: var(--muted);
+}
+.ammo-mag-ref {
+  display: none;
+}
+.ammo.melee .ammo-slash,
+.ammo.melee #ammo-reserve,
+.ammo.melee .ammo-pips {
+  display: none;
+}
+.ammo.melee #ammo-current {
+  color: var(--ink);
 }
 .ammo-pips {
   display: flex;
@@ -1218,9 +1241,16 @@ kbd {
   font-weight: 400;
 }
 .upgrade-chip {
-  bottom: 216px;
+  bottom: 222px;
   border-color: var(--green);
   color: var(--ink);
+  padding: 11px 22px;
+  font-size: 16px;
+  gap: 12px;
+}
+.upgrade-chip i {
+  width: 12px;
+  height: 12px;
 }
 .upgrade-chip i {
   background: var(--green);
@@ -2077,6 +2107,17 @@ input[type='range']::-moz-range-thumb {
   visibility: hidden;
   pointer-events: none;
 }
+.boot.retry {
+  cursor: pointer;
+}
+.boot.retry .boot-mark {
+  display: none;
+}
+.boot.retry #boot-label {
+  max-width: 80vw;
+  text-align: center;
+  line-height: 1.8;
+}
 .boot-mark {
   width: 18px;
   height: 18px;
@@ -2488,7 +2529,7 @@ body.touch .upgrade-hint {
 }
 body.touch .upgrade-hint::after {
   content: 'TAP';
-  font-size: 8px;
+  font-size: 12px;
   letter-spacing: 0.08em;
 }
 body.touch .notice {
@@ -4174,6 +4215,11 @@ body.touch[data-state='playing'] .touch-ui {
   background: rgba(47, 133, 133, 0.78);
   border-color: #7fe8e0;
 }
+#touch-ui .touch-aim.disabled,
+#touch-ui .touch-reload.disabled {
+  opacity: 0.28;
+  filter: grayscale(0.6);
+}
 #touch-ui .touch-reload {
   right: calc(22px + env(safe-area-inset-right));
   bottom: calc(26px + 88px * var(--btn-scale, 1) + env(safe-area-inset-bottom));
@@ -4368,6 +4414,8 @@ body.touch .buff-chip {
 body.touch .upgrade-chip {
   left: calc(178px + env(safe-area-inset-left));
   top: calc(124px + env(safe-area-inset-top));
+  padding: 8px 14px;
+  font-size: 12px;
   pointer-events: none;
 }
 body.touch .upgrade-chip.show {
@@ -4592,8 +4640,8 @@ body.touch .desktop-strip {
   color: #07100a;
 }
 
-/* narrow landscape phones: weapon slots move to the top center so they clear the thumb cluster */
-@media (orientation: landscape) and (max-width: 820px) {
+/* landscape phones/tablets: weapon slots move to the top center so four slots clear the thumb cluster at every button scale */
+@media (orientation: landscape) and (max-width: 960px) {
   .touch-weapons {
     top: calc(6px + env(safe-area-inset-top));
     bottom: auto;
@@ -4665,9 +4713,15 @@ body.touch .desktop-strip {
     left: calc(50% - 24px);
   }
   #touch-ui .touch-weapon {
-    width: 64px;
-    padding: 4px;
-    font-size: 7.5px;
+    width: 54px;
+    padding: 4px 3px;
+    font-size: 7px;
+  }
+  #touch-ui .touch-weapon .tw-mode {
+    display: none;
+  }
+  #touch-ui .touch-weapon .tw-ammo {
+    font-size: 0.95em;
   }
   body.touch #score {
     font-size: 24px;

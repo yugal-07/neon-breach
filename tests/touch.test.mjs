@@ -34,7 +34,7 @@ function createHarness() {
   els['touch-stick-zone'].appendChild(els['touch-stick']);
 
   const weapons = {};
-  for (const id of ['pulse', 'breacher', 'rail']) {
+  for (const id of ['pulse', 'breacher', 'rail', 'wakizashi']) {
     const btn = doc.createElement('button');
     btn.classList.add('touch-weapon');
     btn.setAttribute('data-weapon', id);
@@ -292,6 +292,40 @@ test('weapon slots: selection, active/aria, ammo/reload text, cooldown CSS vars'
   assert.ok(!els['touch-dash'].classList.contains('cooling'));
   assert.equal(els['touch-reload'].style.getPropertyValue('--cd'), '1');
   assert.ok(!els['touch-reload'].classList.contains('reloading'));
+});
+
+test('fourth weapon slot selects wakizashi and melee disables aim/reload', () => {
+  const h = createHarness();
+  const { controls, weapons, els } = h;
+  controls.setEnabled(true);
+
+  h.down(weapons.wakizashi.btn, 21);
+  h.up(21);
+  assert.deepEqual(h.log.weapons, ['wakizashi']);
+
+  controls.setWeaponActive('wakizashi');
+  assert.ok(weapons.wakizashi.btn.classList.contains('active'));
+  assert.equal(weapons.wakizashi.btn.getAttribute('aria-pressed'), 'true');
+  assert.equal(weapons.pulse.btn.getAttribute('aria-pressed'), 'false');
+
+  controls.setWeaponAmmo('wakizashi', -1, 0, false);
+  assert.equal(weapons.wakizashi.ammo.textContent, '∞');
+
+  controls.setMelee(true);
+  assert.ok(els['touch-reload'].classList.contains('disabled'));
+  assert.ok(els['touch-aim'].classList.contains('disabled'));
+  assert.equal(els['touch-reload'].getAttribute('aria-disabled'), 'true');
+  assert.equal(els['touch-aim'].getAttribute('aria-disabled'), 'true');
+
+  // Disabled buttons are inert on touch.
+  const beforeTaps = h.log.taps.length;
+  h.down(els['touch-reload'], 22, 10, 10);
+  h.up(22);
+  assert.equal(h.log.taps.length, beforeTaps);
+
+  controls.setMelee(false);
+  assert.ok(!els['touch-reload'].classList.contains('disabled'));
+  assert.ok(!els['touch-aim'].classList.contains('disabled'));
 });
 
 test('onTouchActivity fires while disabled; re-enabling synchronously promotes the same pointerdown', () => {

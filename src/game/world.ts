@@ -37,7 +37,7 @@ import {
   createTerrainTextures,
   setTextureTier,
 } from './textures';
-import { clamp, makeRng, TAU } from './utils';
+import { clamp, makeRng, TAU, yieldToMain } from './utils';
 
 export interface World {
   update(dt: number, elapsed: number, playerPos: THREE.Vector3, pulse: number): void;
@@ -55,12 +55,6 @@ export interface WorldOptions {
   onStage?: (label: string) => void;
 }
 
-/** Yields to the event loop without rAF so boot also completes in background tabs. */
-const yieldToMain = (): Promise<void> => {
-  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (scheduler && typeof scheduler.yield === 'function') return scheduler.yield();
-  return new Promise<void>((resolve) => setTimeout(resolve, 0));
-};
 
 type RGB = [number, number, number];
 /** Pigment palette in linear RGB, taken from the Ink Night swatches (sRGB hex -> linear). */
@@ -1270,49 +1264,9 @@ export async function createWorld(
     scene.add(new THREE.Mesh(mergedPeds, pedestalMat));
   }
 
-  // ------------------------------------------------------------------ environment map (night)
-  await nextStage('BAKING THE NIGHT');
-  // Only mesh standard/lambert/phong materials sample scene.environment; the world uses
-  // toon, basic and custom shaders, so the PMREM render is a no-op visually and skipped on phone.
-  if (textureTier !== 'phone') {
-    const envScene = new THREE.Scene();
-    const envSky = new THREE.Mesh(
-      new THREE.SphereGeometry(40, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0x18243f, side: THREE.BackSide }),
-    );
-    envScene.add(envSky);
-    const panel = (hex: string, x: number, y: number, z: number, w: number, h: number, gain = 1) => {
-      const mat = new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide });
-      if (gain !== 1) mat.color.multiplyScalar(gain);
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-      m.position.set(x, y, z);
-      m.lookAt(0, 0, 0);
-      envScene.add(m);
-    };
-    // Pale moon high over an indigo dome, warm lanterns low on both sides, vermilion/gold accents.
-    panel('#dfe7fa', -10, 15, -14, 11, 11, 1.6);
-    panel('#c7d4f0', -6, 8, -10, 8, 5, 1.1);
-    panel('#3d557f', 2, 12, 12, 12, 4);
-    panel('#ffb45e', 12, 4, 8, 5, 9, 1.5);
-    panel('#ff9a44', -11, 3, 10, 5, 7, 1.4);
-    panel('#c8402a', 12, 6, -5, 4, 8);
-    panel('#c8963e', -12, 4, -2, 6, 5, 1.2);
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(envScene, 0.035).texture;
-    scene.environment = envTex;
-    scene.environmentIntensity = 0.45;
-    disposables.push(envTex);
-    pmrem.dispose();
-    envSky.geometry.dispose();
-    envSky.material.dispose();
-    envScene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) {
-        m.geometry.dispose();
-        (m.material as THREE.Material).dispose();
-      }
-    });
-  }
+  // No environment map is baked: every world/weapon material is toon, basic or a custom shader,
+  // and only standard/lambert/phong materials sample scene.environment. Skipping the PMREM pass
+  // removes a full render-target bake from boot with zero visual change.
 
   // ------------------------------------------------------------------ runtime
   const tmpColor = new THREE.Color();

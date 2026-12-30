@@ -4,6 +4,13 @@ import { Game } from './game/game';
 const canvas = document.getElementById('game') as HTMLCanvasElement | null;
 const bootLabel = document.getElementById('boot-label');
 
+interface BootUi {
+  finish(): void;
+  retry(message: string): void;
+}
+
+const bootUi = (window as unknown as { __neonBoot?: BootUi }).__neonBoot;
+
 const yieldToBrowser = (): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, 0));
 
 async function loadFonts(): Promise<void> {
@@ -48,9 +55,11 @@ async function boot(): Promise<void> {
     const game = new Game(canvas);
     await game.init(step);
     (window as unknown as { __NEON_BREACH__?: Game }).__NEON_BREACH__ = game;
+    bootUi?.finish();
   } catch (err) {
     console.error('[neon-breach] boot failed', err);
-    step('WEBGL UNAVAILABLE — TRY ANOTHER BROWSER');
+    if (bootUi) bootUi.retry('WEBGL UNAVAILABLE — TAP TO RETRY');
+    else step('WEBGL UNAVAILABLE — TRY ANOTHER BROWSER');
   }
 }
 

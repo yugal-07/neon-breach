@@ -79,3 +79,30 @@ export function setColorHDR(target: THREE.Color, r: number, g: number, b: number
 }
 
 export const col = (hex: number | string): THREE.Color => new THREE.Color(hex);
+
+/**
+ * Yield one boot step to the browser. `scheduler.yield` can be throttled or stalled in hidden
+ * tabs, so a short timer always releases the boot loop even when the scheduler does not answer.
+ */
+export function yieldToMain(): Promise<void> {
+  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (scheduler && typeof scheduler.yield === 'function') {
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) clearTimeout(timer);
+        resolve();
+      };
+      timer = setTimeout(done, 50);
+      try {
+        Promise.resolve(scheduler.yield!()).then(done, done);
+      } catch {
+        done();
+      }
+    });
+  }
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+}

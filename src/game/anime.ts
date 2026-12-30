@@ -118,6 +118,7 @@ export class AnimePass {
   private post: PostMode = 'hdr';
   private msaa = 0;
   private bloom = 0;
+  private requestedBloom = 0;
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer;
@@ -200,8 +201,56 @@ export class AnimePass {
     this.bloomB = null;
   }
 
+  /** Drop target handles after a context loss; the GPU objects died with the old context. */
+  invalidate(): void {
+    this.rt = null;
+    this.bloomA = null;
+    this.bloomB = null;
+  }
+
+  private syncPostUniforms(): void {
+    this.bloom = this.post === 'direct' ? 0 : Math.max(0, this.requestedBloom);
+    this.uBloom.value = this.bloom;
+    this.extractMat.uniforms.uThreshold!.value = this.post === 'ldr' ? LDR_BLOOM_THRESHOLD : HDR_BLOOM_THRESHOLD;
+  }
+
+  /** Check whether the renderer can create the half-float colour buffer HDR needs. */
+  private hdrSupported(): boolean {
+    try {
+      const ext = this.renderer.extensions;
+      return ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float');
+    } catch {
+      return false;
+    }
+  }
+
+  /** Bind a fresh target once and verify the driver really made a complete framebuffer. */
+  private targetComplete(target: THREE.WebGLRenderTarget): boolean {
+    const gl = this.renderer.getContext();
+    this.renderer.setRenderTarget(target);
+    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    this.renderer.setRenderTarget(null);
+    return complete;
+  }
+
   private ensureTargets(): void {
-    if (!this.rt) this.rt = this.createSceneTarget(this.width, this.height);
+    if (!this.rt) {
+      // Fall back one step at a time: HDR -> LDR -> LDR without MSAA -> direct canvas.
+      for (let attempt = 0; attempt < 4; attempt++) {
+        this.rt = this.createSceneTarget(this.width, this.height);
+        if (this.targetComplete(this.rt)) break;
+        this.disposeTargets();
+        if (this.post === 'hdr') this.post = 'ldr';
+        else if (this.msaa > 0) this.msaa = 0;
+        else {
+          this.post = 'direct';
+          this.syncPostUniforms();
+          return;
+        }
+        this.syncPostUniforms();
+      }
+      if (!this.rt) return;
+    }
     if (!this.bloomA) {
       this.bloomA = this.createBloomTarget(this.bloomW, this.bloomH);
       this.bloomB = this.createBloomTarget(this.bloomW, this.bloomH);
@@ -212,15 +261,17 @@ export class AnimePass {
   }
 
   setQuality(q: QualitySettings): void {
-    const post: PostMode = q.post === 'ldr' ? 'ldr' : q.post === 'direct' ? 'direct' : 'hdr';
+    let post: PostMode = q.post === 'ldr' ? 'ldr' : q.post === 'direct' ? 'direct' : 'hdr';
+    // Phones and older drivers may expose no renderable float buffer; stay on LDR instead of
+    // rendering into an incomplete framebuffer (which shows as a dark or blank world).
+    if (post === 'hdr' && !this.hdrSupported()) post = 'ldr';
     const maxSamples = this.renderer.capabilities.maxSamples || 0;
     const samples = post !== 'direct' && q.msaa > 0 && maxSamples > 0 ? Math.min(Math.floor(q.msaa), maxSamples) : 0;
     const changed = post !== this.post || samples !== this.msaa;
     this.post = post;
     this.msaa = samples;
-    this.bloom = post === 'direct' ? 0 : Math.max(0, q.bloom);
-    this.uBloom.value = this.bloom;
-    this.extractMat.uniforms.uThreshold!.value = post === 'ldr' ? LDR_BLOOM_THRESHOLD : HDR_BLOOM_THRESHOLD;
+    this.requestedBloom = Math.max(0, q.bloom);
+    this.syncPostUniforms();
     if (changed) this.disposeTargets();
   }
 
@@ -259,17 +310,24 @@ export class AnimePass {
     const vpH = bufH > 0 ? Math.max(1, Math.round(bufH / pr)) : 0;
 
     // TURBO phone path: straight to the canvas, no offscreen targets or post passes.
-    if (this.post === 'direct') {
+    const renderDirect = (): void => {
       renderer.setRenderTarget(null);
       if (vpW > 0 && vpH > 0) renderer.setViewport(0, 0, vpW, vpH);
       renderer.render(scene, camera);
+    };
+    if (this.post === 'direct') {
+      renderDirect();
       return;
     }
 
     this.ensureTargets();
-    const rt = this.rt!;
-    const bloomA = this.bloomA!;
-    const bloomB = this.bloomB!;
+    if (!this.rt || !this.bloomA || !this.bloomB) {
+      renderDirect();
+      return;
+    }
+    const rt = this.rt;
+    const bloomA = this.bloomA;
+    const bloomB = this.bloomB;
     this.uDread.value = Math.max(0, Math.min(1, dread));
     // Scene renders into an offscreen target, so three's own tonemapping is skipped;
     // drive the shader's exposure from the same renderer setting.

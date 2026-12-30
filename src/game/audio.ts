@@ -538,6 +538,32 @@ export class AudioEngine {
     this.pluck(130, 0, 0.12, 0.12, 0.8);
   }
 
+  /** Wakizashi swing: fast papery whoosh with a thin steel ring. */
+  bladeSwing(): void {
+    if (!this.ctx) return;
+    this.noise(0.16, 0.26, 'bandpass', 2100, 0.9, 0, 0.012);
+    this.noise(0.09, 0.13, 'highpass', 4200, 0.8, 0.01);
+    this.tone('triangle', 520, 240, 0.12, 0.08, 0, 0.012);
+  }
+
+  /** Blade impact: wet cut with a bright ring on headshots. */
+  bladeHit(crit: boolean): void {
+    if (!this.ctx) return;
+    this.noise(0.1, 0.3, 'bandpass', crit ? 2800 : 1900, 1.4, 0, 0.002);
+    this.noise(0.16, 0.2, 'lowpass', 700, 0.7, 0, 0.004);
+    this.tone('sine', crit ? 190 : 150, 62, 0.13, 0.22, 0, 0.003);
+    if (crit) this.chime(1560, 0, 0.09, 0.3);
+    else this.pluck(210, 0, 0.1, 0.1, 1.2);
+  }
+
+  /** Short two-note clink when reserve ammo is collected. */
+  pickupAmmo(): void {
+    if (!this.ctx) return;
+    this.pluck(330, 0, 0.07, 0.22, 1.5);
+    this.tone('triangle', 740, 980, 0.08, 0.1, 0.03, 0.004);
+    this.noise(0.06, 0.08, 'bandpass', 2600, 2.0, 0.01);
+  }
+
   screech(): void {
     if (!this.ctx) return;
     // Lantern yokai rattle: papery flutter and a hollow squeak.
