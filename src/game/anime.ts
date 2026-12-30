@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import type { QualitySettings } from './constants';
+import type { PostMode, QualitySettings } from './constants';
+
+/** Bloom extract threshold: HDR keeps the 1.0 linear luma gate; LDR clips at 1.0 so gate lower. */
+const HDR_BLOOM_THRESHOLD = 1.0;
+const LDR_BLOOM_THRESHOLD = 0.75;
 
 const QUAD_VERT = /* glsl */ `
   varying vec2 vUv;
@@ -9,17 +13,18 @@ const QUAD_VERT = /* glsl */ `
   }
 `;
 
-/** Half-res bright extract in linear HDR: threshold 1.0 luma, fireflies clamped to 8. */
+/** Half-res bright extract (HDR threshold 1.0, LDR threshold ~0.75): fireflies clamped to 8. */
 const BLOOM_EXTRACT_FRAG = /* glsl */ `
   uniform sampler2D tColor;
+  uniform float uThreshold;
   varying vec2 vUv;
 
   void main() {
     vec3 c = clamp(texture2D(tColor, vUv).rgb, 0.0, 8.0);
     float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
     vec3 outc = vec3(0.0);
-    if (luma > 1.0) {
-      outc = c * ((luma - 1.0) / luma);
+    if (luma > uThreshold) {
+      outc = c * ((luma - uThreshold) / luma);
     }
     gl_FragColor = vec4(outc, 1.0);
   }
@@ -92,9 +97,10 @@ const ANIME_FRAG = /* glsl */ `
 
 export class AnimePass {
   private readonly renderer: THREE.WebGLRenderer;
-  private rt: THREE.WebGLRenderTarget;
-  private readonly bloomA: THREE.WebGLRenderTarget;
-  private readonly bloomB: THREE.WebGLRenderTarget;
+  // Targets are allocated lazily: direct mode renders to the canvas without any offscreen target.
+  private rt: THREE.WebGLRenderTarget | null = null;
+  private bloomA: THREE.WebGLRenderTarget | null = null;
+  private bloomB: THREE.WebGLRenderTarget | null = null;
   private readonly extractMat: THREE.ShaderMaterial;
   private readonly blurMat: THREE.ShaderMaterial;
   private readonly finalMat: THREE.ShaderMaterial;
@@ -109,19 +115,18 @@ export class AnimePass {
   private height = 1;
   private bloomW = 1;
   private bloomH = 1;
+  private post: PostMode = 'hdr';
   private msaa = 0;
   private bloom = 0;
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer;
-    this.rt = this.createSceneTarget(1, 1);
-    this.bloomA = this.createBloomTarget(1, 1);
-    this.bloomB = this.createBloomTarget(1, 1);
 
     this.extractMat = new THREE.ShaderMaterial({
       name: 'BloomExtractPass',
       uniforms: {
-        tColor: { value: this.rt.texture },
+        tColor: { value: null },
+        uThreshold: { value: HDR_BLOOM_THRESHOLD },
       },
       vertexShader: QUAD_VERT,
       fragmentShader: BLOOM_EXTRACT_FRAG,
@@ -132,7 +137,7 @@ export class AnimePass {
     this.blurMat = new THREE.ShaderMaterial({
       name: 'BloomBlurPass',
       uniforms: {
-        tInput: { value: this.bloomA.texture },
+        tInput: { value: null },
         uStep: this.uStep,
       },
       vertexShader: QUAD_VERT,
@@ -144,8 +149,8 @@ export class AnimePass {
     this.finalMat = new THREE.ShaderMaterial({
       name: 'CleanDisplayPass',
       uniforms: {
-        tColor: { value: this.rt.texture },
-        tBloom: { value: this.bloomA.texture },
+        tColor: { value: null },
+        tBloom: { value: null },
         uExposure: this.uExposure,
         uDread: this.uDread,
         uBloom: this.uBloom,
@@ -163,7 +168,7 @@ export class AnimePass {
 
   private createSceneTarget(width: number, height: number): THREE.WebGLRenderTarget {
     const rt = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
+      type: this.post === 'ldr' ? THREE.UnsignedByteType : THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
@@ -176,7 +181,7 @@ export class AnimePass {
 
   private createBloomTarget(width: number, height: number): THREE.WebGLRenderTarget {
     const rt = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
+      type: this.post === 'ldr' ? THREE.UnsignedByteType : THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
@@ -186,18 +191,37 @@ export class AnimePass {
     return rt;
   }
 
-  setQuality(q: QualitySettings): void {
-    const maxSamples = this.renderer.capabilities.maxSamples || 0;
-    const samples = q.msaa > 0 && maxSamples > 0 ? Math.min(q.msaa, maxSamples) : 0;
-    if (samples !== this.msaa) {
-      this.msaa = samples;
-      this.rt.dispose();
-      this.rt = this.createSceneTarget(this.width, this.height);
-      this.extractMat.uniforms.tColor!.value = this.rt.texture;
-      this.finalMat.uniforms.tColor!.value = this.rt.texture;
+  private disposeTargets(): void {
+    this.rt?.dispose();
+    this.bloomA?.dispose();
+    this.bloomB?.dispose();
+    this.rt = null;
+    this.bloomA = null;
+    this.bloomB = null;
+  }
+
+  private ensureTargets(): void {
+    if (!this.rt) this.rt = this.createSceneTarget(this.width, this.height);
+    if (!this.bloomA) {
+      this.bloomA = this.createBloomTarget(this.bloomW, this.bloomH);
+      this.bloomB = this.createBloomTarget(this.bloomW, this.bloomH);
     }
-    this.bloom = Math.max(0, q.bloom);
+    this.extractMat.uniforms.tColor!.value = this.rt.texture;
+    this.finalMat.uniforms.tColor!.value = this.rt.texture;
+    this.finalMat.uniforms.tBloom!.value = this.bloomA.texture;
+  }
+
+  setQuality(q: QualitySettings): void {
+    const post: PostMode = q.post === 'ldr' ? 'ldr' : q.post === 'direct' ? 'direct' : 'hdr';
+    const maxSamples = this.renderer.capabilities.maxSamples || 0;
+    const samples = post !== 'direct' && q.msaa > 0 && maxSamples > 0 ? Math.min(Math.floor(q.msaa), maxSamples) : 0;
+    const changed = post !== this.post || samples !== this.msaa;
+    this.post = post;
+    this.msaa = samples;
+    this.bloom = post === 'direct' ? 0 : Math.max(0, q.bloom);
     this.uBloom.value = this.bloom;
+    this.extractMat.uniforms.uThreshold!.value = post === 'ldr' ? LDR_BLOOM_THRESHOLD : HDR_BLOOM_THRESHOLD;
+    if (changed) this.disposeTargets();
   }
 
   setSize(width: number, height: number): void {
@@ -206,13 +230,13 @@ export class AnimePass {
     if (w === this.width && h === this.height) return;
     this.width = w;
     this.height = h;
-    this.rt.setSize(w, h);
+    this.rt?.setSize(w, h);
     const bw = Math.max(1, Math.floor(w / 2));
     const bh = Math.max(1, Math.floor(h / 2));
     this.bloomW = bw;
     this.bloomH = bh;
-    this.bloomA.setSize(bw, bh);
-    this.bloomB.setSize(bw, bh);
+    this.bloomA?.setSize(bw, bh);
+    this.bloomB?.setSize(bw, bh);
   }
 
   private drawQuad(material: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget): void {
@@ -225,53 +249,63 @@ export class AnimePass {
     const renderer = this.renderer;
     const gl = renderer.getContext();
     if (!gl || gl.isContextLost()) return;
+
+    // Embedded/zoomed browsers can allocate a smaller backbuffer than canvas.width, so the
+    // canvas viewport always follows the real drawing-buffer size.
+    const bufW = gl.drawingBufferWidth || this.width;
+    const bufH = gl.drawingBufferHeight || this.height;
+    const pr = renderer.getPixelRatio();
+    const vpW = bufW > 0 ? Math.max(1, Math.round(bufW / pr)) : 0;
+    const vpH = bufH > 0 ? Math.max(1, Math.round(bufH / pr)) : 0;
+
+    // TURBO phone path: straight to the canvas, no offscreen targets or post passes.
+    if (this.post === 'direct') {
+      renderer.setRenderTarget(null);
+      if (vpW > 0 && vpH > 0) renderer.setViewport(0, 0, vpW, vpH);
+      renderer.render(scene, camera);
+      return;
+    }
+
+    this.ensureTargets();
+    const rt = this.rt!;
+    const bloomA = this.bloomA!;
+    const bloomB = this.bloomB!;
     this.uDread.value = Math.max(0, Math.min(1, dread));
-    // Scene renders into an HDR target, so three's own tonemapping is skipped;
+    // Scene renders into an offscreen target, so three's own tonemapping is skipped;
     // drive the shader's exposure from the same renderer setting.
     this.uExposure.value = renderer.toneMappingExposure;
 
-    // Embedded/zoomed browsers can allocate a smaller backbuffer than canvas.width,
-    // so the scene renders at full target resolution and the final quad uses the
-    // real drawing-buffer viewport to avoid clipping.
-    const bufW = gl.drawingBufferWidth || this.width;
-    const bufH = gl.drawingBufferHeight || this.height;
-
-    renderer.setRenderTarget(this.rt);
+    renderer.setRenderTarget(rt);
     renderer.clear();
     renderer.render(scene, camera);
 
     if (this.bloom > 0) {
-      this.extractMat.uniforms.tColor!.value = this.rt.texture;
-      this.drawQuad(this.extractMat, this.bloomA);
+      this.extractMat.uniforms.tColor!.value = rt.texture;
+      this.drawQuad(this.extractMat, bloomA);
 
-      this.blurMat.uniforms.tInput!.value = this.bloomA.texture;
+      this.blurMat.uniforms.tInput!.value = bloomA.texture;
       this.uStep.value.set(1.0 / this.bloomW, 0);
-      this.drawQuad(this.blurMat, this.bloomB);
-      this.blurMat.uniforms.tInput!.value = this.bloomB.texture;
+      this.drawQuad(this.blurMat, bloomB);
+      this.blurMat.uniforms.tInput!.value = bloomB.texture;
       this.uStep.value.set(0, 1.0 / this.bloomH);
-      this.drawQuad(this.blurMat, this.bloomA);
+      this.drawQuad(this.blurMat, bloomA);
 
-      this.blurMat.uniforms.tInput!.value = this.bloomA.texture;
+      this.blurMat.uniforms.tInput!.value = bloomA.texture;
       this.uStep.value.set(2.0 / this.bloomW, 0);
-      this.drawQuad(this.blurMat, this.bloomB);
-      this.blurMat.uniforms.tInput!.value = this.bloomB.texture;
+      this.drawQuad(this.blurMat, bloomB);
+      this.blurMat.uniforms.tInput!.value = bloomB.texture;
       this.uStep.value.set(0, 2.0 / this.bloomH);
-      this.drawQuad(this.blurMat, this.bloomA);
+      this.drawQuad(this.blurMat, bloomA);
     }
 
     this.quad.material = this.finalMat;
     renderer.setRenderTarget(null);
-    const pr = renderer.getPixelRatio();
-    if (bufW > 0 && bufH > 0) {
-      renderer.setViewport(0, 0, Math.max(1, Math.round(bufW / pr)), Math.max(1, Math.round(bufH / pr)));
-    }
+    if (vpW > 0 && vpH > 0) renderer.setViewport(0, 0, vpW, vpH);
     renderer.render(this.quadScene, this.quadCam);
   }
 
   dispose(): void {
-    this.rt.dispose();
-    this.bloomA.dispose();
-    this.bloomB.dispose();
+    this.disposeTargets();
     this.extractMat.dispose();
     this.blurMat.dispose();
     this.finalMat.dispose();

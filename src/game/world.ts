@@ -16,7 +16,13 @@ import {
   VILLAGE_SHRUBS,
 } from './city';
 import { createInkToonMaterial, createWashMaterial, setCelLightDir } from './cel';
-import { DISTRICTS, WORLD, type BeaconState, type QualitySettings } from './constants';
+import {
+  DISTRICTS,
+  WORLD,
+  type BeaconState,
+  type QualitySettings,
+  type TextureTier,
+} from './constants';
 import { createHorizon } from './horizon';
 import { createLandmarks } from './landmarks';
 import { buildShrub, buildTree, villageTreeKind } from './foliage';
@@ -29,6 +35,7 @@ import {
   createGrassTexture,
   createSignTexture,
   createTerrainTextures,
+  setTextureTier,
 } from './textures';
 import { clamp, makeRng, TAU } from './utils';
 
@@ -38,6 +45,22 @@ export interface World {
   setBeaconState(index: number, state: BeaconState): void;
   dispose(): void;
 }
+
+export interface WorldOptions {
+  /** Boot-time texture tier; live quality switches never regenerate textures. */
+  textureTier?: TextureTier;
+  /** Shared soft glow sprite texture; when supplied, world does not create or dispose it. */
+  glowTex?: THREE.Texture;
+  /** Optional boot progress callback; fires before each yielded build stage. */
+  onStage?: (label: string) => void;
+}
+
+/** Yields to the event loop without rAF so boot also completes in background tabs. */
+const yieldToMain = (): Promise<void> => {
+  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (scheduler && typeof scheduler.yield === 'function') return scheduler.yield();
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+};
 
 type RGB = [number, number, number];
 /** Pigment palette in linear RGB, taken from the Ink Night swatches (sRGB hex -> linear). */
@@ -95,14 +118,26 @@ const BEACON_INTENSITY: Record<BeaconState, number> = {
   cleared: 0.95,
 };
 
-export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): World {
+export async function createWorld(
+  scene: THREE.Scene,
+  renderer: THREE.WebGLRenderer,
+  opts: WorldOptions = {},
+): Promise<World> {
+  const textureTier: TextureTier = opts.textureTier ?? 'desktop';
+  // Set before any texture generator runs so every world/enemy texture uses this tier.
+  setTextureTier(textureTier);
   const rng = makeRng(20890417);
   const disposables: Array<{ dispose(): void }> = [];
   const track = <T extends { dispose(): void }>(item: T): T => {
     disposables.push(item);
     return item;
   };
+  const nextStage = async (label: string): Promise<void> => {
+    opts.onStage?.(label);
+    await yieldToMain();
+  };
 
+  await nextStage('RAISING THE NIGHT SKY');
   // Luminous night haze: distance fades into the locked indigo wash.
   scene.fog = new THREE.FogExp2(NIGHT_PALETTE.fog.getHex(), NIGHT_PALETTE.fogDensity);
   // ------------------------------------------------------------------ sky
@@ -114,6 +149,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     uInk: { value: NIGHT_PALETTE.ink.clone() },
     uGold: { value: NIGHT_PALETTE.gold.clone() },
     uTime: { value: 0 },
+    uCheap: { value: 0 },
   };
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms,
@@ -137,6 +173,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       uniform vec3 uInk;
       uniform vec3 uGold;
       uniform float uTime;
+      uniform float uCheap;
       varying vec3 vDir;
 
       float hash21(vec2 p) {
@@ -195,16 +232,25 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         // Deterministic faint stars in the upper sky, fading near the horizon and moon.
         vec2 starUv = vec2(atan(d.z, d.x) / 3.14159265, asin(clamp(d.y, -1.0, 1.0)) / 1.5707963);
         float starMask = smoothstep(0.06, 0.30, h) * smoothstep(0.12, 0.34, ang);
-        float stars = starLayer(starUv, 0.84, 1.0) + starLayer(starUv + vec2(0.37, 0.61), 0.94, 1.35) * 0.85;
+        float stars = starLayer(starUv, 0.84, 1.0);
+        if (uCheap < 0.5) stars += starLayer(starUv + vec2(0.37, 0.61), 0.94, 1.35) * 0.85;
         col += mix(uPaper, vec3(0.86, 0.92, 1.0), 0.45) * stars * starMask * 0.85;
 
         // Layered soft moonlit cloud bands near the horizon (smooth fbm, no outlines).
         vec2 cp = d.xz / max(d.y + 0.38, 0.12);
         vec2 drift = vec2(uTime * 0.0065, uTime * 0.0022);
-        float c1 = fbm(cp * 0.9 + drift + vec2(1.7, 0.3));
-        float c2 = fbm(cp * 1.9 - drift * 1.5 + vec2(5.1, 2.4));
-        float c3 = fbm(cp * 3.6 + drift * 0.8 + vec2(8.3, 6.1));
-        float cloud = c1 * 0.55 + c2 * 0.30 + c3 * 0.15;
+        float cloud;
+        if (uCheap < 0.5) {
+          float c1 = fbm(cp * 0.9 + drift + vec2(1.7, 0.3));
+          float c2 = fbm(cp * 1.9 - drift * 1.5 + vec2(5.1, 2.4));
+          float c3 = fbm(cp * 3.6 + drift * 0.8 + vec2(8.3, 6.1));
+          cloud = c1 * 0.55 + c2 * 0.30 + c3 * 0.15;
+        } else {
+          // Cheap tier: two single-octave noise lookups instead of 12 fbm octaves.
+          cloud =
+            vnoise(cp * 0.9 + drift + vec2(1.7, 0.3)) * 0.66 +
+            vnoise(cp * 1.9 - drift * 1.5 + vec2(5.1, 2.4)) * 0.28;
+        }
         float lowBand = smoothstep(0.015, 0.12, h) * (1.0 - smoothstep(0.24, 0.42, h));
         float highBand = smoothstep(0.16, 0.30, h) * (1.0 - smoothstep(0.48, 0.72, h));
         float covLow = smoothstep(0.44, 0.66, cloud) * lowBand;
@@ -226,7 +272,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         col = mix(col, uGold * 1.55, ring * 0.8);
 
         float disc = 1.0 - smoothstep(0.094, 0.101, ang);
-        float maria = fbm(d.xy * 17.0 + 4.0);
+        float maria = uCheap < 0.5 ? fbm(d.xy * 17.0 + 4.0) : 0.55;
         float mariaShade = mix(0.86, 1.0, smoothstep(0.40, 0.66, maria));
         vec3 moonCol = uPaper * (1.7 * mariaShade);
         moonCol += uPaper * 0.22 * (1.0 - smoothstep(0.0, 0.06, ang));
@@ -244,9 +290,9 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   sky.frustumCulled = false;
   scene.add(sky);
 
-  // Shared soft glow sprite texture for beacon halos
-  const glowTex = createGlowTexture();
-  disposables.push(glowTex);
+  // Shared soft glow sprite texture for beacon halos; reuse the supplied one when present.
+  const glowTex = opts.glowTex ?? createGlowTexture();
+  if (!opts.glowTex) disposables.push(glowTex);
 
   // ------------------------------------------------------------------ lights
   const hemi = new THREE.HemisphereLight(
@@ -284,11 +330,12 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   horizon.setPalette(NIGHT_PALETTE.ink, NIGHT_PALETTE.horizon, NIGHT_PALETTE.gold);
 
   // ------------------------------------------------------------------ uneven terrain mesh + apron
+  await nextStage('BREAKING GROUND');
   const terrainTex = createTerrainTextures();
   disposables.push(terrainTex);
   const terrainMat = track(createInkToonMaterial({ map: terrainTex }));
   {
-    const seg = 92;
+    const seg = textureTier === 'phone' ? 56 : 92;
     const half = WORLD.HALF;
     const geo = track(new THREE.PlaneGeometry(half * 2, half * 2, seg, seg));
     geo.rotateX(-Math.PI / 2);
@@ -310,8 +357,8 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     scene.add(floor);
 
     // Outer apron: radial skirt from the square boundary out to r = 260.
-    const around = 128;
-    const rings = 22;
+    const around = textureTier === 'phone' ? 64 : 128;
+    const rings = textureTier === 'phone' ? 12 : 22;
     const apos: number[] = [];
     const acol: number[] = [];
     const auv: number[] = [];
@@ -443,6 +490,8 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
 
   // ------------------------------------------------------------------ 3D grass tufts (alpha-cutout crossed blade quads)
+  await nextStage('SCATTERING GRASS');
+  const grassChunks: Array<{ mesh: THREE.InstancedMesh; total: number }> = [];
   {
     const grassTex = createGrassTexture();
     disposables.push(grassTex);
@@ -518,39 +567,57 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       });
     }
     if (tufts.length) {
-      const mesh = new THREE.InstancedMesh(tuftGeo, grassMat, tufts.length);
+      // Spatial cells with real bounds so off-screen grass is frustum-culled; quality
+      // switching lowers each cell's instance count without touching desktop layout.
+      const CHUNKS = 4;
+      const cell = (half * 2) / CHUNKS;
+      const buckets: Array<typeof tufts> = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+      for (const tf of tufts) {
+        const cx = Math.min(CHUNKS - 1, Math.max(0, Math.floor((tf.x + half) / cell)));
+        const cz = Math.min(CHUNKS - 1, Math.max(0, Math.floor((tf.z + half) / cell)));
+        buckets[cz * CHUNKS + cx]!.push(tf);
+      }
       const m = new THREE.Matrix4();
       const q = new THREE.Quaternion();
       const up = new THREE.Vector3(0, 1, 0);
       const p = new THREE.Vector3();
       const scl = new THREE.Vector3();
       const tint = new THREE.Color();
-      for (let i = 0; i < tufts.length; i++) {
-        const tf = tufts[i]!;
-        p.set(tf.x, tf.y, tf.z);
-        q.setFromAxisAngle(up, tf.rot);
-        scl.set(tf.s, tf.sy, tf.s);
-        m.compose(p, q, scl);
-        mesh.setMatrixAt(i, m);
-        // Night-cooled variation: slightly darker with a little green bias.
-        tint.setRGB(tf.shade * 0.92, tf.shade, tf.shade * 0.88);
-        mesh.setColorAt(i, tint);
+      for (const bucket of buckets) {
+        if (!bucket.length) continue;
+        const mesh = new THREE.InstancedMesh(tuftGeo, grassMat, bucket.length);
+        for (let i = 0; i < bucket.length; i++) {
+          const tf = bucket[i]!;
+          p.set(tf.x, tf.y, tf.z);
+          q.setFromAxisAngle(up, tf.rot);
+          scl.set(tf.s, tf.sy, tf.s);
+          m.compose(p, q, scl);
+          mesh.setMatrixAt(i, m);
+          // Night-cooled variation: slightly darker with a little green bias.
+          tint.setRGB(tf.shade * 0.92, tf.shade, tf.shade * 0.88);
+          mesh.setColorAt(i, tint);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        mesh.frustumCulled = true;
+        mesh.receiveShadow = true;
+        mesh.castShadow = false;
+        scene.add(mesh);
+        disposables.push(mesh);
+        grassChunks.push({ mesh, total: bucket.length });
       }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.frustumCulled = false;
-      mesh.receiveShadow = true;
-      mesh.castShadow = false;
-      scene.add(mesh);
-      disposables.push(mesh);
     }
   }
 
   // ------------------------------------------------------------------ buildings + landmarks
-  const buildings = createBuildings(scene);
-  const landmarks = createLandmarks(scene);
+  await nextStage('BUILDING THE CITY');
+  const buildings = await createBuildings(scene);
+  await nextStage('CARVING LANDMARKS');
+  const landmarks = await createLandmarks(scene);
 
   // ------------------------------------------------------------------ stone street lanterns, gates, cartouches
+  await nextStage('HANGING LANTERNS');
   const lampGlowQuads: THREE.BufferGeometry[] = [];
   const addGlowQuad = (x: number, z: number, size: number): void => {
     const g = new THREE.PlaneGeometry(size, size);
@@ -608,8 +675,8 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       chambers.setMatrixAt(i, lampM);
       addGlowQuad(lamp.x, lamp.z, 3.4);
     });
-    bodies.frustumCulled = false;
-    chambers.frustumCulled = false;
+    bodies.computeBoundingSphere();
+    chambers.computeBoundingSphere();
     bodies.castShadow = true;
     bodies.receiveShadow = true;
     scene.add(bodies);
@@ -623,49 +690,65 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     const gatePaperMat = track(new THREE.MeshBasicMaterial({ color: 0xf1e6cc }));
     const gateLanternMat = track(new THREE.MeshBasicMaterial({ color: 0xffd58a, fog: true }));
     gateLanternMat.color.setRGB(2.4, 1.4, 0.55);
-    const toriiPart = (parent: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rz = 0) => {
-      const m = new THREE.Mesh(track(geo), mat);
-      m.position.set(x, y, z);
-      if (rz) m.rotation.z = rz;
-      m.castShadow = mat === gateMat || mat === gateInkMat;
-      m.receiveShadow = m.castShadow;
-      parent.add(m);
-      return m;
+    const toriiPart = (
+      bags: Map<THREE.Material, THREE.BufferGeometry[]>,
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+      rz = 0,
+    ) => {
+      if (rz) geo.rotateZ(rz);
+      geo.translate(x, y, z);
+      const bag = bags.get(mat);
+      if (bag) bag.push(geo);
+      else bags.set(mat, [geo]);
     };
     for (const gz of GATE_Z) {
       const gate = new THREE.Group();
       gate.position.set(0, terrainHeight(0, gz), gz);
+      const bags = new Map<THREE.Material, THREE.BufferGeometry[]>();
       for (const side of [-1, 1]) {
-        toriiPart(gate, new THREE.BoxGeometry(0.6, 8.8, 0.6), gateMat, side * GATE_PILLAR_X, 4.4, 0);
-        toriiPart(gate, new THREE.CylinderGeometry(0.62, 0.72, 0.9, 10), gateInkMat, side * GATE_PILLAR_X, 0.45, 0);
-        toriiPart(gate, new THREE.CylinderGeometry(0.46, 0.52, 0.34, 10), gateInkMat, side * GATE_PILLAR_X, 8.45, 0);
+        toriiPart(bags, new THREE.BoxGeometry(0.6, 8.8, 0.6), gateMat, side * GATE_PILLAR_X, 4.4, 0);
+        toriiPart(bags, new THREE.CylinderGeometry(0.62, 0.72, 0.9, 10), gateInkMat, side * GATE_PILLAR_X, 0.45, 0);
+        toriiPart(bags, new THREE.CylinderGeometry(0.46, 0.52, 0.34, 10), gateInkMat, side * GATE_PILLAR_X, 8.45, 0);
       }
       // Nuki tie beam.
-      toriiPart(gate, new THREE.BoxGeometry(11.4, 0.46, 0.5), gateMat, 0, 6.6, 0);
+      toriiPart(bags, new THREE.BoxGeometry(11.4, 0.46, 0.5), gateMat, 0, 6.6, 0);
       // Shimaki + curved kasagi lintel with upturned ends.
-      toriiPart(gate, new THREE.BoxGeometry(12.0, 0.4, 0.78), gateMat, 0, 8.5, 0);
-      toriiPart(gate, new THREE.BoxGeometry(8.6, 0.48, 0.98), gateInkMat, 0, 8.95, 0);
+      toriiPart(bags, new THREE.BoxGeometry(12.0, 0.4, 0.78), gateMat, 0, 8.5, 0);
+      toriiPart(bags, new THREE.BoxGeometry(8.6, 0.48, 0.98), gateInkMat, 0, 8.95, 0);
       for (const side of [-1, 1]) {
-        toriiPart(gate, new THREE.BoxGeometry(2.3, 0.48, 0.98), gateInkMat, side * 4.95, 9.16, 0, side * 0.2);
-        toriiPart(gate, new THREE.BoxGeometry(0.7, 0.36, 0.94), gateInkMat, side * 6.28, 9.46, 0, side * 0.34);
+        toriiPart(bags, new THREE.BoxGeometry(2.3, 0.48, 0.98), gateInkMat, side * 4.95, 9.16, 0, side * 0.2);
+        toriiPart(bags, new THREE.BoxGeometry(0.7, 0.36, 0.94), gateInkMat, side * 6.28, 9.46, 0, side * 0.34);
       }
       // Centre tablet (gakuzuka) with gold crest.
-      toriiPart(gate, new THREE.BoxGeometry(1.1, 1.2, 0.22), gateInkMat, 0, 7.55, 0);
-      toriiPart(gate, new THREE.BoxGeometry(0.8, 0.86, 0.26), gateGoldMat, 0, 7.55, 0);
+      toriiPart(bags, new THREE.BoxGeometry(1.1, 1.2, 0.22), gateInkMat, 0, 7.55, 0);
+      toriiPart(bags, new THREE.BoxGeometry(0.8, 0.86, 0.26), gateGoldMat, 0, 7.55, 0);
       // Shimenawa rope with hanging paper streamers under the nuki.
-      toriiPart(gate, new THREE.CylinderGeometry(0.11, 0.13, 8.2, 8), gatePaperMat, 0, 6.12, 0.05).rotation.z = Math.PI / 2;
+      toriiPart(bags, new THREE.CylinderGeometry(0.11, 0.13, 8.2, 8), gatePaperMat, 0, 6.12, 0.05, Math.PI / 2);
       for (let k = -2; k <= 2; k++) {
         const sx = k * 1.5;
-        toriiPart(gate, new THREE.BoxGeometry(0.2, 0.42, 0.05), gatePaperMat, sx, 5.86, 0.1, 0.18);
-        toriiPart(gate, new THREE.BoxGeometry(0.2, 0.42, 0.05), gatePaperMat, sx + 0.1, 5.46, 0.1, -0.18);
+        toriiPart(bags, new THREE.BoxGeometry(0.2, 0.42, 0.05), gatePaperMat, sx, 5.86, 0.1, 0.18);
+        toriiPart(bags, new THREE.BoxGeometry(0.2, 0.42, 0.05), gatePaperMat, sx + 0.1, 5.46, 0.1, -0.18);
       }
       // Hanging paper lanterns on the pillars: bar reaches pillar and overlaps the lantern cap.
       for (const side of [-1, 1]) {
         const lx = side * (GATE_PILLAR_X - 0.62);
-        toriiPart(gate, new THREE.BoxGeometry(0.68, 0.08, 0.08), gateInkMat, lx, 5.37, 0);
-        toriiPart(gate, new THREE.CylinderGeometry(0.24, 0.24, 0.62, 10), gateLanternMat, lx, 4.98, 0);
-        toriiPart(gate, new THREE.BoxGeometry(0.3, 0.07, 0.3), gateInkMat, lx, 5.3, 0);
-        toriiPart(gate, new THREE.BoxGeometry(0.26, 0.07, 0.26), gateInkMat, lx, 4.66, 0);
+        toriiPart(bags, new THREE.BoxGeometry(0.68, 0.08, 0.08), gateInkMat, lx, 5.37, 0);
+        toriiPart(bags, new THREE.CylinderGeometry(0.24, 0.24, 0.62, 10), gateLanternMat, lx, 4.98, 0);
+        toriiPart(bags, new THREE.BoxGeometry(0.3, 0.07, 0.3), gateInkMat, lx, 5.3, 0);
+        toriiPart(bags, new THREE.BoxGeometry(0.26, 0.07, 0.26), gateInkMat, lx, 4.66, 0);
+      }
+      // One merged mesh per material keeps each gate at five draws instead of ~35.
+      for (const [mat, parts] of bags) {
+        const merged = track(mergeGeometries(parts, false)!);
+        for (const g of parts) g.dispose();
+        const m = new THREE.Mesh(merged, mat);
+        m.castShadow = mat === gateMat || mat === gateInkMat;
+        m.receiveShadow = m.castShadow;
+        gate.add(m);
       }
       scene.add(gate);
       addGlowQuad(0, gz, 5.6);
@@ -673,35 +756,64 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
 
   // ------------------------------------------------------------------ grounded wooden cartouches
-  const signs: Array<{ mat: THREE.MeshBasicMaterial; base: number; phase: number }> = [];
+  await nextStage('PAINTING SIGNS');
   {
     const postMat = track(createInkToonMaterial({ color: 0x3a2416 }));
-    SIGN_POSTS.forEach((d, i) => {
+    // Six posts share three painted variants; cache so each canvas is generated once.
+    const signTextures = new Map<string, THREE.CanvasTexture>();
+    // Posts receive shadows as before; cap/roof/frame only cast, so keep two wood batches.
+    const postParts: THREE.BufferGeometry[] = [];
+    const frameParts: THREE.BufferGeometry[] = [];
+    const boardParts = new Map<string, THREE.BufferGeometry[]>();
+    SIGN_POSTS.forEach((d) => {
       const gy = terrainHeight(d.x, d.z);
-      const group = new THREE.Group();
-      group.position.set(d.x, gy, d.z);
-      group.rotation.y = d.rotY;
+      const place = (g: THREE.BufferGeometry, lx: number, ly: number, lz: number): void => {
+        g.translate(lx, ly, lz);
+        g.rotateY(d.rotY);
+        g.translate(d.x, gy, d.z);
+      };
       for (const sx of [-1, 1]) {
-        const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.15, 2.6, 0.15)), postMat);
-        post.position.set(sx * 1.02, 1.3, 0);
-        post.castShadow = true;
-        post.receiveShadow = true;
-        group.add(post);
+        const post = new THREE.BoxGeometry(0.15, 2.6, 0.15);
+        place(post, sx * 1.02, 1.3, 0);
+        postParts.push(post);
       }
-      const cap = new THREE.Mesh(track(new THREE.BoxGeometry(2.9, 0.14, 0.4)), postMat);
-      cap.position.set(0, 3.14, 0);
-      cap.castShadow = true;
-      group.add(cap);
-      const roof = new THREE.Mesh(track(new THREE.BoxGeometry(3.1, 0.1, 0.52)), postMat);
-      roof.position.set(0, 3.24, 0);
-      roof.castShadow = true;
-      group.add(roof);
-      const frame = new THREE.Mesh(track(new THREE.BoxGeometry(2.66, 1.2, 0.1)), postMat);
-      frame.position.set(0, 2.45, 0.03);
-      frame.castShadow = true;
-      group.add(frame);
-      const tex = createSignTexture(d.variant);
-      disposables.push(tex);
+      for (const [w, h, dep, lx, ly, lz] of [
+        [2.9, 0.14, 0.4, 0, 3.14, 0],
+        [3.1, 0.1, 0.52, 0, 3.24, 0],
+        [2.66, 1.2, 0.1, 0, 2.45, 0.03],
+      ] as const) {
+        const g = new THREE.BoxGeometry(w, h, dep);
+        place(g, lx, ly, lz);
+        frameParts.push(g);
+      }
+      let tex = signTextures.get(d.variant);
+      if (!tex) {
+        tex = createSignTexture(d.variant);
+        signTextures.set(d.variant, tex);
+        disposables.push(tex);
+      }
+      const board = new THREE.PlaneGeometry(2.5, 1.05);
+      place(board, 0, 2.45, 0.095);
+      const parts = boardParts.get(d.variant);
+      if (parts) parts.push(board);
+      else boardParts.set(d.variant, [board]);
+      addGlowQuad(d.x, d.z, 2.8);
+    });
+    for (const [parts, receive] of [
+      [postParts, true],
+      [frameParts, false],
+    ] as const) {
+      if (!parts.length) continue;
+      const merged = track(mergeGeometries(parts, false)!);
+      for (const g of parts) g.dispose();
+      const mesh = new THREE.Mesh(merged, postMat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = receive;
+      scene.add(mesh);
+    }
+    // One board mesh + one static material per painted variant (opacity is constant 1.0).
+    for (const [variant, parts] of boardParts) {
+      const tex = signTextures.get(variant)!;
       const mat = track(
         new THREE.MeshBasicMaterial({
           map: tex,
@@ -711,17 +823,16 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
           fog: true,
         }),
       );
-      const board = new THREE.Mesh(track(new THREE.PlaneGeometry(2.5, 1.05)), mat);
-      board.position.set(0, 2.45, 0.095);
-      board.renderOrder = 7;
-      group.add(board);
-      scene.add(group);
-      signs.push({ mat, base: 1.0, phase: i * 1.7 });
-      addGlowQuad(d.x, d.z, 2.8);
-    });
+      const merged = track(mergeGeometries(parts, false)!);
+      for (const g of parts) g.dispose();
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.renderOrder = 7;
+      scene.add(mesh);
+    }
   }
 
   // ------------------------------------------------------------------ village props (pines, shrubs, fences, crops)
+  await nextStage('DRESSING THE VILLAGE');
   {
     const pineParts: THREE.BufferGeometry[] = [];
     for (const p of VILLAGE_PINES) {
@@ -940,6 +1051,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
 
   // ------------------------------------------------------------------ district beacons
+  await nextStage('LIGHTING THE SEALS');
   const beacons: Array<{
     group: THREE.Group;
     ringMat: THREE.MeshBasicMaterial;
@@ -1018,10 +1130,14 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         gl_FragColor = vec4(uColor, clamp(a, 0.0, 0.72));
       }
     `;
+    // Static shrine-seal pedestals share one material, so merge them into a single draw.
+    const pedestalParts: THREE.BufferGeometry[] = [];
     DISTRICTS.forEach((d, i) => {
       const group = new THREE.Group();
       group.position.set(d.x, terrainHeight(d.x, d.z), d.z);
-      group.add(new THREE.Mesh(pedestalGeo, pedestalMat));
+      const ped = pedestalGeo.clone();
+      ped.translate(d.x, group.position.y, d.z);
+      pedestalParts.push(ped);
       const ringMat = track(
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(),
@@ -1126,10 +1242,16 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         phase: i * 1.9,
       });
     });
+    const mergedPeds = track(mergeGeometries(pedestalParts, false)!);
+    for (const g of pedestalParts) g.dispose();
+    scene.add(new THREE.Mesh(mergedPeds, pedestalMat));
   }
 
   // ------------------------------------------------------------------ environment map (night)
-  {
+  await nextStage('BAKING THE NIGHT');
+  // Only mesh standard/lambert/phong materials sample scene.environment; the world uses
+  // toon, basic and custom shaders, so the PMREM render is a no-op visually and skipped on phone.
+  if (textureTier !== 'phone') {
     const envScene = new THREE.Scene();
     const envSky = new THREE.Mesh(
       new THREE.SphereGeometry(40, 16, 12),
@@ -1191,7 +1313,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     scene.add(light);
     lampLights.push(light);
   }
-  let lampLightsOn = true;
+  let lampLightsActive = LAMP_LIGHT_COUNT;
   const lampPickIdx = new Int32Array(LAMP_LIGHT_COUNT);
   const lampPickDist = new Float32Array(LAMP_LIGHT_COUNT);
 
@@ -1240,7 +1362,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       // Steady paper-lantern light (no flicker): gentle breathing only.
       centerLight.intensity = 12 * (0.94 + 0.06 * Math.sin(elapsed * 1.4));
       plazaLight.intensity = 12 * (0.94 + 0.06 * Math.sin(elapsed * 1.1 + 1.3));
-      if (lampLightsOn) {
+      if (lampLightsActive > 0) {
         lampPickDist.fill(Infinity);
         lampPickIdx.fill(-1);
         for (let s = 0; s < lampSpots.length; s++) {
@@ -1249,7 +1371,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
           const dz = spot.z - playerPos.z;
           const d2 = dx * dx + dz * dz;
           let worst = 0;
-          for (let i = 1; i < LAMP_LIGHT_COUNT; i++) {
+          for (let i = 1; i < lampLightsActive; i++) {
             if (lampPickDist[i]! > lampPickDist[worst]!) worst = i;
           }
           if (d2 < lampPickDist[worst]!) {
@@ -1259,6 +1381,10 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         }
         for (let i = 0; i < LAMP_LIGHT_COUNT; i++) {
           const light = lampLights[i]!;
+          if (i >= lampLightsActive) {
+            light.visible = false;
+            continue;
+          }
           const idx = lampPickIdx[i]!;
           if (idx < 0) {
             light.visible = false;
@@ -1269,9 +1395,6 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
           light.intensity = 16 * (0.94 + 0.06 * Math.sin(elapsed * 1.6 + i * 1.9));
           light.visible = true;
         }
-      }
-      for (const s of signs) {
-        s.mat.opacity = s.base;
       }
       for (const b of beacons) {
         if (Math.abs(b.cur - b.target) > 0.001) {
@@ -1293,14 +1416,23 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       }
     },
     setQuality(q) {
-      if (sun.shadow.mapSize.x !== q.shadow) {
+      const shadowOn = q.shadow > 0;
+      sun.castShadow = shadowOn;
+      if (shadowOn && sun.shadow.mapSize.x !== q.shadow) {
         sun.shadow.mapSize.set(q.shadow, q.shadow);
         sun.shadow.map?.dispose();
         sun.shadow.map = null;
       }
+      skyUniforms.uCheap.value = q.skyDetail === 'cheap' ? 1 : 0;
+      const grassFrac = clamp(q.grass, 0, 1);
+      for (const c of grassChunks) {
+        const n = Math.round(c.total * grassFrac);
+        c.mesh.count = n;
+        c.mesh.visible = n > 0;
+      }
       for (const b of beacons) b.beam.visible = q.beams;
-      lampLightsOn = q.name !== 'turbo';
-      if (!lampLightsOn) for (const l of lampLights) l.visible = false;
+      lampLightsActive = clamp(Math.round(q.lampLights), 0, LAMP_LIGHT_COUNT);
+      for (let i = lampLightsActive; i < LAMP_LIGHT_COUNT; i++) lampLights[i]!.visible = false;
     },
     setBeaconState(index, state) {
       const b = beacons[index];

@@ -3,8 +3,15 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDINGS, type BuildingStyle, type CityBuilding } from './city';
 import { createInkToonMaterial } from './cel';
 import { terrainHeight } from './terrain';
-import { createFacadeTextures, createRoofTextures } from './textures';
+import { createFacadeTextures, createRoofTextures, getTextureTier } from './textures';
 import { clamp, makeRng } from './utils';
+
+/** Yields to the event loop without rAF so boot also completes in background tabs. */
+const yieldToMain = (): Promise<void> => {
+  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (scheduler && typeof scheduler.yield === 'function') return scheduler.yield();
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+};
 
 export interface BuildingsHandle {
   dispose(): void;
@@ -259,6 +266,7 @@ function addCylC(
   color: RGB,
   seg = 10,
 ): void {
+  if (getTextureTier() === 'phone') seg = Math.min(seg, 6);
   const g = new THREE.CylinderGeometry(rTop, rBot, h, seg);
   g.translate(cx + lx, y, cz + lz);
   ctx.detail.push(paint(g, color));
@@ -273,7 +281,8 @@ function addBall(
   color: RGB,
   bucket: THREE.BufferGeometry[] = ctx.detail,
 ): void {
-  const g = new THREE.SphereGeometry(r, 10, 7);
+  const phone = getTextureTier() === 'phone';
+  const g = new THREE.SphereGeometry(r, phone ? 6 : 10, phone ? 4 : 7);
   g.translate(ctx.b.x + lx, y, ctx.b.z + lz);
   bucket.push(paint(g, color));
 }
@@ -283,7 +292,8 @@ function addGlowSphere(ctx: BuildCtx, r: number, lx: number, y: number, lz: numb
 }
 
 function addDomeC(ctx: BuildCtx, cx: number, cz: number, r: number, y: number, color: RGB, squashY = 0.82): void {
-  const g = new THREE.SphereGeometry(r, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2);
+  const phone = getTextureTier() === 'phone';
+  const g = new THREE.SphereGeometry(r, phone ? 8 : 14, phone ? 4 : 7, 0, Math.PI * 2, 0, Math.PI / 2);
   g.scale(1, squashY, 1);
   g.translate(cx, y, cz);
   ctx.detail.push(paint(g, color));
@@ -1569,7 +1579,7 @@ function pushFColored(ctx: BuildCtx, frame: Frame, g: THREE.BufferGeometry, lx: 
 
 /** Small cupped leaf blade: base at origin, grows +Y, faces +Z, vertex colours base→tip. */
 function mossLeafGeo(len: number, width: number, cBase: RGB, cTip: RGB, curl = 0.22): THREE.BufferGeometry {
-  const rows = 4;
+  const rows = getTextureTier() === 'phone' ? 3 : 4;
   const pos: number[] = [];
   const col: number[] = [];
   const uv: number[] = [];
@@ -1607,12 +1617,13 @@ function mossLeafGeo(len: number, width: number, cBase: RGB, cTip: RGB, curl = 0
 
 /** Organic wall-hugging moss cushion: ragged low lobes plus small leafy plants, clover and tendrils. */
 function addMossClump(ctx: BuildCtx, frame: Frame, lx: number, y: number, r: number, color: RGB): void {
+  const phone = getTextureTier() === 'phone';
   const rng = makeRng(Math.imul(Math.round((lx + 10) * 997 + y * 131 + r * 53), 2654435761) >>> 0 || 0x9e3779b9);
   // 4-6 overlapping low lobes with jittered, ragged footprints; dark rim → mid → lit crown.
-  const lobes = 4 + Math.floor(rng() * 3);
+  const lobes = phone ? 2 : 4 + Math.floor(rng() * 3);
   for (let i = 0; i < lobes; i++) {
     const rr = r * (0.45 + rng() * 0.42);
-    const g = new THREE.SphereGeometry(rr, 8, 5);
+    const g = new THREE.SphereGeometry(rr, phone ? 5 : 8, phone ? 3 : 5);
     const pa = g.attributes.position as THREE.BufferAttribute;
     const cols = new Float32Array(pa.count * 3);
     for (let v = 0; v < pa.count; v++) {
@@ -1645,7 +1656,7 @@ function addMossClump(ctx: BuildCtx, frame: Frame, lx: number, y: number, r: num
 
   // Small leafy growth on the cushion: paired leaves, clover trios and short fern fronds.
   const leafLen = Math.max(0.06, r * 0.36);
-  const leaves = 3 + Math.floor(rng() * 3);
+  const leaves = phone ? 1 + Math.floor(rng() * 2) : 3 + Math.floor(rng() * 3);
   for (let i = 0; i < leaves; i++) {
     const bx = (rng() - 0.5) * r * 1.9;
     const by = r * (0.12 + rng() * 0.42);
@@ -1676,15 +1687,16 @@ function addMossClump(ctx: BuildCtx, frame: Frame, lx: number, y: number, r: num
     }
   }
   // 1-2 short fern fronds arching out from the clump.
-  const fronds = 1 + (rng() < 0.5 ? 1 : 0);
+  const fronds = phone ? 1 : 1 + (rng() < 0.5 ? 1 : 0);
+  const frondSegs = phone ? 3 : 5;
   for (let f = 0; f < fronds; f++) {
     const bx = (rng() - 0.5) * r * 1.3;
     const by = r * (0.1 + rng() * 0.25);
     const bz = 0.05 + r * 0.26;
     const dir = rng() < 0.5 ? -1 : 1;
     const fl = leafLen * (1.7 + rng() * 0.6);
-    for (let k = 0; k < 5; k++) {
-      const t = k / 4;
+    for (let k = 0; k < frondSegs; k++) {
+      const t = k / (frondSegs - 1);
       const lg = mossLeafGeo(fl * (0.42 - t * 0.12), fl * 0.2, MOSS, MOSS_LIGHT, 0.3);
       lg.rotateX(-0.35 - t * 0.35);
       lg.rotateZ(dir * (0.5 + t * 0.2));
@@ -1693,7 +1705,7 @@ function addMossClump(ctx: BuildCtx, frame: Frame, lx: number, y: number, r: num
     }
   }
   // Small trailing tendrils hanging down the wall.
-  if (r < 0.34) {
+  if (!phone && r < 0.34) {
     const tendrils = 1 + Math.floor(rng() * 2);
     for (let i = 0; i < tendrils; i++) {
       const tl = 0.1 + rng() * 0.22;
@@ -1715,7 +1727,8 @@ function addMossClump(ctx: BuildCtx, frame: Frame, lx: number, y: number, r: num
 
 /** Wavy climbing vine with clusters of leaves hugging the facade. */
 function addVineRun(ctx: BuildCtx, frame: Frame, lx: number, baseY: number, height: number, rng: () => number): void {
-  const segs = Math.max(3, Math.round(height / 0.6));
+  const phone = getTextureTier() === 'phone';
+  const segs = Math.max(3, Math.round(height / (phone ? 1.1 : 0.6)));
   const segH = height / segs;
   let x = lx;
   for (let i = 0; i < segs; i++) {
@@ -1724,7 +1737,7 @@ function addVineRun(ctx: BuildCtx, frame: Frame, lx: number, baseY: number, heig
     const stem = new THREE.BoxGeometry(0.036, segH + 0.09, 0.03);
     stem.rotateZ((rng() - 0.5) * 0.45);
     addFGeo(ctx, frame, stem, x, y, 0.052, MOSS_DARK);
-    const leaves = 1 + Math.floor(rng() * 2);
+    const leaves = phone ? 1 : 1 + Math.floor(rng() * 2);
     for (let k = 0; k < leaves; k++) {
       const side = rng() < 0.5 ? -1 : 1;
       const cr = rng();
@@ -1742,7 +1755,8 @@ function addVineRun(ctx: BuildCtx, frame: Frame, lx: number, baseY: number, heig
 
 /** Scattered masonry chunks, scattered bricks and ground glass slivers. */
 function addRubble(ctx: BuildCtx, frame: Frame, lx: number, rng: () => number): void {
-  const n = 3 + Math.floor(rng() * 3);
+  const phone = getTextureTier() === 'phone';
+  const n = phone ? 2 + Math.floor(rng() * 2) : 3 + Math.floor(rng() * 3);
   for (let i = 0; i < n; i++) {
     const bw = 0.12 + rng() * 0.26;
     const bh = 0.07 + rng() * 0.17;
@@ -1754,7 +1768,7 @@ function addRubble(ctx: BuildCtx, frame: Frame, lx: number, rng: () => number): 
     const col = i % 3 === 0 ? STONE : i % 3 === 1 ? BRICK_DARK : METAL_DARK;
     addFGeo(ctx, frame, g, lx + (rng() - 0.5) * 1.3, bh * 0.45 + 0.02, 0.22 + rng() * 0.55, col);
   }
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < (phone ? 1 : 2); i++) {
     const g = new THREE.ConeGeometry(0.04 + rng() * 0.03, 0.12 + rng() * 0.12, 4);
     g.rotateZ(Math.PI / 2 + (rng() - 0.5) * 0.9);
     g.rotateY(rng() * Math.PI * 2);
@@ -1771,6 +1785,7 @@ function addAbandonedDressing(ctx: BuildCtx): void {
     Math.round(b.tone * 0xffff) ^
     ctx.variant;
   const rng = makeRng((seed >>> 0) || 0x9e3779b9);
+  const phone = getTextureTier() === 'phone';
 
   const front = frameOf(b.x, b.z, b.w, b.d, ctx.front);
   const back = frameOf(b.x, b.z, b.w, b.d, OPP[ctx.front]);
@@ -1779,7 +1794,7 @@ function addAbandonedDressing(ctx: BuildCtx): void {
 
   // Ground-level moss colonies hugging the wall base along the street-facing sides.
   for (const f of street) {
-    const count = 2 + Math.floor(rng() * 2);
+    const count = phone ? 1 : 2 + Math.floor(rng() * 2);
     for (let i = 0; i < count; i++) {
       const lx = (rng() - 0.5) * (f.span - 1.0);
       const r = 0.2 + rng() * 0.3;
@@ -1789,7 +1804,7 @@ function addAbandonedDressing(ctx: BuildCtx): void {
       const cr = rng();
       addMossClump(ctx, f, lx, y, r, cr < 0.22 ? MOSS_LIGHT : cr < 0.58 ? MOSS : MOSS_DARK);
       // Overlapping satellites grow out of the same colony.
-      const sat = 1 + Math.floor(rng() * 2);
+      const sat = phone ? Math.floor(rng() * 2) : 1 + Math.floor(rng() * 2);
       for (let s = 0; s < sat; s++) {
         const slx = lx + (rng() - 0.5) * r * 1.9;
         const sy = Math.max(0.1, y + (rng() - 0.5) * (climbing ? r * 1.6 : r * 0.7));
@@ -1804,7 +1819,7 @@ function addAbandonedDressing(ctx: BuildCtx): void {
   }
 
   // Creeping ivy climbing corners and lower facades.
-  const vineRuns = 1 + Math.floor(rng() * 3);
+  const vineRuns = phone ? 1 + Math.floor(rng() * 2) : 1 + Math.floor(rng() * 3);
   for (let i = 0; i < vineRuns; i++) {
     const f = street[Math.floor(rng() * street.length)]!;
     const edge = rng() < 0.5 ? -1 : 1;
@@ -1880,7 +1895,7 @@ function pickFront(b: CityBuilding, variant: number): Side {
 
 // ------------------------------------------------------------------ module entry
 
-export function createBuildings(scene: THREE.Scene): BuildingsHandle {
+export async function createBuildings(scene: THREE.Scene): Promise<BuildingsHandle> {
   const facades = createFacadeTextures();
   const textures: THREE.Texture[] = [];
   const materials: THREE.Material[] = [];
@@ -1897,6 +1912,7 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
 
   const roofGeos = createRoofTextures();
   textures.push(roofGeos.tile, roofGeos.thatch);
+  await yieldToMain();
 
   const wallBuckets: Record<BuildingStyle, THREE.BufferGeometry[]> = {
     tower: [],
@@ -1913,7 +1929,8 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
   const roofTileGeos: THREE.BufferGeometry[] = [];
   const roofThatchGeos: THREE.BufferGeometry[] = [];
 
-  BUILDINGS.forEach((b, i) => {
+  for (let i = 0; i < BUILDINGS.length; i++) {
+    const b = BUILDINGS[i]!;
     const seed =
       ((i + 1) * 2654435761) ^
       Math.imul(Math.round(b.x * 37), 374761393) ^
@@ -1978,10 +1995,13 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     for (let k = detailLen; k < detailGeos.length; k++) detailGeos[k]!.translate(0, padY, 0);
     for (let k = accentLen; k < accentGeos.length; k++) accentGeos[k]!.translate(0, padY, 0);
     for (let k = roofLen; k < roofBucket.length; k++) roofBucket[k]!.translate(0, padY, 0);
-  });
+    if ((i & 7) === 7) await yieldToMain();
+  }
+  await yieldToMain();
 
   // Wall meshes: one merged draw call per style (8 facade textures total).
-  for (const s of STYLES) {
+  for (let si = 0; si < STYLES.length; si++) {
+    const s = STYLES[si]!;
     const list = wallBuckets[s];
     if (!list.length) continue;
     const merged = mergeGeometries(list, false);
@@ -1997,7 +2017,9 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     mesh.receiveShadow = true;
     meshes.push(mesh);
     scene.add(mesh);
+    if ((si & 1) === 1) await yieldToMain();
   }
+  await yieldToMain();
 
   // Roof meshes: kawara tile and thatch, one draw call each.
   const addRoofMesh = (list: THREE.BufferGeometry[], map: THREE.Texture): void => {
@@ -2016,6 +2038,7 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
   };
   addRoofMesh(roofTileGeos, roofGeos.tile);
   addRoofMesh(roofThatchGeos, roofGeos.thatch);
+  await yieldToMain();
 
   // All trim / roof / prop geometry merged into one lit vertex-coloured mesh.
   if (detailGeos.length) {
@@ -2033,6 +2056,7 @@ export function createBuildings(scene: THREE.Scene): BuildingsHandle {
     }
   }
 
+  await yieldToMain();
   // Small self-lit accent details (shoji, lantern paper, signs, beacons) in one mesh.
   if (accentGeos.length) {
     const merged = mergeGeometries(accentGeos, false);

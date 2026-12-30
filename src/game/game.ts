@@ -1,30 +1,41 @@
 import * as THREE from 'three';
+import { MobileShell } from '../mobile-shell';
 import { AnimePass } from './anime';
 import { AudioEngine } from './audio';
 import { BUILDINGS, raycastCity, resolveCircle, spawnPointAround } from './city';
 import { terrainHeight } from './terrain';
 import {
+  ADS_TOGGLE_KEY,
   ARENA,
   BEST_CAMPAIGN_KEY,
   BEST_ENDLESS_KEY,
   BEST_KEY,
+  BTN_OPACITY_KEY,
+  BTN_SCALE_KEY,
   COMBO_WINDOW,
   DASH,
   DISTRICTS,
+  effectiveQuality,
   FOV_KEY,
   getWave,
   INVERT_KEY,
+  LEFT_FIRE_KEY,
   MAX_COMBO,
   MUSIC_KEY,
   OVERDRIVE,
   PLAYER,
   PROGRESS_KEY,
-  QUALITY,
   QUALITY_KEY,
   SCORE,
   SENS_KEY,
   SFX_KEY,
   SHAKE_KEY,
+  TOUCH,
+  TOUCH_ADS_SENS_KEY,
+  TOUCH_ASSIST_KEY,
+  TOUCH_MODE_KEY,
+  TOUCH_ONBOARDED_KEY,
+  TOUCH_SENS_KEY,
   WAVES,
   WEAPON,
   WEAPON_ORDER,
@@ -34,12 +45,14 @@ import {
   type DistrictDef,
   type QualityName,
   type QualitySettings,
+  type TextureTier,
   type WeaponId,
 } from './constants';
 import { Effects } from './effects';
 import { EnemyManager, type Enemy, type EnemyKind } from './enemies';
 import { PICKUP_HEAL, PICKUP_LIFETIME, Pickups, type PickupKind } from './pickups';
 import { createGlowTexture } from './textures';
+import { TouchControls, type TouchAction } from './touch';
 import { clamp, damp, formatScore, formatTime, lerp, rand, randBell } from './utils';
 import { Weapon } from './weapon';
 import { createWorld, type World } from './world';
@@ -69,6 +82,144 @@ const UPGRADE_MAP: Record<UpgradeId, UpgradeDef> = Object.fromEntries(UPGRADES.m
 const pad2 = (n: number): string => Math.max(0, Math.floor(n)).toString().padStart(2, '0');
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+/** Yields to the event loop without rAF so boot also completes in background tabs. */
+const yieldToMain = (): Promise<void> => {
+  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (scheduler && typeof scheduler.yield === 'function') return scheduler.yield();
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+};
+
+function collectEls() {
+  const pips: HTMLElement[] = [];
+  const ammoPips = $('ammo-pips');
+  const maxMag = Math.max(...WEAPON_ORDER.map((id) => WEAPONS[id].mag));
+  for (let i = 0; i < maxMag; i++) {
+    const span = document.createElement('span');
+    span.className = 'pip';
+    ammoPips.appendChild(span);
+    pips.push(span);
+  }
+  return {
+    body: document.body,
+    menu: $('menu'),
+    pause: $('pause'),
+    end: $('end'),
+    boot: $('boot'),
+    bootLabel: $('boot-label'),
+    hud: $('hud'),
+    waveBanner: $('wave-banner'),
+    waveKicker: $('wave-kicker'),
+    waveTitle: $('wave-title'),
+    waveSub: $('wave-sub'),
+    notice: $('notice'),
+    crosshair: $('crosshair'),
+    killFeed: $('kill-feed'),
+    healthValue: $('health-value'),
+    healthFill: $('health-fill'),
+    healthStatus: $('health-status'),
+    regenFill: $('regen-fill'),
+    ammoCurrent: $('ammo-current'),
+    ammoPips,
+    ammoState: $('ammo-state'),
+    reloadFill: $('reload-fill'),
+    bossBar: $('boss-bar'),
+    bossFill: $('boss-fill'),
+    bossHp: $('boss-hp'),
+    bossName: $('boss-name'),
+    enemyCount: $('enemy-count'),
+    waveNum: $('wave-num'),
+    waveWord: $('wave-word'),
+    waveTotal: $('wave-total'),
+    minimap: $<HTMLCanvasElement>('minimap'),
+    objectiveKicker: $('objective-kicker'),
+    objectiveName: $('objective-name'),
+    objectiveDist: $('objective-dist'),
+    objectiveSub: $('objective-sub'),
+    waypoint: $('waypoint'),
+    waypointName: $('waypoint-name'),
+    waypointDist: $('waypoint-dist'),
+    interact: $('interact'),
+    interactName: $('interact-name'),
+    weaponName: $('weapon-name'),
+    weaponMode: $('weapon-mode'),
+    ammoMax: $('ammo-max'),
+    dashFill: $('dash-fill'),
+    buffOverdrive: $('buff-overdrive'),
+    buffTimer: $('buff-timer'),
+    upgradeChip: $('upgrade-chip'),
+    btnUpgrade: $('btn-upgrade'),
+    score: $('score'),
+    combo: $('combo'),
+    fps: $('fps'),
+    qualityTag: $('quality-tag'),
+    damageVignette: $('damage-vignette'),
+    dreadEdge: $('dread-edge'),
+    hitDir: $('hit-dir'),
+    scopeOverlay: $('scope-overlay'),
+    menuBest: $('menu-best'),
+    draft: $('draft'),
+    draftChoices: $('draft-choices'),
+    endModal: document.querySelector('.end-modal') as HTMLElement,
+    endKicker: $('end-kicker'),
+    endTitle: $('end-title'),
+    endSub: $('end-sub'),
+    endScore: $('end-score'),
+    endBest: $('end-best'),
+    endKills: $('end-kills'),
+    endCrits: $('end-crits'),
+    endAccuracy: $('end-accuracy'),
+    endCombo: $('end-combo'),
+    endTime: $('end-time'),
+    endDamage: $('end-damage'),
+    vitals: document.querySelector('.vitals') as HTMLElement,
+    ammoPanel: document.querySelector('.ammo') as HTMLElement,
+    sensRange: $<HTMLInputElement>('sens-range'),
+    sensValue: $('sens-value'),
+    fovRange: $<HTMLInputElement>('fov-range'),
+    fovValue: $('fov-value'),
+    musicRange: $<HTMLInputElement>('music-range'),
+    musicValue: $('music-value'),
+    sfxRange: $<HTMLInputElement>('sfx-range'),
+    sfxValue: $('sfx-value'),
+    invertY: $<HTMLInputElement>('invert-y'),
+    invertYValue: $('invert-y-value'),
+    shakeToggle: $<HTMLInputElement>('shake-toggle'),
+    shakeValue: $('shake-value'),
+    touchSensRange: $<HTMLInputElement>('touch-sens-range'),
+    touchSensValue: $('touch-sens-value'),
+    touchAdsRange: $<HTMLInputElement>('touch-ads-sens-range'),
+    touchAdsValue: $('touch-ads-sens-value'),
+    touchAssistToggle: $<HTMLInputElement>('touch-assist-toggle'),
+    touchAssistValue: $('touch-assist-value'),
+    adsModeGroup: $('ads-mode-group'),
+    leftFireToggle: $<HTMLInputElement>('left-fire-toggle'),
+    leftFireValue: $('left-fire-value'),
+    btnScaleRange: $<HTMLInputElement>('btn-scale-range'),
+    btnScaleValue: $('btn-scale-value'),
+    btnOpacityRange: $<HTMLInputElement>('btn-opacity-range'),
+    btnOpacityValue: $('btn-opacity-value'),
+    touchModeGroup: $('touch-mode-group'),
+    onboard: $('onboard'),
+    btnOnboardDone: $('btn-onboard-done'),
+    onboardIos: $('onboard-ios'),
+    btnControls: $('btn-controls'),
+    btnFullscreen: $('btn-fullscreen'),
+    touchFireLeft: $('touch-fire-left'),
+    btnStart: $('btn-start'),
+    btnContinue: $('btn-continue'),
+    btnResume: $('btn-resume'),
+    btnRestartPause: $('btn-restart-pause'),
+    btnQuit: $('btn-quit'),
+    btnAgain: $('btn-again'),
+    btnToTitle: $('btn-to-title'),
+    btnEndless: $('btn-endless'),
+    btnEndlessEnd: $('btn-endless-end'),
+    menuQuality: $('menu-quality'),
+    pauseQuality: $('pause-quality'),
+    pips,
+  };
+}
+
 interface HudCache {
   hp: number;
   regen: number;
@@ -94,6 +245,7 @@ interface HudCache {
   notice: string;
   dash: number;
   buff: string;
+  dreadEdge: number;
 }
 
 /**
@@ -101,34 +253,79 @@ interface HudCache {
  */
 export class Game {
   private readonly canvas: HTMLCanvasElement;
-  private readonly renderer: THREE.WebGLRenderer;
+  private renderer!: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera: THREE.PerspectiveCamera;
-  private readonly anime: AnimePass;
-  private readonly world: World;
-  private readonly effects: Effects;
-  private readonly arsenal: Record<WeaponId, Weapon>;
+  private camera!: THREE.PerspectiveCamera;
+  private anime!: AnimePass;
+  private world!: World;
+  private effects!: Effects;
+  private arsenal!: Record<WeaponId, Weapon>;
   private activeWeapon: WeaponId = 'pulse';
-  private readonly enemies: EnemyManager;
-  private readonly pickups: Pickups;
+  private enemies!: EnemyManager;
+  private pickups!: Pickups;
   private readonly audio = new AudioEngine();
-  private readonly glowTex: THREE.Texture;
-
-  private readonly el;
+  private glowTex!: THREE.Texture;
 
   // settings / perf
-  private quality: QualitySettings = QUALITY.high;
+  private quality: QualitySettings = effectiveQuality('high', false);
+  private qualityName: QualityName = 'high';
+  private qualitySaved = false;
+  private textureTier: TextureTier = 'desktop';
   private dprScale = 1;
   private width = 1280;
   private height = 720;
   private bufferW = 1280;
   private bufferH = 720;
-  private perfAccum = 0;
-  private perfFrames = 0;
-  private perfCool = 0;
+  private perfWindow: number[] = [];
+  private perfWindowTime = 0;
+  private perfCooldown = 0;
+  private perfFastStreak = 0;
+  private perfStep = 0;
+  private perfSamples: number[] = [];
   private fpsEma = 60;
   private fpsTimer = 0;
   private fpsShown = 60;
+  private perfEnabled = false;
+  private perfEl: HTMLElement | null = null;
+  private perfHudTimer = 0;
+  private perfLastReport = {
+    fps: 60,
+    p50: 0,
+    p95: 0,
+    low1: 0,
+    calls: 0,
+    triangles: 0,
+    points: 0,
+    textures: 0,
+    geometries: 0,
+    programs: 0,
+    dpr: 1,
+    enemies: 0,
+    quality: 'HIGH',
+    bootMs: 0,
+    longTasks: 0,
+    dprScale: 1,
+    bootStages: [] as Array<{ label: string; ms: number }>,
+  };
+  private perfLongTasks = 0;
+  private bootMs = 0;
+  private readonly bootStages: Array<{ label: string; ms: number }> = [];
+  private initPromise: Promise<void> | null = null;
+
+  // mobile / touch shell
+  private shell!: MobileShell;
+  private touchControls!: TouchControls;
+  private touchModePref: 'auto' | 'on' | 'off' = 'auto';
+  private touchSens = 1;
+  private touchAdsSens: number = TOUCH.ADS_SENS_DEFAULT;
+  private touchAssist = true;
+  private adsToggle = false;
+  private leftFire = true;
+  private btnScale = 1;
+  private btnOpacity = 1;
+  private touchOnboarded = false;
+  private touchAimHeld = false;
+  private el!: ReturnType<typeof collectEls>;
 
   // run state
   private state: GameState = 'menu';
@@ -154,10 +351,6 @@ export class Game {
   };
   private readonly keys = new Set<string>();
   private touchMode = false;
-  private touchStickId: number | null = null;
-  private touchLookId: number | null = null;
-  private touchLookX = 0;
-  private touchLookY = 0;
   private touchMoveX = 0;
   private touchMoveY = 0;
   private firing = false;
@@ -221,8 +414,8 @@ export class Game {
   private supplyAge = 0;
   private supplyX = 0;
   private supplyZ = 0;
-  private readonly supplyPillar: THREE.Sprite;
-  private readonly supplyPillarMat: THREE.SpriteMaterial;
+  private supplyPillar!: THREE.Sprite;
+  private supplyPillarMat!: THREE.SpriteMaterial;
   private pendingVictory = false;
   private districtStates: BeaconState[] = ['available', 'available', 'available', 'available', 'locked'];
   private activeDistrict = -1;
@@ -234,7 +427,7 @@ export class Game {
   private objectiveKey = '';
   private waypointKey = '';
   private mapTimer = 0;
-  private readonly mapCtx: CanvasRenderingContext2D;
+  private mapCtx!: CanvasRenderingContext2D;
   private combo = 0;
   private comboT = 0;
   private bannerT = 0;
@@ -253,7 +446,7 @@ export class Game {
   private readonly colTracer = new THREE.Color(0xc8402a);
   private readonly colRail = new THREE.Color(0x2f8585);
   private readonly pierceSet = new Set<Enemy>();
-  private hudCache: HudCache;
+  private hudCache!: HudCache;
 
   private get weapon(): Weapon {
     return this.arsenal[this.activeWeapon];
@@ -261,12 +454,36 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.touchMode = this.detectTouch();
+    this.touchModePref = this.readTouchModePref();
+    this.touchMode = this.touchModePref === 'on' ? true : this.touchModePref === 'off' ? false : this.detectTouch();
+    this.textureTier = this.touchMode ? 'phone' : 'desktop';
     this.width = window.innerWidth;
     this.height = window.innerHeight;
+  }
 
+  /**
+   * Cooperative boot: builds renderer, world, gameplay systems, DOM and controls across yielded
+   * stages so no single main-thread task dominates. Idempotent; resolves once the loop is running.
+   */
+  init(onStage?: (label: string) => void): Promise<void> {
+    if (!this.initPromise) this.initPromise = this.boot(onStage);
+    return this.initPromise;
+  }
+
+  private async boot(onStage?: (label: string) => void): Promise<void> {
+    const report = (label: string): void => {
+      this.bootStages.push({ label, ms: Math.round(performance.now()) });
+      onStage?.(label);
+    };
+    const stage = async (label: string): Promise<void> => {
+      report(label);
+      await yieldToMain();
+    };
+
+    // ---- 1. renderer, post-processing, camera
+    await stage('WARMING THE ENGINE');
     this.renderer = new THREE.WebGLRenderer({
-      canvas,
+      canvas: this.canvas,
       antialias: false,
       powerPreference: 'high-performance',
       stencil: false,
@@ -279,23 +496,33 @@ export class Game {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.info.autoReset = false;
 
     this.camera = new THREE.PerspectiveCamera(48, this.width / this.height, 0.06, 900);
     this.camera.rotation.order = 'YXZ';
     this.camera.position.set(7.4, 3.5, 17.6);
     this.scene.add(this.camera);
     this.anime = new AnimePass(this.renderer);
-
     this.glowTex = createGlowTexture();
 
-    this.world = createWorld(this.scene, this.renderer);
+    // ---- 2. world (self-staged: sky, ground, grass, city, landmarks, props, seals, night map)
+    this.world = await createWorld(this.scene, this.renderer, {
+      textureTier: this.textureTier,
+      glowTex: this.glowTex,
+      onStage: report,
+    });
+
+    // ---- 3. effects, weapon view-models, pickups
+    await stage('SHAPING EFFECTS');
     this.effects = new Effects(this.scene, this.glowTex);
+    await stage('BRUSHING WEAPONS');
     this.arsenal = {
       pulse: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.pulse),
       breacher: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.breacher),
       rail: new Weapon(this.camera, this.glowTex, this.audio, WEAPONS.rail),
     };
     for (const id of WEAPON_ORDER) this.arsenal[id].group.visible = false;
+    await stage('SETTING OUT PICKUPS');
     this.pickups = new Pickups(this.scene, this.glowTex);
     this.supplyPillarMat = new THREE.SpriteMaterial({
       map: this.glowTex,
@@ -308,6 +535,9 @@ export class Game {
     this.supplyPillar.scale.set(2.6, 22, 1);
     this.supplyPillar.visible = false;
     this.scene.add(this.supplyPillar);
+
+    // ---- 4. yokai textures, shared geometry and projectile pool
+    await stage('SUMMONING YOKAI');
     this.enemies = new EnemyManager(this.scene, this.effects, this.audio, this.glowTex, {
       hurtPlayer: (amount, from) => this.hurtPlayer(amount, from),
       onKilled: (e, crit) => this.onEnemyKilled(e, crit),
@@ -316,126 +546,9 @@ export class Game {
       },
     });
 
-    // ---- DOM references
-    const pips: HTMLElement[] = [];
-    const ammoPips = $('ammo-pips');
-    const maxMag = Math.max(...WEAPON_ORDER.map((id) => WEAPONS[id].mag));
-    for (let i = 0; i < maxMag; i++) {
-      const span = document.createElement('span');
-      span.className = 'pip';
-      ammoPips.appendChild(span);
-      pips.push(span);
-    }
-
-    this.el = {
-      body: document.body,
-      menu: $('menu'),
-      pause: $('pause'),
-      end: $('end'),
-      boot: $('boot'),
-      hud: $('hud'),
-      waveBanner: $('wave-banner'),
-      waveKicker: $('wave-kicker'),
-      waveTitle: $('wave-title'),
-      waveSub: $('wave-sub'),
-      notice: $('notice'),
-      crosshair: $('crosshair'),
-      killFeed: $('kill-feed'),
-      healthValue: $('health-value'),
-      healthFill: $('health-fill'),
-      healthStatus: $('health-status'),
-      regenFill: $('regen-fill'),
-      ammoCurrent: $('ammo-current'),
-      ammoPips,
-      ammoState: $('ammo-state'),
-      reloadFill: $('reload-fill'),
-      bossBar: $('boss-bar'),
-      bossFill: $('boss-fill'),
-      bossHp: $('boss-hp'),
-      bossName: $('boss-name'),
-      enemyCount: $('enemy-count'),
-      waveNum: $('wave-num'),
-      waveWord: $('wave-word'),
-      waveTotal: $('wave-total'),
-      minimap: $<HTMLCanvasElement>('minimap'),
-      objectiveKicker: $('objective-kicker'),
-      objectiveName: $('objective-name'),
-      objectiveDist: $('objective-dist'),
-      objectiveSub: $('objective-sub'),
-      waypoint: $('waypoint'),
-      waypointName: $('waypoint-name'),
-      waypointDist: $('waypoint-dist'),
-      interact: $('interact'),
-      interactName: $('interact-name'),
-      weaponName: $('weapon-name'),
-      weaponMode: $('weapon-mode'),
-      ammoMax: $('ammo-max'),
-      dashFill: $('dash-fill'),
-      buffOverdrive: $('buff-overdrive'),
-      buffTimer: $('buff-timer'),
-      upgradeChip: $('upgrade-chip'),
-      btnUpgrade: $('btn-upgrade'),
-      score: $('score'),
-      combo: $('combo'),
-      fps: $('fps'),
-      qualityTag: $('quality-tag'),
-      damageVignette: $('damage-vignette'),
-      hitDir: $('hit-dir'),
-      scopeOverlay: $('scope-overlay'),
-      menuBest: $('menu-best'),
-      draft: $('draft'),
-      draftChoices: $('draft-choices'),
-      endModal: document.querySelector('.end-modal') as HTMLElement,
-      endKicker: $('end-kicker'),
-      endTitle: $('end-title'),
-      endSub: $('end-sub'),
-      endScore: $('end-score'),
-      endBest: $('end-best'),
-      endKills: $('end-kills'),
-      endCrits: $('end-crits'),
-      endAccuracy: $('end-accuracy'),
-      endCombo: $('end-combo'),
-      endTime: $('end-time'),
-      endDamage: $('end-damage'),
-      vitals: document.querySelector('.vitals') as HTMLElement,
-      ammoPanel: document.querySelector('.ammo') as HTMLElement,
-      sensRange: $<HTMLInputElement>('sens-range'),
-      sensValue: $('sens-value'),
-      fovRange: $<HTMLInputElement>('fov-range'),
-      fovValue: $('fov-value'),
-      musicRange: $<HTMLInputElement>('music-range'),
-      musicValue: $('music-value'),
-      sfxRange: $<HTMLInputElement>('sfx-range'),
-      sfxValue: $('sfx-value'),
-      invertY: $<HTMLInputElement>('invert-y'),
-      invertYValue: $('invert-y-value'),
-      shakeToggle: $<HTMLInputElement>('shake-toggle'),
-      shakeValue: $('shake-value'),
-      btnStart: $('btn-start'),
-      btnContinue: $('btn-continue'),
-      btnResume: $('btn-resume'),
-      btnRestartPause: $('btn-restart-pause'),
-      btnQuit: $('btn-quit'),
-      btnAgain: $('btn-again'),
-      btnToTitle: $('btn-to-title'),
-      btnEndless: $('btn-endless'),
-      btnEndlessEnd: $('btn-endless-end'),
-      menuQuality: $('menu-quality'),
-      pauseQuality: $('pause-quality'),
-      touchUi: $('touch-ui'),
-      touchStick: $('touch-stick'),
-      touchKnob: $('touch-knob'),
-      touchFire: $('touch-fire'),
-      touchAim: $('touch-aim'),
-      touchDash: $('touch-dash'),
-      touchJump: $('touch-jump'),
-      touchReload: $('touch-reload'),
-      touchShove: $('touch-shove'),
-      touchSwap: $('touch-swap'),
-      touchUse: $('touch-use'),
-      touchPause: $('touch-pause'),
-      pips,
-    };
+    // ---- 5. DOM references, pips, persisted settings, audio prefs
+    await stage('INKING THE HUD');
+    this.el = collectEls();
     this.mapCtx = this.el.minimap.getContext('2d')!;
 
     this.hudCache = {
@@ -463,8 +576,10 @@ export class Game {
       notice: '',
       dash: -1,
       buff: '',
+      dreadEdge: -1,
     };
 
+    await stage('READING THE LEDGER');
     // ---- persisted settings
     try {
       this.bestCampaign = Number(localStorage.getItem(BEST_CAMPAIGN_KEY)) || 0;
@@ -477,10 +592,32 @@ export class Game {
       localStorage.removeItem(BEST_KEY);
 
       const q = localStorage.getItem(QUALITY_KEY) as QualityName | null;
-      if (q && QUALITY[q]) this.quality = QUALITY[q];
-      else if (this.touchMode) this.quality = QUALITY.turbo;
+      if (q === 'ultra' || q === 'high' || q === 'turbo') {
+        this.qualityName = q;
+        this.qualitySaved = true;
+      } else if (this.touchMode) this.qualityName = 'turbo';
       const s = Number(localStorage.getItem(SENS_KEY));
       if (Number.isFinite(s) && s >= 0.3 && s <= 2.5) this.sens = s;
+      const rawTouchSens = localStorage.getItem(TOUCH_SENS_KEY);
+      const touchSens = rawTouchSens === null ? NaN : Number(rawTouchSens);
+      if (Number.isFinite(touchSens)) this.touchSens = clamp(touchSens, TOUCH.LOOK_SENS_MIN, TOUCH.LOOK_SENS_MAX);
+      const rawTouchAds = localStorage.getItem(TOUCH_ADS_SENS_KEY);
+      const touchAds = rawTouchAds === null ? NaN : Number(rawTouchAds);
+      if (Number.isFinite(touchAds)) this.touchAdsSens = clamp(touchAds, TOUCH.ADS_SENS_MIN, TOUCH.ADS_SENS_MAX);
+      const rawAssist = localStorage.getItem(TOUCH_ASSIST_KEY);
+      if (rawAssist !== null) this.touchAssist = rawAssist !== '0';
+      const rawAdsToggle = localStorage.getItem(ADS_TOGGLE_KEY);
+      if (rawAdsToggle !== null) this.adsToggle = rawAdsToggle === '1';
+      const rawLeftFire = localStorage.getItem(LEFT_FIRE_KEY);
+      if (rawLeftFire !== null) this.leftFire = rawLeftFire !== '0';
+      const rawBtnScale = localStorage.getItem(BTN_SCALE_KEY);
+      const btnScale = rawBtnScale === null ? NaN : Number(rawBtnScale);
+      if (Number.isFinite(btnScale)) this.btnScale = clamp(btnScale, TOUCH.BTN_SCALE_MIN, TOUCH.BTN_SCALE_MAX);
+      const rawBtnOpacity = localStorage.getItem(BTN_OPACITY_KEY);
+      const btnOpacity = rawBtnOpacity === null ? NaN : Number(rawBtnOpacity);
+      if (Number.isFinite(btnOpacity)) this.btnOpacity = clamp(btnOpacity, TOUCH.BTN_OPACITY_MIN, TOUCH.BTN_OPACITY_MAX);
+      const rawOnboarded = localStorage.getItem(TOUCH_ONBOARDED_KEY);
+      if (rawOnboarded !== null) this.touchOnboarded = rawOnboarded === '1';
       const rawMusic = localStorage.getItem(MUSIC_KEY);
       const music = rawMusic === null ? NaN : Number(rawMusic);
       if (Number.isFinite(music) && music >= 0 && music <= 100) this.audio.setMusicVolume(music / 100);
@@ -506,28 +643,55 @@ export class Game {
     }
 
     this.el.menuBest.textContent = formatScore(Math.max(this.bestCampaign, this.bestEndless));
-    if (this.touchMode) this.enableTouchMode();
+    // ---- 6. touch controls, mobile shell, UI wiring, quality, resize
+    await stage('WIRING THE CONTROLS');
+    this.touchControls = new TouchControls(this.canvas, {
+      onTouchActivity: () => this.onTouchActivity(),
+      onMove: (x, y) => {
+        this.touchMoveX = x;
+        this.touchMoveY = y;
+      },
+      onLook: (dx, dy) => this.applyTouchLook(dx, dy),
+      onFirePress: () => {
+        this.firing = true;
+        this.fireBuffer = 0.16;
+        this.audio.unlock();
+      },
+      onFireRelease: (remaining) => {
+        if (remaining === 0) {
+          this.firing = false;
+          this.fireBuffer = 0;
+        }
+      },
+      onAimDown: () => this.onTouchAimDown(),
+      onAimUp: () => this.onTouchAimUp(),
+      onTap: (action) => this.onTouchTap(action),
+      onWeapon: (id) => this.switchWeapon(id),
+    });
+    this.shell = new MobileShell({
+      isTouchMode: () => this.touchMode,
+      isPlaying: () => this.state === 'playing',
+      onPauseRequested: () => this.pauseGame(),
+      onLayoutChange: () => this.onResize(),
+    });
+    this.applyInputModeUi();
     this.setupSettingsUi();
     this.bindInput();
     this.updateContinueButton();
-    this.applyQuality(this.quality.name, false);
+    this.applyQuality(this.qualityName, false);
+    this.applyTouchPrefs();
     this.onResize();
-  }
+    this.shell.refresh();
 
-  async init(): Promise<void> {
-    try {
-      await Promise.all([
-        document.fonts.load('700 100px Rajdhani'),
-        document.fonts.load('600 40px Rajdhani'),
-        document.fonts.load('400 30px "Share Tech Mono"'),
-      ]);
-      await document.fonts.ready;
-    } catch {
-      /* fonts are optional for the world dressing */
-    }
+    // ---- 7. boot overlay, perf probe, first frame, menu camera, onboarding
+    await stage('READY');
+    this.bootMs = performance.now();
     this.el.boot.classList.add('done');
+    this.setupPerfProbe();
     this.lastTime = performance.now();
     this.updateMenuCamera(0.016);
+    this.shell.refresh();
+    this.maybeShowOnboarding();
     const loop = (now: number) => {
       const raw = (now - this.lastTime) / 1000;
       this.lastTime = now;
@@ -538,6 +702,37 @@ export class Game {
   }
 
   // ================================================================== settings
+
+  private readTouchModePref(): 'auto' | 'on' | 'off' {
+    try {
+      const raw = localStorage.getItem(TOUCH_MODE_KEY);
+      if (raw === 'on' || raw === 'off' || raw === 'auto') return raw;
+    } catch {
+      /* storage unavailable */
+    }
+    return 'auto';
+  }
+
+  private store(key: string, value: string): void {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private setRangeFill(input: HTMLInputElement): void {
+    const min = Number(input.min) || 0;
+    const max = Number(input.max) || 100;
+    const v = Number(input.value);
+    input.style.setProperty('--p', `${clamp((v - min) / Math.max(0.0001, max - min), 0, 1) * 100}%`);
+  }
+
+  private markSegmented(group: HTMLElement | null, dataKey: string, value: string): void {
+    group?.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset[dataKey] === value);
+    });
+  }
 
   private setupSettingsUi(): void {
     const el = this.el;
@@ -553,95 +748,169 @@ export class Game {
     const music = readPercent(MUSIC_KEY, 50);
     const sfx = readPercent(SFX_KEY, 90);
 
-    el.sensRange.value = String(this.sens);
-    el.sensValue.textContent = this.sens.toFixed(2);
-    el.sensRange.style.setProperty('--p', `${((this.sens - 0.3) / (2.5 - 0.3)) * 100}%`);
+    const syncSens = (): void => {
+      el.sensRange.value = String(this.sens);
+      el.sensValue.textContent = this.sens.toFixed(2);
+      this.setRangeFill(el.sensRange);
+    };
+    const syncTouchSens = (): void => {
+      el.touchSensRange.value = String(this.touchSens);
+      el.touchSensValue.textContent = this.touchSens.toFixed(2);
+      this.setRangeFill(el.touchSensRange);
+    };
+    const syncTouchAds = (): void => {
+      el.touchAdsRange.value = String(this.touchAdsSens);
+      el.touchAdsValue.textContent = this.touchAdsSens.toFixed(2);
+      this.setRangeFill(el.touchAdsRange);
+    };
+    const syncBtnScale = (): void => {
+      el.btnScaleRange.value = String(this.btnScale);
+      el.btnScaleValue.textContent = this.btnScale.toFixed(2);
+      this.setRangeFill(el.btnScaleRange);
+    };
+    const syncBtnOpacity = (): void => {
+      el.btnOpacityRange.value = String(this.btnOpacity);
+      el.btnOpacityValue.textContent = this.btnOpacity.toFixed(2);
+      this.setRangeFill(el.btnOpacityRange);
+    };
 
+    syncSens();
     el.fovRange.value = String(this.fovSetting);
     el.fovValue.textContent = String(Math.round(this.fovSetting));
-    el.fovRange.style.setProperty('--p', `${((this.fovSetting - 70) / 30) * 100}%`);
+    this.setRangeFill(el.fovRange);
 
     el.musicRange.value = String(music);
     el.musicValue.textContent = String(Math.round(music));
-    el.musicRange.style.setProperty('--p', `${music}%`);
+    this.setRangeFill(el.musicRange);
     el.sfxRange.value = String(sfx);
     el.sfxValue.textContent = String(Math.round(sfx));
-    el.sfxRange.style.setProperty('--p', `${sfx}%`);
+    this.setRangeFill(el.sfxRange);
 
     el.invertY.checked = this.invertY;
     el.invertYValue.textContent = this.invertY ? 'ON' : 'OFF';
     el.shakeToggle.checked = this.shakeEnabled;
     el.shakeValue.textContent = this.shakeEnabled ? 'ON' : 'OFF';
 
+    syncTouchSens();
+    syncTouchAds();
+    el.touchAssistToggle.checked = this.touchAssist;
+    el.touchAssistValue.textContent = this.touchAssist ? 'ON' : 'OFF';
+    this.markSegmented(el.adsModeGroup, 'adsMode', this.adsToggle ? 'toggle' : 'hold');
+    el.leftFireToggle.checked = this.leftFire;
+    el.leftFireValue.textContent = this.leftFire ? 'ON' : 'OFF';
+    syncBtnScale();
+    syncBtnOpacity();
+    this.markSegmented(el.touchModeGroup, 'touchMode', this.touchModePref);
+
     el.sensRange.addEventListener('input', () => {
       this.sens = clamp(parseFloat(el.sensRange.value) || 1, 0.3, 2.5);
       el.sensValue.textContent = this.sens.toFixed(2);
-      el.sensRange.style.setProperty('--p', `${((this.sens - 0.3) / (2.5 - 0.3)) * 100}%`);
-      try {
-        localStorage.setItem(SENS_KEY, String(this.sens));
-      } catch {
-        /* ignore */
-      }
+      this.setRangeFill(el.sensRange);
+      this.store(SENS_KEY, String(this.sens));
     });
     el.fovRange.addEventListener('input', () => {
       this.fovSetting = clamp(parseFloat(el.fovRange.value) || WEAPON.HIP_FOV, 70, 100);
       el.fovValue.textContent = String(Math.round(this.fovSetting));
-      el.fovRange.style.setProperty('--p', `${((this.fovSetting - 70) / 30) * 100}%`);
-      try {
-        localStorage.setItem(FOV_KEY, String(this.fovSetting));
-      } catch {
-        /* ignore */
-      }
+      this.setRangeFill(el.fovRange);
+      this.store(FOV_KEY, String(this.fovSetting));
     });
     el.musicRange.addEventListener('input', () => {
       const v = clamp(parseFloat(el.musicRange.value) || 0, 0, 100);
       el.musicValue.textContent = String(Math.round(v));
-      el.musicRange.style.setProperty('--p', `${v}%`);
+      this.setRangeFill(el.musicRange);
       this.audio.unlock();
       this.audio.setMusicVolume(v / 100);
-      try {
-        localStorage.setItem(MUSIC_KEY, String(v));
-      } catch {
-        /* ignore */
-      }
+      this.store(MUSIC_KEY, String(v));
     });
     el.sfxRange.addEventListener('input', () => {
       const v = clamp(parseFloat(el.sfxRange.value) || 0, 0, 100);
       el.sfxValue.textContent = String(Math.round(v));
-      el.sfxRange.style.setProperty('--p', `${v}%`);
+      this.setRangeFill(el.sfxRange);
       this.audio.unlock();
       this.audio.setSfxVolume(v / 100);
-      try {
-        localStorage.setItem(SFX_KEY, String(v));
-      } catch {
-        /* ignore */
-      }
+      this.store(SFX_KEY, String(v));
     });
     el.invertY.addEventListener('change', () => {
       this.invertY = el.invertY.checked;
       el.invertYValue.textContent = this.invertY ? 'ON' : 'OFF';
-      try {
-        localStorage.setItem(INVERT_KEY, this.invertY ? '1' : '0');
-      } catch {
-        /* ignore */
-      }
+      this.store(INVERT_KEY, this.invertY ? '1' : '0');
     });
     el.shakeToggle.addEventListener('change', () => {
       this.shakeEnabled = el.shakeToggle.checked;
       el.shakeValue.textContent = this.shakeEnabled ? 'ON' : 'OFF';
       if (!this.shakeEnabled) this.shakeAmt = 0;
-      try {
-        localStorage.setItem(SHAKE_KEY, this.shakeEnabled ? '1' : '0');
-      } catch {
-        /* ignore */
+      this.store(SHAKE_KEY, this.shakeEnabled ? '1' : '0');
+    });
+
+    // touch-only feel settings
+    el.touchSensRange.addEventListener('input', () => {
+      this.touchSens = clamp(parseFloat(el.touchSensRange.value) || 1, TOUCH.LOOK_SENS_MIN, TOUCH.LOOK_SENS_MAX);
+      el.touchSensValue.textContent = this.touchSens.toFixed(2);
+      this.setRangeFill(el.touchSensRange);
+      this.store(TOUCH_SENS_KEY, String(this.touchSens));
+    });
+    el.touchAdsRange.addEventListener('input', () => {
+      this.touchAdsSens = clamp(parseFloat(el.touchAdsRange.value) || TOUCH.ADS_SENS_DEFAULT, TOUCH.ADS_SENS_MIN, TOUCH.ADS_SENS_MAX);
+      el.touchAdsValue.textContent = this.touchAdsSens.toFixed(2);
+      this.setRangeFill(el.touchAdsRange);
+      this.store(TOUCH_ADS_SENS_KEY, String(this.touchAdsSens));
+    });
+    el.touchAssistToggle.addEventListener('change', () => {
+      this.touchAssist = el.touchAssistToggle.checked;
+      el.touchAssistValue.textContent = this.touchAssist ? 'ON' : 'OFF';
+      this.store(TOUCH_ASSIST_KEY, this.touchAssist ? '1' : '0');
+    });
+    el.adsModeGroup.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest('button[data-ads-mode]') as HTMLButtonElement | null;
+      if (!btn) return;
+      const mode = btn.dataset.adsMode;
+      if (mode !== 'hold' && mode !== 'toggle') return;
+      this.adsToggle = mode === 'toggle';
+      this.markSegmented(el.adsModeGroup, 'adsMode', mode);
+      this.store(ADS_TOGGLE_KEY, this.adsToggle ? '1' : '0');
+      if (this.aiming && !this.touchAimHeld) {
+        this.aiming = false;
+        this.touchControls.setAimActive(false);
       }
+    });
+    el.leftFireToggle.addEventListener('change', () => {
+      this.leftFire = el.leftFireToggle.checked;
+      el.leftFireValue.textContent = this.leftFire ? 'ON' : 'OFF';
+      this.store(LEFT_FIRE_KEY, this.leftFire ? '1' : '0');
+      this.applyTouchPrefs();
+    });
+    el.btnScaleRange.addEventListener('input', () => {
+      this.btnScale = clamp(parseFloat(el.btnScaleRange.value) || 1, TOUCH.BTN_SCALE_MIN, TOUCH.BTN_SCALE_MAX);
+      el.btnScaleValue.textContent = this.btnScale.toFixed(2);
+      this.setRangeFill(el.btnScaleRange);
+      this.store(BTN_SCALE_KEY, String(this.btnScale));
+      this.applyTouchPrefs();
+    });
+    el.btnOpacityRange.addEventListener('input', () => {
+      this.btnOpacity = clamp(parseFloat(el.btnOpacityRange.value) || 1, TOUCH.BTN_OPACITY_MIN, TOUCH.BTN_OPACITY_MAX);
+      el.btnOpacityValue.textContent = this.btnOpacity.toFixed(2);
+      this.setRangeFill(el.btnOpacityRange);
+      this.store(BTN_OPACITY_KEY, String(this.btnOpacity));
+      this.applyTouchPrefs();
+    });
+    el.touchModeGroup.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest('button[data-touch-mode]') as HTMLButtonElement | null;
+      if (!btn) return;
+      const mode = btn.dataset.touchMode;
+      if (mode !== 'auto' && mode !== 'on' && mode !== 'off') return;
+      this.touchModePref = mode;
+      this.store(TOUCH_MODE_KEY, mode);
+      this.markSegmented(el.touchModeGroup, 'touchMode', mode);
+      if (mode === 'on') this.setInputMode(true);
+      else if (mode === 'off') this.setInputMode(false);
+      else this.setInputMode(this.detectTouch());
     });
 
     const onQualityClick = (ev: Event) => {
       const btn = (ev.target as HTMLElement).closest('button[data-quality]') as HTMLButtonElement | null;
       if (!btn) return;
       const name = btn.dataset.quality as QualityName | undefined;
-      if (!name || !QUALITY[name]) return;
+      if (name !== 'ultra' && name !== 'high' && name !== 'turbo') return;
       this.audio.unlock();
       this.audio.uiClick();
       this.applyQuality(name, true);
@@ -650,26 +919,158 @@ export class Game {
     el.pauseQuality.addEventListener('click', onQualityClick);
   }
 
+  private applyTouchPrefs(): void {
+    const root = document.documentElement;
+    root.style.setProperty('--btn-scale', String(this.btnScale));
+    root.style.setProperty('--btn-opacity', String(this.btnOpacity));
+    this.el.touchFireLeft?.classList.toggle('off', !this.leftFire);
+    this.touchControls?.setAimActive(this.aiming);
+  }
+
+  private applyInputModeUi(): void {
+    document.body.classList.toggle('touch', this.touchMode);
+    const note = document.querySelector('.lock-note div');
+    if (note) {
+      note.textContent = this.touchMode
+        ? 'TOUCH CONTROLS // LEFT STICK MOVE · DRAG TO LOOK · FIRE L / R'
+        : 'CLICK TO LOCK MOUSE';
+    }
+    this.markSegmented(this.el.touchModeGroup, 'touchMode', this.touchModePref);
+    this.el.touchFireLeft?.classList.toggle('off', !this.leftFire);
+    this.touchControls?.setEnabled(this.touchMode && this.state === 'playing' && !this.shell.isPortrait());
+  }
+
+  /**
+   * Switch input mode. Touch mode applies the phone quality overlay and shows touch UI;
+   * mouse mode keeps desktop controls, pointer lock and desktop visuals.
+   */
+  private setInputMode(touch: boolean): void {
+    if (this.touchMode === touch) {
+      this.applyInputModeUi();
+      return;
+    }
+    this.touchMode = touch;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchAimHeld = false;
+    if (touch) {
+      if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+      if (!this.qualitySaved) this.qualityName = 'turbo';
+    } else {
+      this.touchControls.reset();
+      this.firing = false;
+      this.fireBuffer = 0;
+      this.aiming = false;
+      if (!this.qualitySaved && this.qualityName === 'turbo') this.qualityName = 'high';
+    }
+    this.applyQuality(this.qualityName, false);
+    this.applyInputModeUi();
+    this.applyTouchPrefs();
+    this.shell.refresh();
+    if (!touch && this.state === 'playing' && !this.freeMouse) this.requestLock();
+  }
+
+  private onTouchActivity(): void {
+    this.audio.unlock();
+    if (this.touchMode) return;
+    if (this.touchModePref === 'off') return;
+    this.setInputMode(true);
+  }
+
+  private onTouchAimDown(): void {
+    this.touchAimHeld = true;
+    this.aiming = this.adsToggle ? !this.aiming : true;
+    this.touchControls.setAimActive(this.aiming);
+  }
+
+  private onTouchAimUp(): void {
+    this.touchAimHeld = false;
+    if (!this.adsToggle) {
+      this.aiming = false;
+      this.touchControls.setAimActive(false);
+    }
+  }
+
+  private onTouchTap(action: TouchAction): void {
+    if (this.state !== 'playing') return;
+    switch (action) {
+      case 'jump':
+        this.jumpBuffer = 0.13;
+        break;
+      case 'reload':
+        this.weapon.startReload();
+        break;
+      case 'dash':
+        this.tryDash();
+        break;
+      case 'shove':
+        this.tryMelee();
+        break;
+      case 'use':
+        this.tryActivateBeacon();
+        break;
+      case 'pause':
+        this.pauseGame();
+        break;
+      case 'upgrade':
+        this.showUpgradeDraft();
+        break;
+    }
+  }
+
+  private isIosBrowser(): boolean {
+    const ua = navigator.userAgent || '';
+    const ios = /iPad|iPhone|iPod/.test(ua) || (ua.includes('Macintosh') && navigator.maxTouchPoints > 1);
+    if (!ios) return false;
+    const standalone =
+      (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches);
+    return !standalone;
+  }
+
+  private maybeShowOnboarding(): void {
+    if (!this.touchMode || this.touchOnboarded || this.state !== 'menu') return;
+    this.showOnboarding();
+  }
+
+  private showOnboarding(): void {
+    if (!this.touchMode) return;
+    this.el.onboardIos.classList.toggle('hidden', !this.isIosBrowser());
+    this.el.onboard.classList.remove('hidden');
+    this.el.onboard.setAttribute('aria-hidden', 'false');
+  }
+
+  private closeOnboarding(): void {
+    this.el.onboard.classList.add('hidden');
+    this.el.onboard.setAttribute('aria-hidden', 'true');
+    if (!this.touchOnboarded) {
+      this.touchOnboarded = true;
+      this.store(TOUCH_ONBOARDED_KEY, '1');
+    }
+  }
+
   applyQuality(name: QualityName, persist: boolean): void {
-    const q = QUALITY[name];
+    const q = effectiveQuality(name, this.touchMode);
+    this.qualityName = name;
     this.quality = q;
+    this.renderer.shadowMap.enabled = q.shadow > 0;
     this.world.setQuality(q);
     this.anime.setQuality(q);
+    this.enemies.setQuality(q);
     this.effects.particleScale = q.particleScale;
     this.dprScale = 1;
-    this.perfAccum = 0;
-    this.perfFrames = 0;
-    this.perfCool = 0;
+    this.perfWindow = [];
+    this.perfWindowTime = 0;
+    this.perfCooldown = 1.5;
+    this.perfFastStreak = 0;
+    this.perfStep = 0;
     this.applyDpr();
     this.el.qualityTag.textContent = q.label;
-    this.el.menuQuality.querySelectorAll('button').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.quality === name));
-    this.el.pauseQuality.querySelectorAll('button').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.quality === name));
+    this.markSegmented(this.el.menuQuality, 'quality', name);
+    this.markSegmented(this.el.pauseQuality, 'quality', name);
     if (persist) {
-      try {
-        localStorage.setItem(QUALITY_KEY, name);
-      } catch {
-        /* ignore */
-      }
+      this.qualitySaved = true;
+      this.store(QUALITY_KEY, name);
     }
   }
 
@@ -711,31 +1112,90 @@ export class Game {
     }
   }
 
-  private enableTouchMode(): void {
-    this.touchMode = true;
-    document.body.classList.add('touch');
-    const note = document.querySelector('.lock-note div');
-    if (note) note.textContent = 'TOUCH CONTROLS // LEFT STICK MOVE · RIGHT SWIPE LOOK';
-  }
-
-  private resetTouchInput(): void {
-    this.touchStickId = null;
-    this.touchLookId = null;
-    this.touchMoveX = 0;
-    this.touchMoveY = 0;
-    if (this.el?.touchKnob) this.el.touchKnob.style.transform = '';
-    if (this.el?.touchUi) {
-      this.el.touchUi.querySelectorAll('.touch-btn.active').forEach((b) => b.classList.remove('active'));
-    }
+  private rotateView(yawDelta: number, pitchDelta: number, swayX: number, swayY: number): void {
+    this.player.yaw -= yawDelta;
+    const pitchSign = this.invertY ? -1 : 1;
+    this.player.pitch = clamp(this.player.pitch - pitchDelta * pitchSign, -1.45, 1.45);
+    this.weapon.addSway(swayX, swayY);
   }
 
   private applyLookDelta(mx: number, my: number, scale = 1): void {
     const zoom = lerp(1, 0.6, this.weapon.adsAmount);
     const k = WEAPON.BASE_SENS * this.sens * zoom * scale;
-    this.player.yaw -= mx * k;
-    const pitchSign = this.invertY ? -1 : 1;
-    this.player.pitch = clamp(this.player.pitch - my * k * pitchSign, -1.45, 1.45);
-    this.weapon.addSway(mx, my);
+    this.rotateView(mx * k, my * k, mx, my);
+  }
+
+  /** Touch look: independent touch sensitivity + ADS multiplier, with optional reticle friction. */
+  private applyTouchLook(dx: number, dy: number): void {
+    if (this.state !== 'playing') return;
+    let k = TOUCH.LOOK_BASE * this.touchSens;
+    if (this.aiming) k *= this.touchAdsSens;
+    if (this.touchAssist) k *= this.touchAssistFriction();
+    this.rotateView(dx * k, dy * k, dx * 0.5, dy * 0.5);
+  }
+
+  /**
+   * Reticle friction for touch: slows look deltas near a live yokai's body/crit sphere.
+   * Returns a scale in [1 - ASSIST_STRENGTH, 1]; never moves the camera on its own.
+   */
+  private touchAssistFriction(): number {
+    const list = this.enemies?.enemies;
+    if (!list || list.length === 0) return 1;
+    const p = this.player;
+    const cp = Math.cos(p.pitch);
+    const sp = Math.sin(p.pitch);
+    const sy = Math.sin(p.yaw);
+    const cy = Math.cos(p.yaw);
+    const fx = -sy * cp;
+    const fy = sp;
+    const fz = -cy * cp;
+    const px = p.pos.x;
+    const py = this.camGroundY + p.pos.y + ARENA.EYE_HEIGHT;
+    const pz = p.pos.z;
+    const rangeSq = TOUCH.ASSIST_RANGE * TOUCH.ASSIST_RANGE;
+    const bodyCone = TOUCH.ASSIST_CONE_BODY;
+    const critCone = TOUCH.ASSIST_CONE_CRIT;
+    let origin: THREE.Vector3 | undefined;
+    let look: THREE.Vector3 | undefined;
+    const blockedByBuilding = (dist: number): boolean => {
+      origin ??= new THREE.Vector3(px, py, pz);
+      look ??= new THREE.Vector3(fx, fy, fz);
+      const hit = raycastCity(origin, look, dist);
+      return hit !== null && hit.kind === 'building' && hit.t < dist - 0.3;
+    };
+    let best = 1;
+    for (const e of list) {
+      if (e.state === 'dying') continue;
+      const ex = e.pos.x - px;
+      const ez = e.pos.z - pz;
+      if (ex * ex + ez * ez > rangeSq) continue;
+      const baseY = e.group.position.y + e.hitBaseY;
+      // body centre
+      let vx = ex;
+      let vy = baseY + e.bodyY - py;
+      let vz = ez;
+      const bodyDist = Math.hypot(vx, vy, vz);
+      let inv = 1 / Math.max(0.0001, bodyDist);
+      let dot = clamp((vx * fx + vy * fy + vz * fz) * inv, -1, 1);
+      let angle = Math.acos(dot);
+      if (angle < bodyCone) {
+        const scale = 1 - TOUCH.ASSIST_STRENGTH * (1 - angle / bodyCone);
+        if (scale < best && !blockedByBuilding(bodyDist)) best = scale;
+      }
+      // crit (head) centre, offset forward along enemy yaw
+      vx = ex + Math.sin(e.yaw) * e.critFwd;
+      vy = baseY + e.critY - py;
+      vz = ez + Math.cos(e.yaw) * e.critFwd;
+      const critDist = Math.hypot(vx, vy, vz);
+      inv = 1 / Math.max(0.0001, critDist);
+      dot = clamp((vx * fx + vy * fy + vz * fz) * inv, -1, 1);
+      angle = Math.acos(dot);
+      if (angle < critCone) {
+        const scale = 1 - TOUCH.ASSIST_STRENGTH * (1 - angle / critCone);
+        if (scale < best && !blockedByBuilding(critDist)) best = scale;
+      }
+    }
+    return best;
   }
 
   /** Combined keyboard + left-stick input; forward/strafe in [-1, 1], vector clamped to unit length. */
@@ -744,7 +1204,7 @@ export class Game {
     let forward = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
     let strafe = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
     if (this.touchMode) {
-      forward += -this.touchMoveY;
+      forward += this.touchMoveY;
       strafe += this.touchMoveX;
     }
     const mag = Math.hypot(forward, strafe);
@@ -753,167 +1213,6 @@ export class Game {
       strafe /= mag;
     }
     return { forward, strafe, magnitude: Math.min(1, mag) };
-  }
-
-  private bindTouchInput(): void {
-    const el = this.el;
-    const canvas = this.canvas;
-
-    // Right-side / background swipe look. Buttons sit above the canvas so touches on them don't aim.
-    canvas.addEventListener(
-      'pointerdown',
-      (e) => {
-        if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
-        if (!this.touchMode) this.enableTouchMode();
-        if (this.state !== 'playing' || this.touchLookId !== null) return;
-        e.preventDefault();
-        this.audio.unlock();
-        this.touchLookId = e.pointerId;
-        this.touchLookX = e.clientX;
-        this.touchLookY = e.clientY;
-        try {
-          canvas.setPointerCapture(e.pointerId);
-        } catch {
-          /* ignore */
-        }
-      },
-      { passive: false },
-    );
-    // Left virtual stick: push full deflection forward to sprint.
-    const updateStick = (e: PointerEvent) => {
-      const rect = el.touchStick.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const radius = Math.max(1, rect.width * 0.34);
-      let dx = e.clientX - cx;
-      let dy = e.clientY - cy;
-      const len = Math.hypot(dx, dy);
-      if (len > radius) {
-        dx = (dx / len) * radius;
-        dy = (dy / len) * radius;
-      }
-      this.touchMoveX = dx / radius;
-      this.touchMoveY = dy / radius;
-      el.touchKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-    };
-    el.touchStick.addEventListener(
-      'pointerdown',
-      (e) => {
-        if (e.pointerType === 'touch' && !this.touchMode) this.enableTouchMode();
-        if (this.state !== 'playing' || this.touchStickId !== null) return;
-        e.preventDefault();
-        e.stopPropagation();
-        this.audio.unlock();
-        this.touchStickId = e.pointerId;
-        try {
-          el.touchStick.setPointerCapture(e.pointerId);
-        } catch {
-          /* ignore */
-        }
-        updateStick(e);
-      },
-      { passive: false },
-    );
-
-    // Window-level move/up so look, stick and held buttons keep working if capture is unsupported
-    // or the thumb slides off the control.
-    window.addEventListener(
-      'pointermove',
-      (e) => {
-        if (e.pointerId === this.touchStickId) {
-          e.preventDefault();
-          updateStick(e);
-        } else if (e.pointerId === this.touchLookId && this.state === 'playing') {
-          e.preventDefault();
-          const dx = e.clientX - this.touchLookX;
-          const dy = e.clientY - this.touchLookY;
-          this.touchLookX = e.clientX;
-          this.touchLookY = e.clientY;
-          this.applyLookDelta(dx, dy, 2.2);
-        }
-      },
-      { passive: false },
-    );
-    const releasePointer = (e: PointerEvent) => {
-      if (e.pointerId === this.touchLookId) this.touchLookId = null;
-      if (e.pointerId === this.touchStickId) {
-        this.touchStickId = null;
-        this.touchMoveX = 0;
-        this.touchMoveY = 0;
-        el.touchKnob.style.transform = '';
-      }
-    };
-    window.addEventListener('pointerup', releasePointer);
-    window.addEventListener('pointercancel', releasePointer);
-
-    const holdBtn = (btn: HTMLElement, onDown: () => void, onUp?: () => void): void => {
-      let downId: number | null = null;
-      const release = (e?: PointerEvent) => {
-        if (downId === null || !btn.classList.contains('active')) return;
-        if (e && e.pointerId !== downId) return;
-        downId = null;
-        btn.classList.remove('active');
-        onUp?.();
-      };
-      btn.addEventListener(
-        'pointerdown',
-        (e) => {
-          if (e.pointerType === 'touch' && !this.touchMode) this.enableTouchMode();
-          if (this.state !== 'playing') return;
-          e.preventDefault();
-          e.stopPropagation();
-          try {
-            btn.setPointerCapture(e.pointerId);
-          } catch {
-            /* ignore */
-          }
-          downId = e.pointerId;
-          btn.classList.add('active');
-          this.audio.unlock();
-          onDown();
-        },
-        { passive: false },
-      );
-      window.addEventListener('pointerup', release);
-      window.addEventListener('pointercancel', release);
-      btn.addEventListener('lostpointercapture', () => release());
-    };
-    const tapBtn = (btn: HTMLElement, fn: () => void): void => holdBtn(btn, fn);
-
-    holdBtn(
-      el.touchFire,
-      () => {
-        this.firing = true;
-        this.fireBuffer = 0.16;
-      },
-      () => {
-        this.firing = false;
-        this.fireBuffer = 0;
-      },
-    );
-    holdBtn(el.touchAim, () => (this.aiming = true), () => (this.aiming = false));
-    tapBtn(el.touchJump, () => {
-      if (this.state === 'playing') this.jumpBuffer = 0.13;
-    });
-    tapBtn(el.touchReload, () => {
-      if (this.state === 'playing') this.weapon.startReload();
-    });
-    tapBtn(el.touchDash, () => this.tryDash());
-    tapBtn(el.touchShove, () => this.tryMelee());
-    tapBtn(el.touchSwap, () => {
-      if (this.state !== 'playing') return;
-      const idx = WEAPON_ORDER.indexOf(this.activeWeapon);
-      this.switchWeapon(WEAPON_ORDER[(idx + 1) % WEAPON_ORDER.length]!);
-    });
-    tapBtn(el.touchUse, () => this.tryActivateBeacon());
-    tapBtn(el.touchPause, () => this.pauseGame());
-
-    el.upgradeChip.addEventListener('pointerdown', (e) => {
-      if (this.state !== 'playing' || this.upgradeCharges <= 0) return;
-      e.preventDefault();
-      this.audio.unlock();
-      this.showUpgradeDraft();
-    });
   }
 
   private pointerActive(): boolean {
@@ -936,9 +1235,13 @@ export class Game {
 
   private bindInput(): void {
     window.addEventListener('resize', () => this.onResize());
-    this.bindTouchInput();
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.state === 'playing' && !this.freeMouse) this.pauseGame();
+      if (document.hidden) {
+        this.audio.suspend();
+        if (this.state === 'playing' && !this.freeMouse) this.pauseGame();
+      } else if (this.state === 'playing') {
+        this.audio.resume();
+      }
     });
 
     document.addEventListener('pointerlockchange', () => {
@@ -954,9 +1257,13 @@ export class Game {
     });
 
     window.addEventListener('keydown', (e) => {
+      if (!this.el.onboard.classList.contains('hidden')) {
+        if (e.code === 'Escape') this.closeOnboarding();
+        return;
+      }
       if (e.code === 'Escape') {
         if (this.state === 'playing') {
-          if (this.freeMouse) this.pauseGame();
+          if (this.freeMouse || this.touchMode) this.pauseGame();
           else document.exitPointerLock();
         }
         return;
@@ -997,10 +1304,13 @@ export class Game {
     });
     window.addEventListener('blur', () => {
       this.keys.clear();
-      this.resetTouchInput();
+      this.touchControls.reset();
       this.firing = false;
       this.fireBuffer = 0;
       this.aiming = false;
+      this.touchAimHeld = false;
+      this.touchControls.setAimActive(false);
+      if (this.touchMode && this.state === 'playing' && !this.freeMouse) this.pauseGame();
     });
     document.addEventListener(
       'gesturestart',
@@ -1012,7 +1322,7 @@ export class Game {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (this.state !== 'playing' || !this.pointerActive() || Math.abs(e.deltaY) < 1) return;
+        if (this.state !== 'playing' || !this.pointerActive() || this.touchMode || Math.abs(e.deltaY) < 1) return;
         const idx = WEAPON_ORDER.indexOf(this.activeWeapon);
         const next = WEAPON_ORDER[(idx + (e.deltaY > 0 ? 1 : WEAPON_ORDER.length - 1)) % WEAPON_ORDER.length]!;
         this.switchWeapon(next);
@@ -1028,7 +1338,12 @@ export class Game {
     });
 
     document.addEventListener('mousedown', (e) => {
-      if (this.state !== 'playing' || this.touchMode) return;
+      if (this.state !== 'playing') return;
+      if (this.touchMode) {
+        // Hybrid devices: a real mouse click on the arena returns to mouse controls.
+        if (this.touchModePref === 'auto' && e.target === this.canvas) this.setInputMode(false);
+        return;
+      }
       if (!this.pointerActive() && !this.freeMouse) return;
       if (e.button === 0) {
         this.firing = true;
@@ -1039,6 +1354,7 @@ export class Game {
       }
     });
     document.addEventListener('mouseup', (e) => {
+      if (this.touchMode) return;
       if (e.button === 0) {
         this.firing = false;
         this.fireBuffer = 0;
@@ -1054,19 +1370,26 @@ export class Game {
       this.audio.uiClick();
       fn();
     };
-    el.btnStart.addEventListener('click', ui(() => this.startRun(false)));
-    el.btnContinue.addEventListener('click', ui(() => this.startRun(false, true)));
-    el.btnEndless.addEventListener('click', ui(() => this.startRun(true)));
-    el.btnResume.addEventListener('click', ui(() => this.resumeFromUi()));
+    const playUi = (fn: () => void) => (e: Event) => {
+      this.shell.enterPlayShell();
+      ui(fn)(e);
+    };
+    el.btnStart.addEventListener('click', playUi(() => this.startRun(false)));
+    el.btnContinue.addEventListener('click', playUi(() => this.startRun(false, true)));
+    el.btnEndless.addEventListener('click', playUi(() => this.startRun(true)));
+    el.btnResume.addEventListener('click', playUi(() => this.resumeFromUi()));
     el.btnUpgrade.addEventListener('click', ui(() => this.showUpgradeDraft()));
-    el.btnRestartPause.addEventListener('click', ui(() => this.startRun(this.endless)));
+    el.btnRestartPause.addEventListener('click', playUi(() => this.startRun(this.endless)));
     el.btnQuit.addEventListener('click', ui(() => this.abortToTitle()));
-    el.btnAgain.addEventListener('click', ui(() => this.startRun(this.endless)));
-    el.btnEndlessEnd.addEventListener('click', ui(() => this.startRun(true)));
+    el.btnAgain.addEventListener('click', playUi(() => this.startRun(this.endless)));
+    el.btnEndlessEnd.addEventListener('click', playUi(() => this.startRun(true)));
     el.btnToTitle.addEventListener('click', ui(() => this.abortToTitle()));
+    el.btnControls.addEventListener('click', ui(() => this.showOnboarding()));
+    el.btnFullscreen.addEventListener('click', ui(() => this.shell.enterPlayShell()));
+    el.btnOnboardDone.addEventListener('click', ui(() => this.closeOnboarding()));
     el.pause.addEventListener('mousedown', (e) => {
-      // clicking the dark backdrop resumes, same as the resume button
-      if (e.target === el.pause && this.state === 'paused') {
+      // clicking the dark backdrop resumes, same as the resume button (mouse only)
+      if (e.target === el.pause && this.state === 'paused' && !this.touchMode) {
         this.audio.unlock();
         this.resumeFromUi();
       }
@@ -1102,7 +1425,7 @@ export class Game {
     el.waveNum.textContent = '00';
     el.waypoint.classList.add('hidden');
     el.interact.classList.add('hidden');
-    el.touchUse.classList.remove('show');
+    this.touchControls.setUse(null);
     this.resetDistricts(endless);
     if (!endless) {
       if (continueCampaign && this.savedProgress.length > 0) {
@@ -1139,7 +1462,10 @@ export class Game {
     p.stepT = 0;
 
     this.keys.clear();
-    this.resetTouchInput();
+    this.touchControls.reset();
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchAimHeld = false;
     this.firing = false;
     this.aiming = false;
     this.sprinting = false;
@@ -1206,6 +1532,7 @@ export class Game {
       reloading: false,
       dash: -1,
       buff: '',
+      dreadEdge: -1,
     };
 
     el.killFeed.replaceChildren();
@@ -1234,40 +1561,55 @@ export class Game {
     (document.activeElement as HTMLElement | null)?.blur?.();
 
     this.state = 'playing';
+    this.touchControls.setEnabled(this.touchMode && !this.shell.isPortrait());
+    this.shell.refresh();
+    this.audio.resume();
     this.lastTime = performance.now();
     if (!this.freeMouse && !this.touchMode) this.requestLock();
+    if (this.touchMode && this.shell.isPortrait() && this.state === 'playing') this.pauseGame();
   }
 
   private pauseGame(): void {
     if (this.state !== 'playing') return;
     this.state = 'paused';
     this.keys.clear();
-    this.resetTouchInput();
+    this.touchControls.setEnabled(false);
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchAimHeld = false;
     this.firing = false;
+    this.fireBuffer = 0;
     this.aiming = false;
+    this.audio.suspend();
     const el = this.el;
     el.pause.classList.remove('hidden');
     el.pause.setAttribute('aria-hidden', 'false');
     el.body.dataset.state = 'paused';
     this.updateUpgradeOption();
+    this.shell.refresh();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
   }
 
   private resumeInternal(): void {
     if (this.state !== 'paused') return;
+    if (this.touchMode && this.shell.isPortrait()) return;
     this.state = 'playing';
     const el = this.el;
     el.pause.classList.add('hidden');
     el.pause.setAttribute('aria-hidden', 'true');
     el.body.dataset.state = 'playing';
+    this.touchControls.setEnabled(this.touchMode);
+    this.audio.resume();
     this.updateUpgradeOption();
+    this.perfWindow = [];
+    this.perfWindowTime = 0;
+    this.perfCooldown = 1;
     this.lastTime = performance.now();
-    this.perfAccum = 0;
-    this.perfFrames = 0;
   }
 
   private resumeFromUi(): void {
     if (this.state !== 'paused') return;
+    if (this.touchMode && this.shell.isPortrait()) return;
     if (this.freeMouse || this.touchMode) {
       this.resumeInternal();
       return;
@@ -1290,7 +1632,10 @@ export class Game {
     this.heartT = 0;
     this.state = 'menu';
     this.keys.clear();
-    this.resetTouchInput();
+    this.touchControls.setEnabled(false);
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchAimHeld = false;
     this.firing = false;
     this.aiming = false;
     this.sprinting = false;
@@ -1316,7 +1661,7 @@ export class Game {
     el.btnUpgrade.classList.add('hidden');
     el.waypoint.classList.add('hidden');
     el.interact.classList.add('hidden');
-    el.touchUse.classList.remove('show');
+    this.touchControls.setUse(null);
     el.draft.classList.add('hidden');
     this.upgradeCharges = 0;
     el.hitDir.classList.remove('show');
@@ -1338,6 +1683,8 @@ export class Game {
     el.menuBest.textContent = formatScore(Math.max(this.bestCampaign, this.bestEndless));
     el.damageVignette.style.opacity = '0';
     this.updateContinueButton();
+    this.audio.resume();
+    this.shell.refresh();
     this.lastTime = performance.now();
     this.camera.fov = 48;
     this.camera.updateProjectionMatrix();
@@ -1349,7 +1696,10 @@ export class Game {
     this.state = 'over';
     this.stats.time = this.runTime;
     this.keys.clear();
-    this.resetTouchInput();
+    this.touchControls.setEnabled(false);
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchAimHeld = false;
     this.firing = false;
     this.aiming = false;
     this.supplyLife = 0;
@@ -1417,6 +1767,7 @@ export class Game {
     el.crosshair.classList.remove('hit', 'crit', 'kill', 'ads', 'reloading');
     this.endT = 0;
     this.combo = 0;
+    this.shell.refresh();
   }
 
   private updateContinueButton(): void {
@@ -1487,8 +1838,12 @@ export class Game {
     const el = this.el;
     this.state = 'draft';
     this.keys.clear();
-    this.resetTouchInput();
+    this.touchControls.setEnabled(false);
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchAimHeld = false;
     this.firing = false;
+    this.fireBuffer = 0;
     this.aiming = false;
     el.pause.classList.add('hidden');
     el.pause.setAttribute('aria-hidden', 'true');
@@ -1503,7 +1858,8 @@ export class Game {
   private grantUpgrade(): void {
     this.upgradeCharges = Math.min(9, this.upgradeCharges + 1);
     this.updateUpgradeOption();
-    if (this.noticeT <= 0.05) this.showNotice('INK BLESSING READY // PAUSE + PRESS U', true, 2.8);
+    const msg = this.touchMode ? 'INK BLESSING READY // TAP CHIP OR PAUSE' : 'INK BLESSING READY // PAUSE + PRESS U';
+    if (this.noticeT <= 0.05) this.showNotice(msg, true, 2.8);
   }
 
   private updateUpgradeOption(): void {
@@ -1554,11 +1910,13 @@ export class Game {
     const el = this.el;
     el.draft.classList.add('hidden');
     el.draft.setAttribute('aria-hidden', 'true');
+    if (this.touchMode) this.shell.enterPlayShell();
     el.body.dataset.state = 'playing';
     this.state = 'playing';
+    this.touchControls.setEnabled(this.touchMode && !this.shell.isPortrait());
     this.lastTime = performance.now();
     this.updateUpgradeOption();
-    if (!this.freeMouse) this.requestLock();
+    if (!this.freeMouse && !this.touchMode) this.requestLock();
   }
 
   // ================================================================== callbacks
@@ -1712,6 +2070,8 @@ export class Game {
     this.aiming = false;
     this.firing = false;
     this.fireBuffer = 0;
+    this.touchAimHeld = false;
+    this.touchControls.setAimActive(false);
     this.audio.uiClick();
     const c = this.hudCache;
     c.ammo = -1;
@@ -1920,17 +2280,22 @@ export class Game {
     let wz = -cos * forward - sin * strafe;
     const wl = Math.hypot(wx, wz);
     if (wl > 0) {
-      wx /= wl;
-      wz /= wl;
+      wx = (wx / wl) * magnitude;
+      wz = (wz / wl) * magnitude;
     }
 
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.meleeCd = Math.max(0, this.meleeCd - dt);
     this.invulnT = Math.max(0, this.invulnT - dt);
 
-    const shift = k.has('ShiftLeft') || k.has('ShiftRight') || (this.touchMode && magnitude > 0.88 && forward > 0.45);
+    const touchPush = Math.hypot(this.touchMoveX, this.touchMoveY);
+    const shift =
+      k.has('ShiftLeft') ||
+      k.has('ShiftRight') ||
+      (this.touchMode && touchPush > TOUCH.SPRINT_FORWARD && this.touchMoveY > 0.45);
     const adsAmt = this.weapon.adsAmount;
     this.sprinting = shift && forward > 0 && wl > 0 && p.onGround && !this.aiming && !this.firing && this.dashT <= 0;
+    this.touchControls.setSprintActive(this.sprinting);
     let maxSpeed: number = this.sprinting ? PLAYER.SPRINT_SPEED : PLAYER.WALK_SPEED;
     if (this.aiming) maxSpeed = PLAYER.ADS_SPEED;
     maxSpeed *= this.upgrades.speed;
@@ -2208,6 +2573,12 @@ export class Game {
     if (!last) this.grantUpgrade();
   }
 
+  private spawnCapFor(kind: EnemyKind): number {
+    if (!this.touchMode) return kind === 'brute' ? 5 : 10;
+    // Mobile concession: fewer concurrent enemy meshes to stay within the phone draw-call budget.
+    return this.qualityName === 'turbo' ? 4 : 5;
+  }
+
   private updateWaves(dt: number): void {
     if (this.bannerT > 0) {
       this.bannerT -= dt;
@@ -2248,7 +2619,7 @@ export class Game {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0) {
           const kind = this.toSpawn[0]!;
-          const cap = kind === 'brute' ? 5 : 10;
+          const cap = this.spawnCapFor(kind);
           if (this.enemies.activeCount >= cap) {
             this.spawnTimer = 0.25;
           } else {
@@ -2414,13 +2785,13 @@ export class Game {
     if (ik !== this.interactKey) {
       this.interactKey = ik;
       if (this.interactTarget >= 0) {
-        el.interactName.textContent = `UNSEAL ${DISTRICTS[this.interactTarget]!.name}`;
-        el.touchUse.textContent = `UNSEAL ${DISTRICTS[this.interactTarget]!.name}`;
+        const label = `UNSEAL ${DISTRICTS[this.interactTarget]!.name}`;
+        el.interactName.textContent = label;
+        this.touchControls.setUse(label);
         el.interact.classList.remove('hidden');
-        el.touchUse.classList.add('show');
       } else {
         el.interact.classList.add('hidden');
-        el.touchUse.classList.remove('show');
+        this.touchControls.setUse(null);
       }
     }
 
@@ -2442,7 +2813,8 @@ export class Game {
       el.objectiveKicker.textContent = this.endless ? 'NEXT SEAL' : target.boss ? 'PRIORITY TARGET' : 'NEXT TARGET';
       el.objectiveName.textContent = target.name;
       el.objectiveDist.textContent = `${Math.round(nearDist)}m`;
-      el.objectiveSub.textContent = target.boss ? 'GRAND TORII // PRESS E' : 'REACH SHRINE SEAL + PRESS E';
+      const hint = this.touchMode ? 'TAP UNSEAL' : 'PRESS E';
+      el.objectiveSub.textContent = target.boss ? `GRAND TORII // ${hint}` : `REACH SHRINE SEAL + ${hint}`;
     } else if (this.intermission > 0) {
       el.objectiveKicker.textContent = 'STAND BY';
       el.objectiveName.textContent = 'SEAL RESTORED';
@@ -2487,7 +2859,7 @@ export class Game {
   private drawMinimap(dt: number): void {
     this.mapTimer -= dt;
     if (this.mapTimer > 0) return;
-    this.mapTimer = 0.1;
+    this.mapTimer = this.touchMode && this.qualityName === 'turbo' ? 0.18 : 0.1;
     const ctx = this.mapCtx;
     const canvas = this.el.minimap;
     const W = canvas.width;
@@ -2616,7 +2988,12 @@ export class Game {
       c.dash = dashK;
       el.dashFill.style.transform = `scaleX(${dashK})`;
       el.vitals.classList.toggle('dash-ready', dashK >= 0.99);
-      el.touchDash.classList.toggle('cooling', dashK < 0.99);
+    }
+    this.touchControls.setCooldowns(dashK, w.reloading, w.reloadProgress);
+    this.touchControls.setWeaponActive(this.activeWeapon);
+    for (const id of WEAPON_ORDER) {
+      const wp = this.arsenal[id];
+      this.touchControls.setWeaponAmmo(id, wp.ammo, wp.def.mag, wp.reloading);
     }
 
     // overdrive buff chip
@@ -2636,6 +3013,12 @@ export class Game {
     if (dmgK !== c.dmg) {
       c.dmg = dmgK;
       el.damageVignette.style.opacity = String(dmgK * 0.9);
+    }
+    // Direct-render phones have no AnimePass post grade, so drive the vermilion dread edge in CSS.
+    const dreadEdge = this.quality.post === 'direct' ? Math.round(clamp((this.dread - 0.2) * 0.62, 0, 0.48) * 20) / 20 : 0;
+    if (dreadEdge !== c.dreadEdge) {
+      c.dreadEdge = dreadEdge;
+      el.dreadEdge.style.opacity = String(dreadEdge);
     }
 
     // weapon + ammo
@@ -2755,37 +3138,141 @@ export class Game {
 
   // ================================================================== frame
 
+  private setupPerfProbe(): void {
+    try {
+      this.perfEnabled = new URLSearchParams(window.location.search).has('perf');
+    } catch {
+      this.perfEnabled = false;
+    }
+    try {
+      if (typeof PerformanceObserver !== 'undefined') {
+        const obs = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) if (e.duration >= 50) this.perfLongTasks++;
+        });
+        obs.observe({ type: 'longtask', buffered: true } as PerformanceObserverInit);
+      }
+    } catch {
+      /* longtask unsupported */
+    }
+    if (!this.perfEnabled) return;
+    const el = document.createElement('div');
+    el.id = 'perf-probe';
+    el.style.cssText =
+      'position:fixed;left:8px;bottom:112px;z-index:500;padding:4px 8px;background:rgba(0,0,0,.78);color:#7dff70;font:10px/1.4 monospace;white-space:pre;pointer-events:none;border-radius:4px;';
+    document.body.appendChild(el);
+    this.perfEl = el;
+  }
+
+  /** JSON snapshot for phone perf runs (`window.__NEON_BREACH__.perfReport()`). */
+  perfReport(): typeof this.perfLastReport {
+    const s = this.perfSamples.length > 1 ? [...this.perfSamples].sort((a, b) => a - b) : [1 / 60];
+    const at = (p: number): number => s[Math.min(s.length - 1, Math.max(0, Math.floor(p * (s.length - 1))))]!;
+    const p50 = at(0.5);
+    const p95 = at(0.95);
+    const lowN = Math.max(1, Math.floor(s.length * 0.01));
+    let worst = 0;
+    for (let i = 0; i < lowN; i++) worst += s[s.length - 1 - i]!;
+    const info = this.renderer.info;
+    const report = {
+      fps: Math.round(1 / Math.max(0.0001, p50)),
+      p50: +(p50 * 1000).toFixed(1),
+      p95: +(p95 * 1000).toFixed(1),
+      low1: Math.round(lowN / Math.max(0.0001, worst)),
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      points: info.render.points,
+      textures: info.memory.textures,
+      geometries: info.memory.geometries,
+      programs: info.programs?.length ?? 0,
+      dpr: +this.renderer.getPixelRatio().toFixed(2),
+      enemies: this.enemies.activeCount,
+      quality: this.quality.label,
+      bootMs: Math.round(this.bootMs),
+      longTasks: this.perfLongTasks,
+      dprScale: +this.dprScale.toFixed(2),
+      bootStages: this.bootStages.map((s) => ({ label: s.label, ms: s.ms })),
+    };
+    this.perfLastReport = report;
+    return report;
+  }
+
+  /** Last-resort effect trim once DPR reaches its floor, before an automatic Turbo downgrade. */
+  private applyGovernorEffects(): void {
+    const q = this.quality;
+    const reduced: QualitySettings = {
+      ...q,
+      bloom: 0,
+      msaa: 0,
+      beams: false,
+      skyDetail: 'cheap',
+      grass: Math.max(0.15, q.grass * 0.6),
+      lampLights: Math.max(0, q.lampLights - 1),
+      particleScale: q.particleScale * 0.75,
+    };
+    this.quality = reduced;
+    this.world.setQuality(reduced);
+    this.anime.setQuality(reduced);
+    this.enemies.setQuality(reduced);
+    this.effects.particleScale = reduced.particleScale;
+  }
+
   private updatePerf(rawDt: number): void {
     this.fpsTimer += rawDt;
     if (this.fpsTimer >= 0.4) {
       this.fpsTimer = 0;
       this.fpsShown = clamp(Math.round(this.fpsEma), 0, 999);
     }
-    // Ignore tab-switch / breakpoint stalls so they don't trigger a false downscale.
+    // Ignore tab-switch / breakpoint stalls so they never trigger a false downscale.
     if (rawDt <= 0 || rawDt > 0.25) return;
-    this.perfAccum += rawDt;
-    this.perfFrames++;
-    if (this.perfFrames >= 30) {
-      const avg = this.perfAccum / this.perfFrames;
-      this.perfAccum = 0;
-      this.perfFrames = 0;
-      if (this.perfCool > 0) {
-        this.perfCool--;
-        return;
-      }
-      if (avg > 0.0185 && this.dprScale > 0.55) {
-        this.dprScale = Math.max(0.55, this.dprScale - 0.12);
+    if (this.perfCooldown > 0) {
+      this.perfCooldown = Math.max(0, this.perfCooldown - rawDt);
+      return;
+    }
+    this.perfWindow.push(rawDt);
+    this.perfWindowTime += rawDt;
+    if (this.perfWindowTime < 1.0) return;
+    const sorted = [...this.perfWindow].sort((a, b) => a - b);
+    const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]!;
+    this.perfWindow = [];
+    this.perfWindowTime = 0;
+    // Phone Turbo targets a 30 fps floor; HIGH and desktop target 60 fps.
+    const slowLimit = this.touchMode ? (this.qualityName === 'turbo' ? 0.034 : 0.021) : 0.02;
+    const fastLimit = this.touchMode ? 0.0165 : 0.0155;
+    if (p95 > slowLimit) {
+      this.perfFastStreak = 0;
+      if (this.dprScale > 0.551) {
+        this.dprScale = Math.max(0.55, this.dprScale - 0.1);
         this.applyDpr();
-        this.perfCool = 1;
-      } else if (avg < 0.0135 && this.dprScale < 1) {
-        this.dprScale = Math.min(1, this.dprScale + 0.06);
-        this.applyDpr();
-        this.perfCool = 1;
+        this.perfCooldown = 0.8;
+      } else if (this.perfStep === 0) {
+        this.perfStep = 1;
+        this.applyGovernorEffects();
+        this.perfCooldown = 1.2;
+      } else if (this.touchMode && this.qualityName !== 'turbo' && this.perfStep === 1) {
+        this.perfStep = 2;
+        this.applyQuality('turbo', false);
+        this.showNotice('TURBO MODE // AUTO', true, 2.0);
+        this.perfCooldown = 2.0;
       }
+    } else if (p95 < fastLimit && this.dprScale < 0.999) {
+      this.perfFastStreak++;
+      if (this.perfFastStreak >= 3) {
+        this.perfFastStreak = 0;
+        this.dprScale = Math.min(1, this.dprScale + 0.05);
+        this.applyDpr();
+        this.perfCooldown = 1.0;
+      }
+    } else {
+      this.perfFastStreak = 0;
     }
   }
 
   private frame(rawDt: number): void {
+    this.renderer.info.reset();
+    if (rawDt > 0 && rawDt < 1.0) {
+      this.perfSamples.push(rawDt);
+      if (this.perfSamples.length > 300) this.perfSamples.shift();
+    }
     const dt = Math.min(0.05, Math.max(0.0001, rawDt));
     if (rawDt > 0 && rawDt < 0.5) {
       this.fpsEma = this.fpsEma === 0 ? 1 / rawDt : this.fpsEma * 0.92 + (1 / rawDt) * 0.08;
@@ -2892,6 +3379,17 @@ export class Game {
     }
 
     this.anime.render(this.scene, this.camera, this.elapsed, this.dread);
+
+    if (this.perfEnabled) {
+      this.perfHudTimer += rawDt;
+      if (this.perfHudTimer >= 0.3) {
+        this.perfHudTimer = 0;
+        const r = this.perfReport();
+        if (this.perfEl) {
+          this.perfEl.textContent = `${r.fps} fps  p50 ${r.p50.toFixed(1)}  p95 ${r.p95.toFixed(1)}  low1% ${r.low1}\ncalls ${r.calls}  tris ${(r.triangles / 1000).toFixed(0)}k  dpr ${r.dpr} (s ${r.dprScale})  ${r.quality}  enemies ${r.enemies}\nboot ${r.bootMs}ms  longtasks ${r.longTasks}`;
+        }
+      }
+    }
   }
 
   // ================================================================== debug helpers

@@ -4,7 +4,15 @@ import { createInkToonMaterial } from './cel';
 import { createKoiCanal } from './fish';
 import { buildTree } from './foliage';
 import { terrainHeight } from './terrain';
+import { getTextureTier } from './textures';
 import { makeRng, smoothstep, TAU } from './utils';
+
+/** Yields to the event loop without rAF so boot also completes in background tabs. */
+const yieldToMain = (): Promise<void> => {
+  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (scheduler && typeof scheduler.yield === 'function') return scheduler.yield();
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+};
 
 export interface LandmarksHandle {
   update(dt: number, elapsed: number): void;
@@ -113,11 +121,13 @@ function cyl(
   c: RGB,
   o: Rot = {},
 ): void {
-  push(ctx, new THREE.CylinderGeometry(rTop, rBot, h, o.seg ?? 10), x, y, z, c, o);
+  const seg = o.seg ?? 10;
+  push(ctx, new THREE.CylinderGeometry(rTop, rBot, h, getTextureTier() === 'phone' ? Math.min(seg, 6) : seg), x, y, z, c, o);
 }
 
 function cone(ctx: GeoCtx, r: number, h: number, x: number, y: number, z: number, c: RGB, o: Rot = {}): void {
-  push(ctx, new THREE.ConeGeometry(r, h, o.seg ?? 7), x, y, z, c, o);
+  const seg = o.seg ?? 7;
+  push(ctx, new THREE.ConeGeometry(r, h, getTextureTier() === 'phone' ? Math.min(seg, 5) : seg), x, y, z, c, o);
 }
 
 function sphere(
@@ -132,7 +142,8 @@ function sphere(
   sy = 1,
   sz = 1,
 ): void {
-  const g = new THREE.SphereGeometry(r, 8, 6);
+  const phone = getTextureTier() === 'phone';
+  const g = new THREE.SphereGeometry(r, phone ? 6 : 8, phone ? 4 : 6);
   g.scale(sx, sy, sz);
   push(ctx, g, x, y, z, c, o);
 }
@@ -211,7 +222,7 @@ function addMossShell(
   scores.sort((a, b) => a - b);
   const thr = scores[Math.min(scores.length - 1, Math.floor((1 - coverage) * scores.length))];
 
-  const N = 4;
+  const N = getTextureTier() === 'phone' ? 2 : 4;
   const P = ((N + 1) * (N + 2)) / 2;
   const gi = (i: number, j: number): number => i * (N + 1) - (i * (i - 1)) / 2 + j;
   const gp = new Float64Array(P * 3);
@@ -326,7 +337,7 @@ function addMossShell(
   // Bright moss sprouts: tiny crossed blades standing on the cushion, like the fuzzy sprouted moss
   // in the reference. Appended to the same shell buffers (one merged geometry per boulder).
   const sRng = makeRng(seed * 913 + 7);
-  const sproutCount = Math.floor(16 + coverage * 56);
+  const sproutCount = Math.floor((getTextureTier() === 'phone' ? 8 : 16) + coverage * (getTextureTier() === 'phone' ? 24 : 56));
   for (let sp = 0; sp < sproutCount; sp++) {
     const vi = Math.floor(sRng() * vcount);
     const bx = outPos[vi * 3]!;
@@ -417,7 +428,7 @@ function addCliff(ctx: GeoCtx, x: number, z: number, w: number, h: number, d: nu
     const ww = w * (0.3 + rng() * 0.12);
     const dd = d * (0.34 + rng() * 0.12);
     // PolyhedronGeometry is non-indexed; index it so it can merge with the indexed primitives.
-    const g = mergeVertices(new THREE.IcosahedronGeometry(1, 1));
+    const g = mergeVertices(new THREE.IcosahedronGeometry(1, getTextureTier() === 'phone' ? 0 : 1));
     const pos = g.attributes.position as THREE.BufferAttribute;
     const cols = new Float32Array(pos.count * 3);
     const cBase = i % 2 === 0 ? CLIFF : CLIFF_DARK;
@@ -827,6 +838,7 @@ function limbSeg(
   const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   const len = dir.length();
   if (len < 1e-5) return;
+  if (getTextureTier() === 'phone') seg = Math.min(seg, 4);
   const g = new THREE.CylinderGeometry(rB, rA, len, seg, 1);
   const pa = g.attributes.position as THREE.BufferAttribute;
   const cols = new Float32Array(pa.count * 3);
@@ -863,6 +875,7 @@ function addLoft(
   cLight: RGB,
   rot: { rx?: number; ry?: number; rz?: number } = {},
 ): void {
+  if (getTextureTier() === 'phone') seg = Math.min(seg, 6);
   const n = rings.length;
   const pos: number[] = [];
   const col: number[] = [];
@@ -940,8 +953,8 @@ function addTailFrond(
     'catmullrom',
     0.5,
   );
-  const rings = 9;
-  const seg = 5;
+  const rings = getTextureTier() === 'phone' ? 5 : 9;
+  const seg = getTextureTier() === 'phone' ? 4 : 5;
   const pos: number[] = [];
   const col: number[] = [];
   const uv: number[] = [];
@@ -1419,8 +1432,9 @@ const scaleCol = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
  * edges cupped upward in Y and the tip lifted. Vertex colours run base (dark) → tip (light).
  */
 function makePetal(len: number, width: number, cBase: RGB, cTip: RGB, cup = 0.36, tipLift = 0.3): THREE.BufferGeometry {
-  const ts = [0, 0.26, 0.56, 0.84, 1.0];
-  const ws = [0.14, 0.5, 0.54, 0.32, 0.03];
+  const phone = getTextureTier() === 'phone';
+  const ts = phone ? [0, 0.56, 1.0] : [0, 0.26, 0.56, 0.84, 1.0];
+  const ws = phone ? [0.14, 0.54, 0.03] : [0.14, 0.5, 0.54, 0.32, 0.03];
   const pos: number[] = [];
   const col: number[] = [];
   const uv: number[] = [];
@@ -1459,9 +1473,10 @@ function makePetal(len: number, width: number, cBase: RGB, cTip: RGB, cup = 0.36
 
 /** Single wildflower: bent stem, two stem leaves, a ring of cupped petals and a gold disc centre. */
 function addWildflower(ctx: GeoCtx, rng: () => number, x: number, y: number, z: number, size: number, color: RGB): void {
+  const phone = getTextureTier() === 'phone';
   const h = 0.14 + rng() * 0.24;
   const lean = (rng() - 0.5) * 0.36;
-  const stem = new THREE.CylinderGeometry(0.009, 0.016, h, 5);
+  const stem = new THREE.CylinderGeometry(0.009, 0.016, h, phone ? 3 : 5);
   stem.translate(0, h / 2, 0);
   stem.rotateZ(lean);
   stem.translate(x, y, z);
@@ -1470,7 +1485,7 @@ function addWildflower(ctx: GeoCtx, rng: () => number, x: number, y: number, z: 
   const topY = y + Math.cos(lean) * h;
 
   // Two small leaves along the stem.
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < (phone ? 1 : 2); i++) {
     const lg = makePetal(size * (0.6 + rng() * 0.2), size * 0.3, LEAF_GREEN_DARK, LEAF_GREEN_LIGHT, 0.3, 0.3);
     lg.rotateX(-0.5 - rng() * 0.5);
     lg.rotateY(rng() * TAU);
@@ -1479,7 +1494,7 @@ function addWildflower(ctx: GeoCtx, rng: () => number, x: number, y: number, z: 
   }
 
   // Petals fan out around the head, cupped upward.
-  const count = 5 + Math.floor(rng() * 3);
+  const count = phone ? 3 + Math.floor(rng() * 2) : 5 + Math.floor(rng() * 3);
   const cBase = scaleCol(color, 0.62);
   const cTip = mixCol(scaleCol(color, 1.12), FLOWER_WHITE, 0.22);
   const tilt = 0.34 + rng() * 0.34;
@@ -1491,7 +1506,7 @@ function addWildflower(ctx: GeoCtx, rng: () => number, x: number, y: number, z: 
     ctx.detail.push(pg);
   }
 
-  const centre = new THREE.SphereGeometry(size * 0.2, 7, 4);
+  const centre = new THREE.SphereGeometry(size * 0.2, phone ? 5 : 7, phone ? 3 : 4);
   centre.scale(1, 0.55, 1);
   centre.translate(topX, topY + size * 0.05, z);
   ctx.detail.push(paint(centre, FLOWER_CENTER));
@@ -1501,7 +1516,8 @@ function addWildflower(ctx: GeoCtx, rng: () => number, x: number, y: number, z: 
 function addFlowerHill(ctx: GeoCtx, x: number, z: number, r: number, seed = 1): void {
   const rng = makeRng(seed * 6131 + 17);
   const colors = [FLOWER_PINK, FLOWER_WHITE, FLOWER_YELLOW, FLOWER_VIOLET, FLOWER_PINK, FLOWER_WHITE];
-  for (let i = 0; i < 36; i++) {
+  const count = getTextureTier() === 'phone' ? 14 : 36;
+  for (let i = 0; i < count; i++) {
     const a = rng() * TAU;
     const rr = Math.sqrt(rng()) * r * 0.9;
     const px = x + Math.sin(a) * rr;
@@ -1629,7 +1645,7 @@ export const LANDMARK_OBSTACLES: Array<{ x: number; z: number; r: number }> = ((
   return out;
 })();
 
-export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
+export async function createLandmarks(scene: THREE.Scene): Promise<LandmarksHandle> {
   const ctx: GeoCtx = { detail: [], glow: [] };
   const gy = (x: number, z: number): number => terrainHeight(x, z);
   // --- Vermilion Bridge
@@ -1637,6 +1653,7 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   addArchedBridge(ctx, BRIDGE.x, BRIDGE.z, BRIDGE.spanX, BRIDGE.spanZ);
   sub(ctx, at(TOWER.x, gy(TOWER.x, TOWER.z), TOWER.z, 0), (c) => addLanternTower(c, 0, 0, 7.6));
   for (const [cx, cz, w, h, d, seed] of CLIFFS) addCliff(ctx, cx, cz, w, h, d, seed);
+  await yieldToMain();
   // --- Lantern Market
   sub(ctx, at(-58.6, gy(-58.6, -9.4), -9.4, Math.PI * 0.75), (c) => buildMarketStall(c, VERM, 1));
   sub(ctx, at(-43.4, gy(-43.4, -9.4), -9.4, -Math.PI * 0.75), (c) => buildMarketStall(c, TEAL, 2));
@@ -1644,6 +1661,7 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   addWindmillTower(ctx);
   sub(ctx, at(SHRINE.x, gy(SHRINE.x, SHRINE.z), SHRINE.z, SHRINE.ry), (c) => addShrine(c));
   for (const [hx, hz, r, seed] of HILLS) addFlowerHill(ctx, hx, hz, r, seed);
+  await yieldToMain();
   // --- Moon Pagoda
   sub(ctx, at(PAGODA.x, gy(PAGODA.x, PAGODA.z), PAGODA.z, 0), (c) => addPagoda(c, 0, 0));
   for (const sx of [-1, 1]) {
@@ -1652,6 +1670,7 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
       sub(ctx, at(lx, gy(lx, lz), lz, 0), (c) => addStoneLantern(c, 0, 0, 1.15));
     }
   }
+  await yieldToMain();
   // --- Grand Torii precinct (gate removed; guardians and lanterns remain)
   sub(ctx, at(9.4, gy(9.4, 9.4), 9.4, Math.PI / 4), (c) => addKitsune(c, 0, 0, 1.5));
   sub(ctx, at(9.4, gy(9.4, 24.6), 24.6, Math.PI * 0.75), (c) => addKitsune(c, 0, 0, 1.5));
@@ -1659,6 +1678,7 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   sub(ctx, at(24.6, gy(24.6, 17), 17, 0), (c) => addStoneLantern(c, 0, 0, 1.3));
   // --- Shared pines
   for (const [px, pz, ph, seed] of PINES) addPine(ctx, px, pz, ph, seed);
+  await yieldToMain();
 
   const meshes: THREE.Object3D[] = [];
   const geos: THREE.BufferGeometry[] = [];
@@ -1680,7 +1700,9 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
     mats.push(mat);
   };
   addMerged(ctx.detail, true);
+  await yieldToMain();
   addMerged(ctx.glow, false);
+  await yieldToMain();
 
   // --- Still moonlit canal water surface (thin sheet just above the canal bed)
   const waterLen = CANAL.x1 - CANAL.x0;
@@ -1790,6 +1812,7 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   mats.push(waterMat);
 
   // --- Koi gliding beneath the still water sheet
+  await yieldToMain();
   const koi = createKoiCanal(scene, {
     x0: CANAL.x0,
     x1: CANAL.x1,
@@ -1800,6 +1823,7 @@ export function createLandmarks(scene: THREE.Scene): LandmarksHandle {
   });
 
   // --- Rotating windmill sails
+  await yieldToMain();
   const sails = buildWindmillSails();
   const dirX = Math.sin(WINDMILL.yaw);
   const dirZ = Math.cos(WINDMILL.yaw);

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { AudioEngine } from './audio';
 import { pointBlocked, resolveCircle, sampleFlow, segmentBlocked, segmentSteer, spawnPointAround, updateFlowField } from './city';
 import { addInkOutline, createCelMaterial, createOutlineMaterial, createWashMaterial } from './cel';
-import { WORLD } from './constants';
+import { WORLD, type QualitySettings } from './constants';
 import { terrainHeight } from './terrain';
 import type { Effects } from './effects';
 import { createBloodTexture, createYokaiTextures } from './textures';
@@ -181,6 +182,11 @@ export class EnemyManager {
   private readonly bloodGeo: THREE.BufferGeometry;
   private readonly bloodMatProto: THREE.MeshBasicMaterial;
 
+  // quality flags (setQuality); defaults match desktop quality so spawns before the first call are unchanged
+  private enemyShadows = true;
+  private outlines = true;
+  private corpseCap = 9;
+
   // projectile
   private readonly proj: Projectile[] = [];
   private readonly tmpA = new THREE.Vector3();
@@ -341,8 +347,40 @@ export class EnemyManager {
     return null;
   }
 
+  /** Applies quality flags to live enemies and future spawns: outline hulls, enemy shadows and corpse cap. */
+  setQuality(q: QualitySettings): void {
+    this.enemyShadows = q.enemyShadows;
+    this.outlines = q.outlines;
+    this.corpseCap = Math.max(0, Math.floor(q.corpseCap));
+    for (const e of this.enemies) this.applyEnemyQuality(e);
+    this.trimCorpses(this.corpseCap);
+  }
+
+  private applyEnemyQuality(e: Enemy): void {
+    e.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      if (m.userData.outline || m.userData.inkOutline) {
+        m.visible = this.outlines;
+      } else {
+        m.castShadow = m.userData.baseCastShadow === true && this.enemyShadows;
+      }
+    });
+  }
+
+  /** Drops the oldest lingering corpses until at most `keep` remain. */
+  private trimCorpses(keep: number): void {
+    const dying = this.enemies.filter((o) => o.state === 'dying').sort((a, b) => b.dyingT - a.dyingT);
+    while (dying.length > keep) this.removeEnemy(dying.shift()!);
+  }
+
   private removeEnemy(e: Enemy): void {
     this.scene.remove(e.group);
+    const merged = e.group.userData.mergedGeos as THREE.BufferGeometry[] | undefined;
+    if (merged) {
+      for (const g of merged) g.dispose();
+      e.group.userData.mergedGeos = undefined;
+    }
     if (e.bloodMesh) {
       this.scene.remove(e.bloodMesh);
       (e.bloodMesh.material as THREE.Material).dispose();
@@ -526,6 +564,8 @@ export class EnemyManager {
         kind,
       );
     this.applyVariation(e);
+    this.mergeEnemyMeshes(e);
+    this.applyEnemyQuality(e);
 
     this.enemies.push(e);
 
@@ -575,6 +615,214 @@ export class EnemyManager {
       this.mesh(parent, this.geo.knob!, K.accent, x + side * 0.06, ay - 0.02, az - 0.02, 0, 0, 0, false).scale.set(1.35 * sc, 1.2 * sc, 1.2 * sc);
     }
     e.group.updateMatrixWorld(true);
+  }
+
+  /**
+   * Collapses lit meshes inside each animated/kept parent group into one mesh per material (+
+   * shadow flags), baking transforms into merged geometry. Animated/anchored groups (head, jaw,
+   * torso, arms, legs, hand/fore anchors, muzzles, scaleRoot) are boundaries: static sub-groups
+   * (fingers, walker hands, crawler fore) are flattened into their nearest boundary, never across
+   * animated groups. Outline hulls are merged separately and tagged `userData.outline` for quality
+   * toggling. Merged geometries are per-spawn (seeded faces/growths vary) and disposed in removeEnemy().
+   */
+  private mergeEnemyMeshes(e: Enemy): void {
+    const created: THREE.BufferGeometry[] = [];
+    const boundary = new Set<THREE.Object3D>([e.group, e.scaleRoot]);
+    const mark = (o: THREE.Object3D | null | undefined): void => {
+      if (o) boundary.add(o);
+    };
+    mark(e.parts.core);
+    mark(e.parts.torso);
+    mark(e.parts.head);
+    mark(e.parts.jaw);
+    mark(e.parts.armL);
+    mark(e.parts.armR);
+    mark(e.parts.legL);
+    mark(e.parts.legR);
+    mark(e.parts.kneeL);
+    mark(e.parts.kneeR);
+    for (const mz of e.parts.muzzles) boundary.add(mz);
+    e.group.traverse((o) => {
+      if (o.userData.mergeBoundary) boundary.add(o);
+      const hand = o.userData.hand as THREE.Object3D | undefined;
+      if (hand?.isObject3D) boundary.add(hand);
+      const fore = o.userData.fore as THREE.Object3D | undefined;
+      if (fore?.isObject3D) boundary.add(fore);
+    });
+    e.group.updateMatrixWorld(true);
+    for (const b of [...boundary]) {
+      if (b === e.group || (b as THREE.Sprite).isSprite || (b as THREE.Mesh).isMesh) continue;
+      this.mergeRegion(b, boundary, created);
+    }
+    if (created.length > 0) e.group.userData.mergedGeos = created;
+    // Tag outline hulls and remember each lit mesh's authored castShadow so setQuality can restore it.
+    e.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      if (m.userData.inkOutline || m.userData.outline) m.userData.outline = true;
+      else m.userData.baseCastShadow = m.castShadow;
+    });
+    e.group.updateMatrixWorld(true);
+  }
+
+  private mergeRegion(root: THREE.Object3D, boundary: Set<THREE.Object3D>, created: THREE.BufferGeometry[]): void {
+    interface OutlineItem {
+      outline: THREE.Mesh;
+      matrix: THREE.Matrix4;
+      material: THREE.Material;
+    }
+    interface Entry {
+      mesh: THREE.Mesh;
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      frustumCulled: boolean;
+      matrix: THREE.Matrix4;
+      outlines: OutlineItem[];
+    }
+    interface Bucket<T> {
+      material: THREE.Material;
+      list: T[];
+    }
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const entries: Entry[] = [];
+    const walk = (parent: THREE.Object3D): void => {
+      for (const child of parent.children) {
+        if (child === root || boundary.has(child)) continue;
+        const m = child as THREE.Mesh;
+        if (m.isMesh) {
+          if (m.userData.inkOutline || m.userData.outline) continue;
+          if (m.visible === false || (m as THREE.SkinnedMesh).isSkinnedMesh || m.morphTargetInfluences) continue;
+          const geo = m.geometry;
+          if (!geo || Array.isArray(m.material) || !m.material || Object.keys(geo.morphAttributes).length > 0 || !geo.index) continue;
+          // Only merge when children are purely outline hulls; never drop an animated/toggled child mesh.
+          const outlines: OutlineItem[] = [];
+          let blocked = false;
+          for (const c of m.children) {
+            const cm = c as THREE.Mesh;
+            if (cm.isMesh && (cm.userData.inkOutline || cm.userData.outline) && !Array.isArray(cm.material) && cm.material && cm.geometry.index) {
+              outlines.push({
+                outline: cm,
+                matrix: new THREE.Matrix4().multiplyMatrices(inv, cm.matrixWorld),
+                material: cm.material,
+              });
+            } else {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) continue;
+          entries.push({
+            mesh: m,
+            material: m.material,
+            castShadow: m.castShadow,
+            receiveShadow: m.receiveShadow,
+            renderOrder: m.renderOrder,
+            frustumCulled: m.frustumCulled,
+            matrix: new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld),
+            outlines,
+          });
+          continue; // children of a mesh are only outline hulls
+        }
+        if ((child as THREE.Sprite).isSprite || (child as THREE.Points).isPoints) continue;
+        walk(child);
+      }
+    };
+    walk(root);
+    if (entries.length === 0) return;
+
+    const litBuckets = new Map<string, Bucket<Entry>>();
+    for (const en of entries) {
+      const key = `${en.material.uuid}|${en.castShadow ? 1 : 0}|${en.receiveShadow ? 1 : 0}|${en.renderOrder}|${en.frustumCulled ? 1 : 0}`;
+      const b = litBuckets.get(key);
+      if (b) b.list.push(en);
+      else litBuckets.set(key, { material: en.material, list: [en] });
+    }
+
+    let mergedAny = false;
+    const consumed = new Set<Entry>();
+    for (const b of litBuckets.values()) {
+      if (b.list.length < 2) continue;
+      const geos: THREE.BufferGeometry[] = [];
+      for (const en of b.list) {
+        const g = en.mesh.geometry.clone();
+        g.applyMatrix4(en.matrix);
+        geos.push(g);
+      }
+      const mergedGeo = mergeGeometries(geos, false);
+      if (!mergedGeo) continue;
+      const first = b.list[0]!;
+      const merged = new THREE.Mesh(mergedGeo, first.material);
+      merged.castShadow = first.castShadow;
+      merged.receiveShadow = first.receiveShadow;
+      merged.renderOrder = first.renderOrder;
+      merged.frustumCulled = first.frustumCulled;
+      root.add(merged);
+      created.push(mergedGeo);
+      for (const en of b.list) consumed.add(en);
+      mergedAny = true;
+    }
+
+    // Outline hulls carry the shared ink material: merge them per material under the same parent.
+    const outlineItems: OutlineItem[] = [];
+    for (const en of entries) for (const it of en.outlines) outlineItems.push(it);
+    if (outlineItems.length > 0 && (mergedAny || outlineItems.length >= 2)) {
+      const buckets = new Map<string, Bucket<OutlineItem>>();
+      for (const it of outlineItems) {
+        const b = buckets.get(it.material.uuid);
+        if (b) b.list.push(it);
+        else buckets.set(it.material.uuid, { material: it.material, list: [it] });
+      }
+      for (const b of buckets.values()) {
+        const geos: THREE.BufferGeometry[] = [];
+        for (const it of b.list) {
+          const g = it.outline.geometry.clone();
+          g.applyMatrix4(it.matrix);
+          geos.push(g);
+        }
+        const mergedGeo = geos.length > 1 ? mergeGeometries(geos, false) : geos[0]!;
+        if (mergedGeo) {
+          const merged = new THREE.Mesh(mergedGeo, b.material);
+          merged.castShadow = false;
+          merged.receiveShadow = false;
+          merged.userData.outline = true;
+          merged.userData.inkOutline = true;
+          root.add(merged);
+          created.push(mergedGeo);
+          for (const it of b.list) it.outline.removeFromParent();
+        } else {
+          // Fallback (attribute mismatch): keep each outline hull as its own baked mesh.
+          for (let i = 0; i < b.list.length; i++) {
+            const it = b.list[i]!;
+            const g = geos[i]!;
+            const m = new THREE.Mesh(g, b.material);
+            m.castShadow = false;
+            m.receiveShadow = false;
+            m.userData.outline = true;
+            m.userData.inkOutline = true;
+            root.add(m);
+            created.push(g);
+            it.outline.removeFromParent();
+          }
+        }
+      }
+    }
+
+    for (const en of consumed) en.mesh.removeFromParent();
+
+    // Drop emptied static transform groups (boundary/anchored/non-group objects always stay).
+    const prune = (parent: THREE.Object3D): void => {
+      for (const child of [...parent.children]) {
+        if (boundary.has(child)) continue;
+        const m = child as THREE.Mesh;
+        if (m.isMesh || (child as THREE.Sprite).isSprite || (child as THREE.Points).isPoints) continue;
+        if (!(child as THREE.Group).isGroup) continue;
+        prune(child);
+        if (child.children.length === 0) parent.remove(child);
+      }
+    };
+    prune(root);
   }
 
   // ------------------------------------------------------------------ model builders
@@ -1333,6 +1581,7 @@ export class EnemyManager {
       const fore = new THREE.Group();
       fore.position.set(0, -0.42 * longArm, 0.01);
       fore.rotation.x = heavy ? -0.35 : -0.45;
+      fore.userData.mergeBoundary = true; // elbows are posed by animation; hands/fingers flatten into fore
       arm.add(fore);
       if (screamer) arm.userData.fore = fore; // walker pose bends the elbow into a raised claw
       put(fore, 'foreArm', skin, 0, -0.16 * longArm, 0, 0, 0, 0, thick * 1.02, longArm, thick * 1.02);
@@ -2212,15 +2461,9 @@ export class EnemyManager {
   }
 
   private kill(e: Enemy, crit: boolean): void {
-    // cap lingering corpses so big waves don't pile up hundreds of meshes
-    let dead = 0;
-    let oldest: Enemy | null = null;
-    for (const o of this.enemies) {
-      if (o.state !== 'dying') continue;
-      dead++;
-      if (!oldest || o.dyingT > oldest.dyingT) oldest = o;
-    }
-    if (dead >= 9 && oldest) this.removeEnemy(oldest);
+    // cap lingering corpses (setQuality-tunable) so big waves don't pile up hundreds of meshes
+    const cap = Math.max(0, Math.floor(this.corpseCap));
+    this.trimCorpses(Math.max(0, cap - 1));
 
     e.hp = 0;
     e.state = 'dying';
@@ -2300,6 +2543,7 @@ export class EnemyManager {
       if (e.kind === 'spitter') this.host.shake(0.25);
     }
     this.host.onKilled(e, crit);
+    if (cap <= 0) this.removeEnemy(e);
   }
 
   private spawnProjectile(

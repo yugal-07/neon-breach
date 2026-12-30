@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { AudioEngine } from './audio';
 import { type WeaponDef } from './constants';
 import { createCelMaterial, createOutlineMaterial, type CelOptions } from './cel';
@@ -121,6 +121,53 @@ function createPaperFlashTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * Collapse a rigid subtree of static view-model meshes into one mesh per material.
+ * Sprites/lights are re-parented to `root` with their baked transform; anything in
+ * `keep` (animated groups/markers) is left untouched.
+ */
+function mergeStatic(root: THREE.Group, keep: ReadonlySet<THREE.Object3D> = new Set()): void {
+  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const meshes: THREE.Mesh[] = [];
+  const walk = (obj: THREE.Object3D, parentMat: THREE.Matrix4): void => {
+    for (const child of [...obj.children]) {
+      if (keep.has(child)) continue;
+      child.updateMatrix();
+      const rel = new THREE.Matrix4().multiplyMatrices(parentMat, child.matrix);
+      if ((child as THREE.Sprite).isSprite || (child as THREE.Light).isLight) {
+        root.add(child);
+        rel.decompose(child.position, child.quaternion, child.scale);
+        continue;
+      }
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        const mat = mesh.material as THREE.Material;
+        const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+        for (const name of Object.keys(g.attributes)) {
+          if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+        }
+        g.applyMatrix4(rel);
+        const bag = buckets.get(mat);
+        if (bag) bag.push(g);
+        else buckets.set(mat, [g]);
+        meshes.push(mesh);
+        walk(mesh, rel);
+      } else {
+        walk(child, rel);
+      }
+    }
+  };
+  walk(root, new THREE.Matrix4());
+  for (const mesh of meshes) mesh.removeFromParent();
+  for (const [mat, list] of buckets) {
+    const merged = list.length === 1 ? list[0]! : mergeGeometries(list, false)!;
+    if (list.length !== 1) for (const g of list) g.dispose();
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.frustumCulled = false;
+    root.add(mesh);
+  }
+}
+
+/**
  * Procedural view-model weapon. Shared ammo/reload state and animation with a
  * distinct model and tuning per WeaponDef: Sumi Repeater (pulse), Tanegashima
  * matchlock (breacher) and Hankyu greatbow (rail).
@@ -134,7 +181,7 @@ export class Weapon {
   private readonly mag = new THREE.Group();
   private magBaseY = 0;
   private magBaseZ = -0.12;
-  private charging!: THREE.Mesh;
+  private charging!: THREE.Object3D;
   private chargingBaseZ = 0;
   private flashScale = 1;
   private readonly flash: THREE.Sprite;
@@ -619,7 +666,15 @@ export class Weapon {
       this.flashScale = 0.9;
     }
 
-    this.charging = chargingHandle;
+    // Charging handle is animated as a rigid body: wrap it so its static parts merge per material.
+    const chargingRoot = new THREE.Group();
+    chargingRoot.position.copy(chargingHandle.position);
+    chargingRoot.quaternion.copy(chargingHandle.quaternion);
+    chargingHandle.position.set(0, 0, 0);
+    chargingHandle.quaternion.identity();
+    chargingRoot.add(chargingHandle);
+    mergeStatic(chargingRoot);
+    this.charging = chargingRoot;
     g.add(this.charging);
 
     // Magazine / quiver / match box (animated during reload)
@@ -684,6 +739,7 @@ export class Weapon {
       }
     }
     g.add(this.mag);
+    mergeStatic(this.mag);
 
     // Muzzle anchor + HDR additive flash
     this.muzzle.position.copy(muzzlePos);
@@ -708,6 +764,8 @@ export class Weapon {
     this.flashLight.position.copy(this.muzzle.position);
     g.add(this.flashLight);
 
+    // Merge all static meshes by material; keep animated parts and effect objects separate.
+    mergeStatic(g, new Set<THREE.Object3D>([this.charging, this.mag, this.muzzle, this.flash, this.flashLight]));
     g.traverse((o) => {
       o.frustumCulled = false;
     });

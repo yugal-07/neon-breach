@@ -1,8 +1,28 @@
 import * as THREE from 'three';
 import { BUILDINGS, VILLAGE_FIELDS, type BuildingStyle } from './city';
-import { DISTRICTS, WORLD } from './constants';
+import { DISTRICTS, WORLD, type TextureTier } from './constants';
 import { grassDensity } from './terrain';
 import { makeRng, TAU } from './utils';
+
+/**
+ * Boot-time texture tier. Live quality switches do not regenerate textures;
+ * createWorld() calls setTextureTier() before creating any world textures.
+ */
+let textureTier: TextureTier = 'desktop';
+
+export function setTextureTier(tier: TextureTier): void {
+  textureTier = tier;
+}
+
+/** Boot-time texture tier; geometry builders read this for phone low-poly variants. */
+export function getTextureTier(): TextureTier {
+  return textureTier;
+}
+
+/** Cap anisotropy at 2 on the phone tier; desktop keeps its authored values. */
+function tierAniso(desktop: number): number {
+  return textureTier === 'phone' ? Math.min(2, desktop) : desktop;
+}
 
 function canvas2d(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
   const canvas = document.createElement('canvas');
@@ -17,172 +37,8 @@ function toTexture(canvas: HTMLCanvasElement, srgb: boolean): THREE.CanvasTextur
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = tierAniso(8);
   return tex;
-}
-
-/** Wet, panel-built metal deck. One tile repeats across the whole arena. */
-export function createFloorTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
-  const size = 1024;
-  const rng = makeRng(90210);
-  const albedo = canvas2d(size, size);
-  const rough = canvas2d(size, size);
-  const a = albedo.ctx;
-  const r = rough.ctx;
-
-  a.fillStyle = '#12161c';
-  a.fillRect(0, 0, size, size);
-  r.fillStyle = 'rgb(118,118,118)';
-  r.fillRect(0, 0, size, size);
-
-  const flecks = ['242, 234, 216', '63, 125, 131', '187, 138, 69', '178, 92, 61'];
-
-  const cells = 4;
-  const cs = size / cells;
-  for (let y = 0; y < cells; y++) {
-    for (let x = 0; x < cells; x++) {
-      const px = x * cs;
-      const py = y * cs;
-      const v = 14 + Math.floor(rng() * 10);
-      a.fillStyle = `rgb(${v + 2}, ${v + 5}, ${v + 8})`;
-      a.fillRect(px + 3, py + 3, cs - 6, cs - 6);
-
-      // Inner inset panel
-      a.strokeStyle = 'rgba(63, 125, 131, 0.32)';
-      a.lineWidth = 2;
-      a.strokeRect(px + 20, py + 20, cs - 40, cs - 40);
-      a.fillStyle = 'rgba(10, 14, 18, 0.6)';
-      a.fillRect(px + 30, py + 30, cs - 60, cs - 60);
-
-      // Panel seam
-      a.strokeStyle = 'rgba(8, 9, 11, 0.95)';
-      a.lineWidth = 7;
-      a.strokeRect(px + 2, py + 2, cs - 4, cs - 4);
-      a.strokeStyle = 'rgba(242, 234, 216, 0.16)';
-      a.lineWidth = 1.5;
-      a.strokeRect(px + 6, py + 6, cs - 12, cs - 12);
-
-      // Corner bolts
-      for (const [bx, by] of [
-        [px + 14, py + 14],
-        [px + cs - 14, py + 14],
-        [px + 14, py + cs - 14],
-        [px + cs - 14, py + cs - 14],
-      ]) {
-        a.fillStyle = 'rgba(242, 234, 216, 0.42)';
-        a.beginPath();
-        a.arc(bx, by, 3, 0, TAU);
-        a.fill();
-        a.fillStyle = 'rgba(15, 14, 12, 0.7)';
-        a.beginPath();
-        a.arc(bx + 1, by + 1, 1.6, 0, TAU);
-        a.fill();
-      }
-
-      // Vent slots or hazard panel on some tiles
-      if (rng() > 0.55) {
-        a.fillStyle = 'rgba(8, 9, 11, 0.5)';
-        for (let i = 0; i < 5; i++) a.fillRect(px + 50, py + 64 + i * 11, 100, 5);
-      }
-      if (rng() > 0.72) {
-        a.save();
-        a.beginPath();
-        a.rect(px + cs - 104, py + cs - 66, 74, 26);
-        a.clip();
-        a.fillStyle = 'rgba(187, 138, 69, 0.78)';
-        a.fillRect(px + cs - 104, py + cs - 66, 74, 26);
-        a.fillStyle = 'rgba(38, 35, 31, 0.94)';
-        for (let i = -4; i < 10; i++) {
-          a.beginPath();
-          a.moveTo(px + cs - 104 + i * 16, py + cs - 40);
-          a.lineTo(px + cs - 96 + i * 16, py + cs - 66);
-          a.lineTo(px + cs - 88 + i * 16, py + cs - 66);
-          a.lineTo(px + cs - 96 + i * 16, py + cs - 40);
-          a.closePath();
-          a.fill();
-        }
-        a.restore();
-      }
-
-      // Per-panel roughness variation
-      const rv = 104 + Math.floor(rng() * 54);
-      r.fillStyle = `rgb(${rv},${rv},${rv})`;
-      r.fillRect(px + 4, py + 4, cs - 8, cs - 8);
-      // Seams are rough
-      r.strokeStyle = 'rgb(215,215,215)';
-      r.lineWidth = 8;
-      r.strokeRect(px + 3, py + 3, cs - 6, cs - 6);
-    }
-  }
-
-  // Fine grain
-  for (let i = 0; i < 16000; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const bright = rng() > 0.45;
-    a.fillStyle = bright
-      ? `rgba(${flecks[Math.floor(rng() * flecks.length)], 0.06})`
-      : 'rgba(8, 9, 11, 0.08)';
-    const s = rng() * 2.2 + 0.4;
-    a.fillRect(x, y, s, s);
-  }
-
-  // Scuffs / streaks
-  for (let i = 0; i < 70; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const len = 20 + rng() * 110;
-    const ang = (rng() - 0.5) * 0.5 + (rng() > 0.5 ? 0 : Math.PI / 2);
-    const g = a.createLinearGradient(x, y, x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    const scuff = flecks[Math.floor(rng() * flecks.length)];
-    g.addColorStop(0, `rgba(${scuff}, 0)`);
-    g.addColorStop(0.5, `rgba(${scuff}, 0.11)`);
-    g.addColorStop(1, `rgba(${scuff}, 0)`);
-    a.strokeStyle = g;
-    a.lineWidth = 0.8 + rng() * 1.6;
-    a.beginPath();
-    a.moveTo(x, y);
-    a.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    a.stroke();
-
-    // Matching roughness streak
-    r.strokeStyle = 'rgba(40, 40, 40, 0.35)';
-    r.lineWidth = 2;
-    r.beginPath();
-    r.moveTo(x, y);
-    r.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    r.stroke();
-  }
-
-  // Wet puddles: smooth (low roughness) blobs with soft edges
-  for (let i = 0; i < 16; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const rad = 55 + rng() * 150;
-    const g = r.createRadialGradient(x, y, rad * 0.15, x, y, rad);
-    g.addColorStop(0, 'rgba(22, 22, 22, 0.92)');
-    g.addColorStop(0.55, 'rgba(34, 34, 34, 0.65)');
-    g.addColorStop(1, 'rgba(60, 60, 60, 0)');
-    r.fillStyle = g;
-    r.beginPath();
-    r.ellipse(x, y, rad, rad * (0.5 + rng() * 0.4), rng() * Math.PI, 0, TAU);
-    r.fill();
-
-    // Darken albedo slightly in the puddle
-    const ag = a.createRadialGradient(x, y, rad * 0.1, x, y, rad);
-    ag.addColorStop(0, 'rgba(6, 8, 12, 0.46)');
-    ag.addColorStop(1, 'rgba(6, 8, 12, 0)');
-    a.fillStyle = ag;
-    a.beginPath();
-    a.ellipse(x, y, rad, rad * 0.75, rng() * Math.PI, 0, TAU);
-    a.fill();
-  }
-
-  const map = toTexture(albedo.canvas, true);
-  const roughnessMap = toTexture(rough.canvas, false);
-  map.repeat.set(3, 3);
-  roughnessMap.repeat.set(3, 3);
-  return { map, roughnessMap };
 }
 
 // ------------------------------------------------------------------ per-style wall material swatches
@@ -1043,7 +899,7 @@ const FACADES: Record<BuildingStyle, { seed: number; draw: (ctx: CanvasRendering
  */
 export function createFacadeTextures(): Record<BuildingStyle, THREE.CanvasTexture> {
   const out = {} as Record<BuildingStyle, THREE.CanvasTexture>;
-  const scale = 2;
+  const scale = textureTier === 'phone' ? 1 : 2;
   for (const style of Object.keys(FACADES) as BuildingStyle[]) {
     const { canvas, ctx } = canvas2d(TILE * scale, TILE * scale);
     ctx.scale(scale, scale);
@@ -1067,7 +923,9 @@ export function createFacadeTextures(): Record<BuildingStyle, THREE.CanvasTextur
 export function createRoofTextures(): { tile: THREE.CanvasTexture; thatch: THREE.CanvasTexture } {
   // Kawara: vertical ribbed indigo-grey tile rows with soft pale highlights, per-tile tone shifts and sumi joints.
   const size = 512;
-  const { canvas, ctx } = canvas2d(size, size);
+  const out = textureTier === 'phone' ? 256 : size;
+  const { canvas, ctx } = canvas2d(out, out);
+  ctx.scale(out / size, out / size);
   const rng = makeRng(0xf00d1);
   ctx.fillStyle = '#b7bdc6';
   ctx.fillRect(0, 0, size, size);
@@ -1126,11 +984,12 @@ export function createRoofTextures(): { tile: THREE.CanvasTexture; thatch: THREE
   const tile = new THREE.CanvasTexture(canvas);
   tile.colorSpace = THREE.SRGBColorSpace;
   tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
-  tile.anisotropy = 8;
+  tile.anisotropy = tierAniso(8);
 
   // Thatch: warm straw strands running down the slope with layered shadow bands.
-  const th = canvas2d(size, size);
+  const th = canvas2d(out, out);
   const c = th.ctx;
+  c.scale(out / size, out / size);
   c.fillStyle = '#c9b17e';
   c.fillRect(0, 0, size, size);
   const trng = makeRng(0x7a7c4);
@@ -1184,15 +1043,16 @@ export function createRoofTextures(): { tile: THREE.CanvasTexture; thatch: THREE
   const thatch = new THREE.CanvasTexture(th.canvas);
   thatch.colorSpace = THREE.SRGBColorSpace;
   thatch.wrapS = thatch.wrapT = THREE.RepeatWrapping;
-  thatch.anisotropy = 8;
+  thatch.anisotropy = tierAniso(8);
   return { tile, thatch };
 }
 
 /** Painted ground map for the 136 m playable square: moonlit meadow, packed-earth lanes, flagstone plazas, fields, canal stones and soft AO. */
 export function createTerrainTextures(): THREE.CanvasTexture {
   const size = 1024;
-  const { canvas, ctx } = canvas2d(size * 2, size * 2);
-  ctx.scale(2, 2);
+  const out = textureTier === 'phone' ? 1024 : size * 2;
+  const { canvas, ctx } = canvas2d(out, out);
+  ctx.scale(out / size, out / size);
   const rng = makeRng(0x7e44a1);
   const S = size / (WORLD.HALF * 2);
   const px = (x: number): number => (x + WORLD.HALF) * S;
@@ -1673,31 +1533,7 @@ export function createTerrainTextures(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 8;
-  return tex;
-}
-
-/** Sparse distant facade tile: washi plaster, timber rails and one warm shoji window. */
-export function createWindowTexture(): THREE.CanvasTexture {
-  const rng = makeRng(4411);
-  const { canvas, ctx } = canvas2d(TILE, TILE);
-  swatchBase(ctx, rng, [42, 43, 45]);
-
-  // Hand-drawn floor courses wrap cleanly across the tile.
-  cleanJointH(ctx, 0, 96, W.mid, 0.6, 2.2, 2);
-  cleanJointH(ctx, 0, 224, W.mid, 0.5, 1.8, 1.8);
-  cleanJointV(ctx, 196, 0, W.mid, 0.42, 1.8, 1.8);
-
-  // One glowing shoji window with a dark timber surround.
-  shojiPanel(ctx, rng, 58, 126, 56, 68, 3, 4, P.ink);
-  ctx.fillStyle = pc(P.terracotta, 0.82);
-  ctx.fillRect(50, 196, 72, 6);
-  ctx.fillStyle = pc(P.ink, 0.85);
-  ctx.fillRect(50, 202, 72, 2);
-
-  const tex = toTexture(canvas, true);
-  // The skyline boxes have 0..1 face UVs, so bake a sparse tile count.
-  tex.repeat.set(2, 6);
+  tex.anisotropy = tierAniso(8);
   return tex;
 }
 
@@ -1722,11 +1558,12 @@ export function createGlowTexture(): THREE.CanvasTexture {
 
 /** Center floor emblem decal: brushed enso, vermilion sun disc and five shrine-seal marks. */
 export function createEmblemTexture(): THREE.CanvasTexture {
-  const s = 1024;
+  const s = textureTier === 'phone' ? 512 : 1024;
   const { canvas, ctx } = canvas2d(s, s);
   const c = s / 2;
   ctx.clearRect(0, 0, s, s);
   ctx.translate(c, c);
+  ctx.scale(s / 1024, s / 1024);
   const ink = '#1A1714';
   const indigo = '#2C4666';
   const vermilion = '#C8402A';
@@ -1826,7 +1663,7 @@ export function createEmblemTexture(): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = tierAniso(8);
   return tex;
 }
 
@@ -1836,7 +1673,10 @@ export function createSignTexture(
 ): THREE.CanvasTexture {
   const w = 1024;
   const h = 512;
-  const { canvas, ctx } = canvas2d(w, h);
+  const outW = textureTier === 'phone' ? 512 : w;
+  const outH = textureTier === 'phone' ? 256 : h;
+  const { canvas, ctx } = canvas2d(outW, outH);
+  ctx.scale(outW / w, outH / h);
   const rng = makeRng(variant === 'sector' ? 7 : variant === 'city' ? 19 : 31);
 
   // Washi board with soft fibre mottling.
@@ -1947,30 +1787,7 @@ export function createSignTexture(
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
-}
-
-/** Small warning / lane-decal texture for the deck. */
-export function createWarningTexture(): THREE.CanvasTexture {
-  const w = 512;
-  const h = 128;
-  const { canvas, ctx } = canvas2d(w, h);
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = 'rgba(200, 150, 62, 0.9)';
-  ctx.fillRect(0, 0, w, h);
-  for (let i = -2; i < 18; i++) {
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(26, 23, 20, 0.95)' : 'rgba(200, 64, 42, 0.92)';
-    ctx.beginPath();
-    ctx.moveTo(i * 40, h);
-    ctx.lineTo(i * 40 + 20, h);
-    ctx.lineTo(i * 40 + 68, 0);
-    ctx.lineTo(i * 40 + 48, 0);
-    ctx.closePath();
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = tierAniso(8);
   return tex;
 }
 
@@ -2041,7 +1858,7 @@ export function createCreepTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = tierAniso(8);
   return tex;
 }
 
@@ -2149,102 +1966,8 @@ export function createBloodTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = tierAniso(8);
   return tex;
-}
-
-/** Tileable washi-stone street: pale paper-stone slabs with sumi joints and indigo wash. */
-export function createStreetTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
-  const size = 512;
-  const rng = makeRng(7331);
-  const albedo = canvas2d(size, size);
-  const rough = canvas2d(size, size);
-  const a = albedo.ctx;
-  const r = rough.ctx;
-  a.fillStyle = '#d6c6a3';
-  a.fillRect(0, 0, size, size);
-  r.fillStyle = 'rgb(180,180,180)';
-  r.fillRect(0, 0, size, size);
-
-  // Large soft washes: indigo in the hollows, warm washi highlights on worn stone.
-  for (let i = 0; i < 26; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const rad = 30 + rng() * 100;
-    const g = a.createRadialGradient(x, y, 0, x, y, rad);
-    g.addColorStop(0, rng() > 0.42 ? 'rgba(44, 70, 102, 0.11)' : 'rgba(248, 240, 221, 0.2)');
-    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    a.fillStyle = g;
-    a.beginPath();
-    a.arc(x, y, rad, 0, TAU);
-    a.fill();
-    // wrap the wash across tile edges
-    a.beginPath();
-    a.arc(x - size, y, rad, 0, TAU);
-    a.fill();
-    a.beginPath();
-    a.arc(x, y - size, rad, 0, TAU);
-    a.fill();
-  }
-
-  // Stone slab joints (sumi ink rules, wrapped).
-  const cells = 4;
-  const cs = size / cells;
-  a.strokeStyle = 'rgba(26, 23, 20, 0.34)';
-  a.lineCap = 'round';
-  for (let i = 0; i < cells; i++) {
-    for (let pass = 0; pass < 2; pass++) {
-      a.lineWidth = 1.6 + rng() * 1.4;
-      const p = i * cs + (rng() - 0.5) * 3 + 2;
-      a.beginPath();
-      if (pass === 0) {
-        a.moveTo(0, p);
-        a.bezierCurveTo(cs, p + (rng() - 0.5) * 4, cs * 2, p + (rng() - 0.5) * 4, size, p);
-      } else {
-        a.moveTo(p, 0);
-        a.bezierCurveTo(p + (rng() - 0.5) * 4, cs, p + (rng() - 0.5) * 4, cs * 2, p, size);
-      }
-      a.stroke();
-    }
-  }
-
-  // Paper/stone grain.
-  for (let i = 0; i < 6000; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const s = 0.6 + rng() * 1.8;
-    const q = rng();
-    a.fillStyle =
-      q > 0.62
-        ? `rgba(250, 244, 228, ${0.06 + rng() * 0.1})`
-        : q > 0.28
-          ? `rgba(96, 82, 62, ${0.05 + rng() * 0.09})`
-          : `rgba(44, 70, 102, ${0.05 + rng() * 0.07})`;
-    a.fillRect(x, y, s, s);
-  }
-
-  // Sumi cracks.
-  for (let i = 0; i < 12; i++) {
-    let x = rng() * size;
-    let y = rng() * size;
-    let ang = rng() * TAU;
-    a.strokeStyle = 'rgba(26, 23, 20, 0.4)';
-    a.lineWidth = 0.8 + rng() * 1.4;
-    a.beginPath();
-    a.moveTo(x, y);
-    for (let k = 0; k < 5; k++) {
-      ang += (rng() - 0.5) * 0.9;
-      x += Math.cos(ang) * (10 + rng() * 18);
-      y += Math.sin(ang) * (10 + rng() * 18);
-      a.lineTo(x, y);
-    }
-    a.stroke();
-  }
-
-  const map = toTexture(albedo.canvas, true);
-  map.repeat.set(1, 1);
-  const roughnessMap = toTexture(rough.canvas, false);
-  return { map, roughnessMap };
 }
 
 /** Minecraft-style grass tuft cutout: a fan of tapered blades on a transparent background. */
@@ -2289,7 +2012,7 @@ export function createGrassTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = tierAniso(4);
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   return tex;
@@ -2311,7 +2034,7 @@ function patternTexture(
   tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
-  tex.anisotropy = 4;
+  tex.anisotropy = tierAniso(4);
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   return tex;
@@ -2604,7 +2327,7 @@ export function createCropAtlas(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = tierAniso(4);
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   return tex;

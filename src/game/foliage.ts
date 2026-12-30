@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getTextureTier } from './textures';
 import { clamp, makeRng, TAU } from './utils';
 
 /**
@@ -80,7 +81,21 @@ const LEAF_TRIS: ReadonlyArray<readonly [number, number, number]> = [
 // Brightness gradient along the leaf (base -> tip) so blades catch the moon.
 const LEAF_SHADE = [0.78, 0.95, 1.02, 1.06, 1.08, 1.1, 1.15, 1.22];
 
+// Phone tier: 4-vertex folded kite (2 tris instead of 8), same take on the leaf blade.
+const LOW_LEAF_SHAPE: ReadonlyArray<readonly [number, number, number]> = [
+  [0, -0.5, 0.0],
+  [-0.34, -0.08, 0.05],
+  [0.34, -0.08, 0.05],
+  [0, 0.6, 0.0],
+];
+const LOW_LEAF_TRIS: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 2, 1],
+  [1, 2, 3],
+];
+const LOW_LEAF_SHADE = [0.82, 0.98, 1.1, 1.2];
+
 class TreeGeo {
+  readonly low = getTextureTier() === 'phone';
   private pos: number[] = [];
   private nor: number[] = [];
   private col: number[] = [];
@@ -126,6 +141,8 @@ class TreeGeo {
     const d = this.dir.subVectors(p1, p0);
     if (d.lengthSq() < 1e-8) return;
     d.normalize();
+    // Phone tier: cap trunk/limb ring resolution; desktop keeps its authored segments.
+    if (this.low) seg = Math.max(3, Math.min(seg, 4));
     this.ref.set(0, 1, 0);
     if (Math.abs(d.y) > 0.9) this.ref.set(1, 0, 0);
     const u = this.uAxis.crossVectors(d, this.ref).normalize();
@@ -169,8 +186,11 @@ class TreeGeo {
     const sx = len * widthRatio;
     const base = this.count;
     const shade = this.tmp;
-    for (let i = 0; i < LEAF_SHAPE.length; i++) {
-      const [px, py, pz] = LEAF_SHAPE[i]!;
+    const shape = this.low ? LOW_LEAF_SHAPE : LEAF_SHAPE;
+    const tris = this.low ? LOW_LEAF_TRIS : LEAF_TRIS;
+    const shades = this.low ? LOW_LEAF_SHADE : LEAF_SHADE;
+    for (let i = 0; i < shape.length; i++) {
+      const [px, py, pz] = shape[i]!;
       const droop = py > 0 ? -py * py * 0.26 : 0;
       const wx = center.x + this.xAxis.x * px * sx + dir.x * py * len + this.zAxis.x * (pz * len + droop * len);
       const wy = center.y + this.xAxis.y * px * sx + dir.y * py * len + this.zAxis.y * (pz * len + droop * len);
@@ -180,11 +200,11 @@ class TreeGeo {
       const ny = this.zAxis.y + this.xAxis.y * px * 0.35;
       const nz = this.zAxis.z + this.xAxis.z * px * 0.35;
       const nl = Math.hypot(nx, ny, nz) || 1;
-      scaleC(c, LEAF_SHADE[i]!, shade);
+      scaleC(c, shades[i]!, shade);
       this.vert(wx, wy, wz, nx / nl, ny / nl, nz / nl, shade, 0.5 + px * 0.5, py + 0.5);
     }
-    for (let i = 0; i < LEAF_TRIS.length; i++) {
-      const t = LEAF_TRIS[i]!;
+    for (let i = 0; i < tris.length; i++) {
+      const t = tris[i]!;
       this.idx.push(base + t[0], base + t[1], base + t[2]);
     }
   }
@@ -286,8 +306,9 @@ function addRosette(
   const side2 = new THREE.Vector3().crossVectors(ax, side).normalize();
   const spin = rng() * TAU;
   const col: RGB = [0, 0, 0];
-  for (let i = 0; i < count; i++) {
-    const a = spin + (i / count) * TAU + (rng() - 0.5) * 0.6;
+  const n = g.low ? Math.max(2, Math.ceil(count * 0.6)) : count;
+  for (let i = 0; i < n; i++) {
+    const a = spin + (i / n) * TAU + (rng() - 0.5) * 0.6;
     const radial = new THREE.Vector3()
       .addScaledVector(side, Math.cos(a))
       .addScaledVector(side2, Math.sin(a));
@@ -420,24 +441,26 @@ export function buildTree(x: number, y: number, z: number, h: number, seed: numb
   trunkPoint(x, y, z, h, lx, lz, kind === 'pine' ? 0.72 : 0.78, p2);
   trunkPoint(x, y, z, h, lx, lz, 0.96, p3);
 
+  const low = g.low;
+  const segMain = low ? 5 : 7;
   if (kind === 'pine') {
     // Straight tapered trunk with a root flare.
     const flare = new THREE.Vector3(x, y + h * 0.06, z);
-    g.cylinder(p0, flare, r0 * 1.45, r0 * 1.02, 7, TRUNK_DARK, TRUNK);
+    g.cylinder(p0, flare, r0 * 1.45, r0 * 1.02, segMain, TRUNK_DARK, TRUNK);
     const pts = [flare, p1, p2, p3];
     const radii = [r0, r0 * 0.74, r0 * 0.5, r0 * 0.24];
     for (let i = 0; i < pts.length - 1; i++) {
-      g.cylinder(pts[i]!, pts[i + 1]!, radii[i]!, radii[i + 1]!, 7, i === 0 ? TRUNK : TRUNK_LIGHT, TRUNK_LIGHT);
+      g.cylinder(pts[i]!, pts[i + 1]!, radii[i]!, radii[i + 1]!, segMain, i === 0 ? TRUNK : TRUNK_LIGHT, TRUNK_LIGHT);
     }
     const pal = PINE_PALETTE;
     const needleLen = 0.3 * scale;
     const needleW = 0.13;
-    const tiers = 7;
+    const tiers = low ? 5 : 7;
     for (let k = 0; k < tiers; k++) {
       const t = k / (tiers - 1);
       const heightFrac = 0.36 + 0.58 * t;
       const trunkP = trunkPoint(x, y, z, h, lx, lz, heightFrac, new THREE.Vector3());
-      const branches = k === tiers - 1 ? 3 : 4 + (seed + k) % 2;
+      const branches = k === tiers - 1 ? (low ? 2 : 3) : low ? 3 : 4 + (seed + k) % 2;
       const baseAz = k * 1.1 + rng() * 0.6;
       for (let b = 0; b < branches; b++) {
         const az = baseAz + (b / branches) * TAU + (rng() - 0.5) * 0.5;
@@ -454,7 +477,7 @@ export function buildTree(x: number, y: number, z: number, h: number, seed: numb
         // Needle sprays along the outer 70% of each branch, plus a tip bunch.
         const p = new THREE.Vector3();
         const tan = new THREE.Vector3();
-        const nodes = 5;
+        const nodes = low ? 3 : 5;
         for (let n = 0; n < nodes; n++) {
           sampleBent(trunkP, mid, end, 0.3 + (n / (nodes - 1)) * 0.7, p, tan);
           addRosette(g, rng, p, tan, needleLen * (1 - n * 0.06), needleW, pal, 7, 0.8);
@@ -486,10 +509,10 @@ export function buildTree(x: number, y: number, z: number, h: number, seed: numb
   const flare = new THREE.Vector3(x, y + h * 0.07, z);
   const fork = trunkPoint(x, y, z, h, lx, lz, 0.4, new THREE.Vector3());
   const top = trunkPoint(x, y, z, h, lx, lz, 0.86, new THREE.Vector3());
-  g.cylinder(p0, flare, r0 * 1.5, r0 * 1.08, 7, TRUNK_DARK, TRUNK);
-  g.cylinder(flare, fork, r0 * 1.08, r0 * 0.86, 7, TRUNK, TRUNK);
-  g.cylinder(fork, p2, r0 * 0.86, r0 * 0.58, 7, TRUNK, TRUNK_LIGHT);
-  g.cylinder(p2, top, r0 * 0.58, r0 * 0.28, 6, TRUNK_LIGHT, TRUNK_LIGHT);
+  g.cylinder(p0, flare, r0 * 1.5, r0 * 1.08, segMain, TRUNK_DARK, TRUNK);
+  g.cylinder(flare, fork, r0 * 1.08, r0 * 0.86, segMain, TRUNK, TRUNK);
+  g.cylinder(fork, p2, r0 * 0.86, r0 * 0.58, segMain, TRUNK, TRUNK_LIGHT);
+  g.cylinder(p2, top, r0 * 0.58, r0 * 0.28, low ? 4 : 6, TRUNK_LIGHT, TRUNK_LIGHT);
 
   const opts: GrowOpts = {
     pal,
@@ -544,7 +567,7 @@ export function buildShrub(x: number, y: number, z: number, s: number, seed: num
     alongRosettes: 2,
   };
   const base = new THREE.Vector3(x, y, z);
-  const stems = 5;
+  const stems = g.low ? 3 : 5;
   for (let k = 0; k < stems; k++) {
     const az = (k / stems) * TAU + rng() * 0.7;
     const fromVert = 0.55 + rng() * 0.35;

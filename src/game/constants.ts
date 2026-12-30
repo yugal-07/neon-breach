@@ -1,60 +1,131 @@
 export type QualityName = 'ultra' | 'high' | 'turbo';
+export type PostMode = 'hdr' | 'ldr' | 'direct';
+export type SkyDetail = 'full' | 'cheap';
+export type TextureTier = 'desktop' | 'phone';
 
 export interface QualitySettings {
   name: QualityName;
   label: string;
   dprCap: number;
   shadow: number;
-  reflW: number;
-  reflH: number;
   particleScale: number;
-  dust: boolean;
   beams: boolean;
   msaa: number;
   bloom: number;
+  post: PostMode;
+  enemyShadows: boolean;
+  outlines: boolean;
+  skyDetail: SkyDetail;
+  grass: number;
+  corpseCap: number;
+  lampLights: number;
 }
 
+/** Desktop profiles: ULTRA / HIGH visuals stay as designed. */
 export const QUALITY: Record<QualityName, QualitySettings> = {
   ultra: {
     name: 'ultra',
     label: 'ULTRA',
     dprCap: 1.5,
     shadow: 1536,
-    reflW: 512,
-    reflH: 384,
     particleScale: 1.15,
-    dust: true,
     beams: true,
     msaa: 4,
     bloom: 1.0,
+    post: 'hdr',
+    enemyShadows: true,
+    outlines: true,
+    skyDetail: 'full',
+    grass: 1,
+    corpseCap: 9,
+    lampLights: 4,
   },
   high: {
     name: 'high',
     label: 'HIGH',
     dprCap: 1.25,
     shadow: 1024,
-    reflW: 384,
-    reflH: 288,
     particleScale: 0.9,
-    dust: true,
     beams: true,
     msaa: 4,
     bloom: 0.75,
+    post: 'hdr',
+    enemyShadows: true,
+    outlines: true,
+    skyDetail: 'full',
+    grass: 1,
+    corpseCap: 9,
+    lampLights: 4,
   },
   turbo: {
     name: 'turbo',
     label: 'TURBO',
     dprCap: 1,
     shadow: 512,
-    reflW: 192,
-    reflH: 144,
     particleScale: 0.55,
-    dust: false,
     beams: false,
     msaa: 0,
     bloom: 0,
+    post: 'hdr',
+    enemyShadows: true,
+    outlines: true,
+    skyDetail: 'full',
+    grass: 1,
+    corpseCap: 9,
+    lampLights: 0,
   },
 };
+
+/** Phone overlays layered on top of the base profile whenever touch mode is active. */
+export const MOBILE_QUALITY_OVERLAY: Record<QualityName, Partial<QualitySettings>> = {
+  ultra: {
+    dprCap: 1.25,
+    shadow: 1024,
+    msaa: 2,
+    bloom: 0.85,
+    post: 'hdr',
+    enemyShadows: true,
+    outlines: true,
+    skyDetail: 'full',
+    grass: 0.8,
+    corpseCap: 6,
+    lampLights: 4,
+  },
+  high: {
+    dprCap: 1.1,
+    shadow: 512,
+    msaa: 0,
+    bloom: 0.45,
+    post: 'ldr',
+    enemyShadows: false,
+    outlines: true,
+    skyDetail: 'cheap',
+    grass: 0.5,
+    corpseCap: 4,
+    particleScale: 0.75,
+    lampLights: 2,
+  },
+  turbo: {
+    dprCap: 0.9,
+    shadow: 0,
+    msaa: 0,
+    bloom: 0,
+    post: 'direct',
+    enemyShadows: false,
+    outlines: false,
+    skyDetail: 'cheap',
+    grass: 0.3,
+    corpseCap: 4,
+    particleScale: 0.5,
+    beams: false,
+    lampLights: 0,
+  },
+};
+
+/** Base + phone overlay (no mutation of the shared tables). */
+export function effectiveQuality(name: QualityName, touchMode: boolean): QualitySettings {
+  return touchMode ? { ...QUALITY[name], ...MOBILE_QUALITY_OVERLAY[name] } : QUALITY[name];
+}
 
 export const ARENA = {
   EYE_HEIGHT: 1.72,
@@ -179,6 +250,27 @@ export const WEAPON = {
   HIP_FOV: 78,
   SPRINT_FOV: 83,
   BASE_SENS: 0.0022,
+} as const;
+
+/** Touch-only input feel. Kept separate from mouse constants so desktop stays untouched. */
+export const TOUCH = {
+  /** Radians per CSS px at touch sensitivity 1.0, hip fire. ~150° per 700px swipe. */
+  LOOK_BASE: 0.0035,
+  LOOK_SENS_MIN: 0.3,
+  LOOK_SENS_MAX: 2.5,
+  ADS_SENS_DEFAULT: 0.7,
+  ADS_SENS_MIN: 0.3,
+  ADS_SENS_MAX: 1.5,
+  DEADZONE: 0.12,
+  SPRINT_FORWARD: 0.85,
+  ASSIST_CONE_BODY: 0.06,
+  ASSIST_CONE_CRIT: 0.03,
+  ASSIST_STRENGTH: 0.35,
+  ASSIST_RANGE: 38,
+  BTN_SCALE_MIN: 0.85,
+  BTN_SCALE_MAX: 1.25,
+  BTN_OPACITY_MIN: 0.4,
+  BTN_OPACITY_MAX: 1.0,
 } as const;
 
 export const DASH = {
@@ -381,12 +473,20 @@ export const BEST_ENDLESS_KEY = 'neon-breach-best-endless';
 export const PROGRESS_KEY = 'neon-breach-progress';
 export const QUALITY_KEY = 'neon-breach-quality';
 export const SENS_KEY = 'neon-breach-sens';
-export const VOL_KEY = 'neon-breach-vol';
 export const MUSIC_KEY = 'neon-breach-music';
 export const SFX_KEY = 'neon-breach-sfx';
 export const FOV_KEY = 'neon-breach-fov';
 export const INVERT_KEY = 'neon-breach-inverty';
 export const SHAKE_KEY = 'neon-breach-shake';
+export const TOUCH_MODE_KEY = 'neon-breach-touch-mode';
+export const TOUCH_SENS_KEY = 'neon-breach-touch-sens';
+export const TOUCH_ADS_SENS_KEY = 'neon-breach-touch-ads-sens';
+export const TOUCH_ASSIST_KEY = 'neon-breach-touch-assist';
+export const ADS_TOGGLE_KEY = 'neon-breach-ads-toggle';
+export const LEFT_FIRE_KEY = 'neon-breach-left-fire';
+export const BTN_SCALE_KEY = 'neon-breach-btn-scale';
+export const BTN_OPACITY_KEY = 'neon-breach-btn-opacity';
+export const TOUCH_ONBOARDED_KEY = 'neon-breach-touch-onboarded';
 
 export const HDR = {
   cyan: [0.18, 1.9, 2.6] as [number, number, number],

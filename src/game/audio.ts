@@ -1,6 +1,11 @@
 import type { WeaponId } from './constants';
 import type { EnemyKind } from './enemies';
 
+/** Decay time-constant (s) of the rough live-voice estimate used to trim layers under load. */
+const VOICE_TAU = 0.25;
+/** Estimated live-node saturation point; above it secondary layers are skipped. */
+const VOICE_CAP = 30;
+
 /**
  * All sound is synthesized with WebAudio - no audio files to download.
  * Weapon, yokai and UI cues are short procedural bursts; the music bed layers
@@ -17,14 +22,21 @@ export class AudioEngine {
   private nextStepTime = 0;
   private step = 0;
   private musicStarted = false;
+  private suspended = false;
   private masterVolume = 0.7;
   private musicVolume = 0.5;
   private sfxVolume = 0.9;
   private muted = false;
+  private voiceLoad = 0;
+  private voiceLoadT = 0;
+  private saturated = false;
 
   unlock(): void {
+    if (this.suspended) return;
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+      // A suspended context (e.g. after backgrounding) must not leave the music scheduler stopped.
+      this.ensureMusicScheduler();
       return;
     }
     const Ctor: typeof AudioContext | undefined =
@@ -64,6 +76,30 @@ export class AudioEngine {
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
   }
 
+  /** Pause/hidden/fullscreen exit: stop the music interval and suspend the audio context. */
+  suspend(): void {
+    this.suspended = true;
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.voiceLoad = 0;
+    this.saturated = false;
+    if (this.ctx) {
+      this.voiceLoadT = this.ctx.currentTime;
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  /** Resume/unlock: wake the context and restart the music scheduler if music had already begun. */
+  resume(): void {
+    this.suspended = false;
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+    this.ensureMusicScheduler();
+  }
+
   setVolume(volume01: number): void {
     this.masterVolume = Math.max(0, Math.min(1, volume01));
     if (this.ctx && !this.muted) {
@@ -97,6 +133,33 @@ export class AudioEngine {
     return this.ctx ? this.ctx.currentTime : 0;
   }
 
+  private decayLoad(): number {
+    const ctx = this.ctx;
+    if (!ctx) return 0;
+    const now = ctx.currentTime;
+    if (now > this.voiceLoadT) {
+      this.voiceLoad *= Math.exp(-(now - this.voiceLoadT) / VOICE_TAU);
+      this.voiceLoadT = now;
+    }
+    return this.voiceLoad;
+  }
+
+  /** Rough count of recently created short-lived nodes, decayed exponentially. */
+  private trackVoices(nodes: number): void {
+    this.voiceLoad = this.decayLoad() + nodes;
+  }
+
+  /** True while many voices overlap; cues trim secondary layers instead of piling on nodes. */
+  private isBusy(): boolean {
+    const load = this.decayLoad();
+    if (this.saturated) {
+      if (load < VOICE_CAP * 0.35) this.saturated = false;
+    } else if (load > VOICE_CAP) {
+      this.saturated = true;
+    }
+    return this.saturated;
+  }
+
   private noise(
     duration: number,
     gain: number,
@@ -108,7 +171,8 @@ export class AudioEngine {
     dest?: AudioNode,
   ): AudioBufferSourceNode | null {
     const ctx = this.ctx;
-    if (!ctx) return null;
+    if (!ctx || this.suspended) return null;
+    this.trackVoices(3);
     const t = ctx.currentTime + when;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -140,7 +204,8 @@ export class AudioEngine {
     destination?: AudioNode,
   ): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.suspended) return;
+    this.trackVoices(2);
     const t = ctx.currentTime + when;
     const osc = ctx.createOscillator();
     osc.type = type;
@@ -165,25 +230,31 @@ export class AudioEngine {
     bright = 1,
     dest?: AudioNode,
     echo = false,
+    lean = false,
   ): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.suspended) return;
+    this.trackVoices(lean ? 3 : 5);
     const t = ctx.currentTime + when;
     const out = dest ?? this.sfxBus;
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(freq * 1.012, t);
     osc.frequency.exponentialRampToValueAtTime(freq, t + 0.045);
-    const osc2 = ctx.createOscillator();
-    osc2.type = 'sawtooth';
-    osc2.frequency.setValueAtTime(freq * 2.004, t);
-    osc2.frequency.exponentialRampToValueAtTime(freq * 2, t + dur * 0.5);
-    const g2 = ctx.createGain();
-    g2.gain.setValueAtTime(0.0001, t);
-    g2.gain.linearRampToValueAtTime(gain * 0.14 * bright, t + 0.003);
-    g2.gain.exponentialRampToValueAtTime(0.0001, t + Math.min(dur, 0.16));
-    osc2.connect(g2);
-    g2.connect(out);
+    if (!lean) {
+      const osc2 = ctx.createOscillator();
+      osc2.type = 'sawtooth';
+      osc2.frequency.setValueAtTime(freq * 2.004, t);
+      osc2.frequency.exponentialRampToValueAtTime(freq * 2, t + dur * 0.5);
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.0001, t);
+      g2.gain.linearRampToValueAtTime(gain * 0.14 * bright, t + 0.003);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t + Math.min(dur, 0.16));
+      osc2.connect(g2);
+      g2.connect(out);
+      osc2.start(t);
+      osc2.stop(t + Math.min(dur, 0.2) + 0.02);
+    }
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(2400 + bright * 2200, t);
@@ -199,15 +270,14 @@ export class AudioEngine {
     if (echo && this.delaySend) g.connect(this.delaySend);
     osc.start(t);
     osc.stop(t + dur + 0.04);
-    osc2.start(t);
-    osc2.stop(t + Math.min(dur, 0.2) + 0.02);
-    this.noise(0.018, gain * 0.35, 'highpass', 3200, 0.7, when, 0.001, out);
+    if (!lean) this.noise(0.018, gain * 0.35, 'highpass', 3200, 0.7, when, 0.001, out);
   }
 
   /** Taiko drum hit: pitched skin thump with a short stick crack. */
   private taiko(when = 0, gain = 0.22, pitch = 64, dest?: AudioNode): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.suspended) return;
+    this.trackVoices(2);
     const t = ctx.currentTime + when;
     const out = dest ?? this.sfxBus;
     const osc = ctx.createOscillator();
@@ -229,7 +299,8 @@ export class AudioEngine {
   /** Temple bell / gong: inharmonic partials with a long exponential tail. */
   private gong(freq: number, when = 0, gain = 0.2, dur = 1.6, dest?: AudioNode): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.suspended) return;
+    this.trackVoices(10);
     const t = ctx.currentTime + when;
     const out = dest ?? this.sfxBus;
     const partials: Array<[number, number, OscillatorType]> = [
@@ -259,7 +330,8 @@ export class AudioEngine {
   /** Small wind chime: clean inharmonic partials with a bright decay. */
   private chime(freq: number, when = 0, gain = 0.07, dur = 0.9, dest?: AudioNode, echo = false): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.suspended) return;
+    this.trackVoices(6);
     const t = ctx.currentTime + when;
     const out = dest ?? this.sfxBus;
     for (const [mult, amp] of [
@@ -286,7 +358,8 @@ export class AudioEngine {
   /** Breathy shakuhachi swell: airy flute tone with slow vibrato and breath noise. */
   private shakuhachi(freq: number, dur: number, gain: number, when = 0, dest?: AudioNode): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.suspended) return;
+    this.trackVoices(8);
     const t = ctx.currentTime + when;
     const out = dest ?? this.sfxBus;
     const osc = ctx.createOscillator();
@@ -362,11 +435,12 @@ export class AudioEngine {
     }
 
     // Sumi Repeater: shamisen pluck layered with a brush swish.
-    this.pluck(196, 0, 0.26, 0.17, 1.6);
+    // Under sustained fire the bright harmonic/tick and air tick are dropped to cap node churn.
+    const lean = this.isBusy();
+    this.pluck(196, 0, 0.26, 0.17, 1.6, undefined, false, lean);
     this.tone('sine', 135, 62, 0.09, 0.26);
     this.noise(0.09, 0.28, 'bandpass', 1500, 0.8, 0, 0.008);
-    this.noise(0.035, 0.16, 'highpass', 3800, 0.6);
-    this.noise(0.2, 0.07, 'lowpass', 380, 0.4, 0.01, 0.005);
+    if (!lean) this.noise(0.035, 0.16, 'highpass', 3800, 0.6);
   }
 
   emptyClick(): void {
@@ -402,7 +476,7 @@ export class AudioEngine {
       this.noise(0.04, 0.14, 'highpass', 5200, 0.5);
     } else {
       this.noise(0.045, 0.22, 'bandpass', 2300, 1.8);
-      this.pluck(262, 0, 0.12, 0.09, 1.4);
+      this.pluck(262, 0, 0.12, 0.09, 1.4, undefined, false, this.isBusy());
     }
   }
 
@@ -426,10 +500,11 @@ export class AudioEngine {
   enemyShoot(): void {
     if (!this.ctx) return;
     // Wet ink bolt: hiss and a downward bloop.
+    const busy = this.isBusy();
     this.noise(0.16, 0.16, 'bandpass', 900, 1.8, 0, 0.004);
     this.tone('sine', 520, 190, 0.14, 0.16, 0, 0.005);
     this.tone('triangle', 380, 150, 0.12, 0.08, 0.015, 0.005);
-    this.noise(0.22, 0.06, 'lowpass', 420, 0.7, 0.02, 0.01);
+    if (!busy) this.noise(0.22, 0.06, 'lowpass', 420, 0.7, 0.02, 0.01);
   }
 
   clicks(): void {
@@ -517,14 +592,14 @@ export class AudioEngine {
   }
 
   footstep(sprint: boolean): void {
-    if (!this.ctx) return;
+    if (!this.ctx || this.isBusy()) return;
     this.noise(0.055, sprint ? 0.08 : 0.05, 'lowpass', 320 + Math.random() * 120, 0.9);
     this.tone('sine', 72, 46, 0.055, 0.04);
   }
 
   /** Quiet per-kind gait cue for yokai; oni stomps keep land() + host shake. */
   enemyStep(kind: EnemyKind): void {
-    if (!this.ctx) return;
+    if (!this.ctx || (kind !== 'brute' && this.isBusy())) return;
     switch (kind) {
       case 'shambler':
         // lantern yokai: paper-and-wood rattle tick
@@ -569,6 +644,7 @@ export class AudioEngine {
   }
 
   uiClick(): void {
+    if (this.suspended || !this.ctx || this.ctx.state !== 'running') return;
     // Woodblock clack.
     this.noise(0.02, 0.1, 'bandpass', 1800, 2.5);
     this.tone('triangle', 620, 520, 0.045, 0.085);
@@ -595,7 +671,8 @@ export class AudioEngine {
 
   moan(big = false): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.suspended) return;
+    this.trackVoices(8);
     const t = ctx.currentTime + 0.01;
     const dur = big ? 1.5 + Math.random() * 0.5 : 0.8 + Math.random() * 0.8;
     const base = big ? 46 + Math.random() * 16 : 66 + Math.random() * 34;
@@ -669,7 +746,8 @@ export class AudioEngine {
 
   whisper(): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.suspended || this.isBusy()) return;
+    this.trackVoices(3);
     const t = ctx.currentTime + 0.01;
     const dur = 1.1 + Math.random() * 1.4;
     let dest: AudioNode = this.sfxBus;
@@ -727,7 +805,11 @@ export class AudioEngine {
   // ------------------------------------------------------------------ music
 
   startMusic(): void {
-    if (!this.ctx || this.musicStarted) return;
+    if (!this.ctx) return;
+    if (this.musicStarted) {
+      this.ensureMusicScheduler();
+      return;
+    }
     this.musicStarted = true;
     const ctx = this.ctx;
 
@@ -802,13 +884,22 @@ export class AudioEngine {
     windLfoGain.connect(windFilter.frequency);
     windLfo.start();
 
+    this.ensureMusicScheduler();
+  }
+
+  /** Start the 70 ms lookahead scheduler when music is active and the timer is stopped. */
+  private ensureMusicScheduler(): void {
+    const ctx = this.ctx;
+    if (!ctx || this.suspended || !this.musicStarted || this.musicTimer !== null) return;
     this.nextStepTime = ctx.currentTime + 0.2;
     this.musicTimer = window.setInterval(() => this.scheduleMusic(), 70);
   }
 
   private scheduleMusic(): void {
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    if (!ctx || this.suspended || ctx.state !== 'running') return;
+    // If the context was paused without suspend(), drop missed steps instead of bursting them.
+    if (this.nextStepTime < ctx.currentTime) this.nextStepTime = ctx.currentTime + 0.2;
     const stepDur = 0.36;
     // D hirajoshi: D E F A Bb across three octaves.
     const kotoA: Array<number | null> = [

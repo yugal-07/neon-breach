@@ -3,9 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#f1e6cc" />
+    <meta name="theme-color" content="#070910" />
     <meta name="description" content="INK YŌKAI BREACH — an ink-wash open-world FPS. Unseal five shrine seals in Akane Province and survive the yōkai night." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Ink Breach" />
     <title>INK YŌKAI BREACH — Old-Japan Ink-Wash FPS</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='4' fill='%23f1e6cc' stroke='%231a1714' stroke-width='3'/%3E%3Cpath d='M12 18h40M16 18l4 10M48 18l-4 10M20 28h24M25 28v24M39 28v24M32 24v28' fill='none' stroke='%23c8402a' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M14 21h36' stroke='%231a1714' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
   </head>
   <body data-state="menu">
@@ -14,6 +20,7 @@
       <div id="damage-vignette" aria-hidden="true"></div>
       <div id="hit-dir" class="hit-dir" aria-hidden="true"></div>
       <div id="low-health" aria-hidden="true"></div>
+      <div id="dread-edge" aria-hidden="true"></div>
       <div id="scope-overlay" class="scope-overlay" aria-hidden="true">
         <div class="scope-lens">
           <svg class="scope-reticle" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
@@ -38,7 +45,7 @@
             <div id="objective" class="objective">
               <div class="obj-kicker" id="objective-kicker">NEXT TARGET</div>
               <div class="obj-row"><b id="objective-name">VERMILION BRIDGE</b><span id="objective-dist"></span></div>
-              <div class="obj-sub" id="objective-sub">REACH SHRINE SEAL + PRESS E</div>
+              <div class="obj-sub" id="objective-sub">REACH SHRINE SEAL</div>
             </div>
           </div>
 
@@ -110,25 +117,45 @@
 
       <!-- ============================== TOUCH CONTROLS ============================== -->
       <div id="touch-ui" class="touch-ui">
-        <div id="touch-stick" class="touch-stick" aria-label="Move">
+        <div id="touch-stick-zone" class="touch-stick-zone" aria-hidden="true"></div>
+        <div id="touch-stick" class="touch-stick" aria-hidden="true">
           <span id="touch-knob" class="touch-knob"></span>
           <span class="touch-stick-hint">MOVE · PUSH FOR SPRINT</span>
         </div>
-        <button id="touch-pause" class="touch-btn touch-pause" type="button" aria-label="Pause">PAUSE</button>
-        <button id="touch-use" class="touch-btn touch-use" type="button">UNSEAL</button>
-        <div class="touch-right">
-          <div class="touch-utilities">
-            <button id="touch-swap" class="touch-btn" type="button">SWAP</button>
-            <button id="touch-shove" class="touch-btn" type="button">SHOVE</button>
-            <button id="touch-reload" class="touch-btn" type="button">RLD</button>
-            <button id="touch-dash" class="touch-btn" type="button">DASH</button>
-            <button id="touch-jump" class="touch-btn" type="button">JUMP</button>
-          </div>
-          <div class="touch-main">
-            <button id="touch-aim" class="touch-btn touch-aim" type="button">AIM</button>
-            <button id="touch-fire" class="touch-btn touch-fire" type="button">FIRE</button>
-          </div>
+
+        <button id="touch-pause" class="touch-btn touch-pause" type="button" aria-label="Pause">II</button>
+
+        <button id="touch-fire-left" class="touch-btn touch-fire touch-fire-left" type="button" aria-label="Fire (left)">FIRE</button>
+
+        <button id="touch-shove" class="touch-btn touch-action touch-shove" type="button" aria-label="Shove">SHOVE</button>
+        <button id="touch-jump" class="touch-btn touch-action touch-jump" type="button" aria-label="Jump">JUMP</button>
+        <button id="touch-dash" class="touch-btn touch-action touch-dash" type="button" aria-label="Dash">DASH</button>
+        <button id="touch-reload" class="touch-btn touch-action touch-reload" type="button" aria-label="Reload">RLD</button>
+        <button id="touch-aim" class="touch-btn touch-action touch-aim" type="button" aria-label="Aim">AIM</button>
+        <button id="touch-fire-right" class="touch-btn touch-fire touch-fire-right" type="button" aria-label="Fire">FIRE</button>
+
+        <div class="touch-weapons" role="group" aria-label="Weapons">
+          <button id="touch-weapon-pulse" class="touch-btn touch-weapon" type="button" data-weapon="pulse" aria-pressed="true">
+            <span class="tw-key">1</span>
+            <span class="tw-name">SUMI</span>
+            <span class="tw-mode">AUTO</span>
+            <span class="tw-ammo">32/32</span>
+          </button>
+          <button id="touch-weapon-breacher" class="touch-btn touch-weapon" type="button" data-weapon="breacher" aria-pressed="false">
+            <span class="tw-key">2</span>
+            <span class="tw-name">TANE</span>
+            <span class="tw-mode">BREAK</span>
+            <span class="tw-ammo">6/6</span>
+          </button>
+          <button id="touch-weapon-rail" class="touch-btn touch-weapon" type="button" data-weapon="rail" aria-pressed="false">
+            <span class="tw-key">3</span>
+            <span class="tw-name">HANKYŪ</span>
+            <span class="tw-mode">DRAW</span>
+            <span class="tw-ammo">5/5</span>
+          </button>
         </div>
+
+        <button id="touch-use" class="touch-btn touch-use" type="button" aria-hidden="true">UNSEAL</button>
       </div>
 
       <!-- ============================== START MENU ============================== -->
@@ -177,7 +204,7 @@
             <div class="brief-list">
               <div class="brief-item">
                 <span class="num">01</span>
-                <div><b>UNSEAL</b><p>Find each shrine seal and press E.</p></div>
+                <div><b>UNSEAL</b><p>Find each shrine seal and unseal it.</p></div>
               </div>
               <div class="brief-item">
                 <span class="num">02</span>
@@ -216,9 +243,10 @@
           </div>
           <div class="control-strip touch-strip">
             <span>LEFT STICK MOVE</span>
-            <span>RIGHT SWIPE LOOK</span>
-            <span>HOLD FIRE / AIM</span>
-            <span>DASH · JUMP · SHOVE · SWAP</span>
+            <span>DRAG LOOK</span>
+            <span>FIRE L / FIRE R</span>
+            <span>AIM · JUMP · DASH · SHOVE · RELOAD</span>
+            <span>1-2-3 WEAPONS</span>
             <span>TAP UNSEAL ON PROMPT</span>
           </div>
         </footer>
@@ -232,15 +260,25 @@
 
           <div class="pause-actions">
             <button id="btn-resume" class="btn btn-primary"><span class="btn-label">RESUME</span><span class="btn-arrow">→</span></button>
-            <button id="btn-upgrade" class="btn btn-ghost btn-upgrade hidden"><span class="btn-label">INK BLESSING</span><span class="btn-arrow">U</span></button>
+            <button id="btn-upgrade" class="btn btn-ghost btn-upgrade hidden"><span class="btn-label">INK BLESSING</span><span class="btn-arrow">→</span></button>
             <button id="btn-restart-pause" class="btn btn-ghost">RESTART JOURNEY</button>
           </div>
 
           <div class="settings">
-            <label class="setting">
-              <span>MOUSE SENSITIVITY</span>
+            <label class="setting mouse-only">
+              <span id="sens-label">MOUSE SENSITIVITY</span>
               <input id="sens-range" type="range" min="0.3" max="2.5" step="0.05" value="1" />
               <output id="sens-value">1.00</output>
+            </label>
+            <label class="setting touch-only">
+              <span>LOOK SENSITIVITY</span>
+              <input id="touch-sens-range" type="range" min="0.3" max="2.5" step="0.05" value="1" />
+              <output id="touch-sens-value">1.00</output>
+            </label>
+            <label class="setting touch-only">
+              <span>ADS SENSITIVITY</span>
+              <input id="touch-ads-sens-range" type="range" min="0.3" max="1.5" step="0.05" value="0.7" />
+              <output id="touch-ads-sens-value">0.70</output>
             </label>
             <label class="setting">
               <span>FIELD OF VIEW</span>
@@ -275,11 +313,50 @@
                 <button type="button" data-quality="turbo">TURBO</button>
               </div>
             </div>
+            <div class="setting setting-row">
+              <span>TOUCH CONTROLS</span>
+              <div class="segmented" id="touch-mode-group" role="group" aria-label="Touch controls mode">
+                <button type="button" data-touch-mode="auto" class="active">AUTO</button>
+                <button type="button" data-touch-mode="on">ON</button>
+                <button type="button" data-touch-mode="off">OFF</button>
+              </div>
+            </div>
+            <label class="setting touch-only">
+              <span>AIM ASSIST</span>
+              <input id="touch-assist-toggle" type="checkbox" checked />
+              <output id="touch-assist-value">ON</output>
+            </label>
+            <div class="setting setting-row touch-only">
+              <span>AIM MODE</span>
+              <div class="segmented" id="ads-mode-group" role="group" aria-label="Aim mode">
+                <button type="button" data-ads-mode="hold" class="active">HOLD</button>
+                <button type="button" data-ads-mode="toggle">TOGGLE</button>
+              </div>
+            </div>
+            <label class="setting touch-only">
+              <span>LEFT FIRE BUTTON</span>
+              <input id="left-fire-toggle" type="checkbox" checked />
+              <output id="left-fire-value">ON</output>
+            </label>
+            <label class="setting touch-only">
+              <span>BUTTON SCALE</span>
+              <input id="btn-scale-range" type="range" min="0.85" max="1.25" step="0.05" value="1" />
+              <output id="btn-scale-value">1.00</output>
+            </label>
+            <label class="setting touch-only">
+              <span>BUTTON OPACITY</span>
+              <input id="btn-opacity-range" type="range" min="0.4" max="1" step="0.05" value="1" />
+              <output id="btn-opacity-value">1.00</output>
+            </label>
           </div>
 
           <div class="pause-foot">
             <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> UNSEAL</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> BLESSING</span><span><kbd>1-3</kbd> WEAPONS</span><span><kbd>M</kbd> MUTE</span></div>
-            <button id="btn-quit" class="text-btn">QUIT TO TITLE</button>
+            <div class="pause-foot-actions">
+              <button id="btn-fullscreen" class="text-btn">FULLSCREEN</button>
+              <button id="btn-controls" class="text-btn">CONTROLS</button>
+              <button id="btn-quit" class="text-btn">QUIT TO TITLE</button>
+            </div>
           </div>
         </div>
       </section>
@@ -289,11 +366,30 @@
         <div class="modal draft-modal">
           <div class="modal-kicker">INK BLESSING</div>
           <h2>CHOOSE ONE</h2>
-          <p class="modal-copy">Choose one blessing for this run. Press 1, 2 or 3, or click a card.</p>
+          <p class="modal-copy">Choose one blessing for this run.</p>
           <div class="draft-choices" id="draft-choices">
             <button type="button" class="btn btn-ghost draft-choice" data-index="0"><span class="btn-label">1</span><span class="draft-desc"></span></button>
             <button type="button" class="btn btn-ghost draft-choice" data-index="1"><span class="btn-label">2</span><span class="draft-desc"></span></button>
             <button type="button" class="btn btn-ghost draft-choice" data-index="2"><span class="btn-label">3</span><span class="draft-desc"></span></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================== TOUCH ONBOARDING ============================== -->
+      <section id="onboard" class="overlay overlay-modal onboard hidden" aria-hidden="true">
+        <div class="modal onboard-modal">
+          <div class="modal-kicker">FIELD MANUAL // TOUCH</div>
+          <h2>HOW TO BREACH</h2>
+          <div class="onboard-grid">
+            <div class="onboard-item"><b>MOVE</b><span>Left floating stick. Push forward to sprint.</span></div>
+            <div class="onboard-item"><b>LOOK</b><span>Drag anywhere on the open screen.</span></div>
+            <div class="onboard-item"><b>FIGHT</b><span>FIRE R for right thumb, FIRE L for index finger. Hold AIM or set it to TOGGLE in pause.</span></div>
+            <div class="onboard-item"><b>SWITCH</b><span>Tap 1 · 2 · 3 to switch weapons directly. Tap UNSEAL when it appears.</span></div>
+          </div>
+          <p class="onboard-note">Aim assist is tuned for touch and can be switched off in pause. All controls are in PAUSE → CONTROLS.</p>
+          <p class="onboard-ios hidden" id="onboard-ios">iPhone tip: Share → Add to Home Screen opens the game in true landscape fullscreen.</p>
+          <div class="onboard-actions">
+            <button id="btn-onboard-done" class="btn btn-primary"><span class="btn-label">GOT IT</span><span class="btn-arrow">→</span></button>
           </div>
         </div>
       </section>
@@ -328,7 +424,14 @@
         </div>
       </section>
 
-      <div id="boot" class="boot"><span class="boot-mark"></span><span>LOADING</span></div>
+      <div id="boot" class="boot"><span class="boot-mark"></span><span id="boot-label">LOADING</span></div>
+    </div>
+
+    <!-- Blocks play in portrait touch mode; sits above every overlay. -->
+    <div id="rotate-gate" class="rotate-gate" role="dialog" aria-label="Rotate device to landscape" aria-hidden="true">
+      <div class="rotate-phone" aria-hidden="true"><i></i></div>
+      <strong>ROTATE TO LANDSCAPE</strong>
+      <span>This game is played in fullscreen landscape.</span>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
