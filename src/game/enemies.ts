@@ -103,6 +103,23 @@ export interface Enemy {
   fallDir: number;
   nextBleedT: number;
   bloodMesh?: THREE.Mesh;
+  /** Slot in the per-kind InstancedMesh batches (see setupEnemyBatch). */
+  batchSlot?: number;
+  /** Hidden per-enemy transform proxies feeding the shared instanced parts. */
+  batchRefs?: EnemyBatchRef[];
+}
+
+/** One shared instanced draw for a rigid enemy part (all live enemies of a kind share it). */
+interface EnemyBatch {
+  mesh: THREE.InstancedMesh;
+  geometry: THREE.BufferGeometry;
+  outline: boolean;
+  baseCast: boolean;
+}
+
+interface EnemyBatchRef {
+  proxy: THREE.Mesh;
+  batch: EnemyBatch;
 }
 
 export interface EnemyHost {
@@ -186,6 +203,18 @@ export class EnemyManager {
   private enemyShadows = true;
   private outlines = true;
   private corpseCap = 9;
+
+  // Per-kind instancing: every live enemy writes its rigid-part matrices into shared batches.
+  private readonly enemyBatches = new Map<EnemyKind, Map<string, EnemyBatch>>();
+  private readonly batchFreeSlots: Record<EnemyKind, number[]> = {
+    shambler: Array.from({ length: MAX_ENEMIES }, (_, i) => MAX_ENEMIES - 1 - i),
+    crawler: Array.from({ length: MAX_ENEMIES }, (_, i) => MAX_ENEMIES - 1 - i),
+    spitter: Array.from({ length: MAX_ENEMIES }, (_, i) => MAX_ENEMIES - 1 - i),
+    bloater: Array.from({ length: MAX_ENEMIES }, (_, i) => MAX_ENEMIES - 1 - i),
+    screamer: Array.from({ length: MAX_ENEMIES }, (_, i) => MAX_ENEMIES - 1 - i),
+    brute: Array.from({ length: MAX_ENEMIES }, (_, i) => MAX_ENEMIES - 1 - i),
+  };
+  private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
   // projectile
   private readonly proj: Projectile[] = [];
@@ -360,12 +389,115 @@ export class EnemyManager {
     e.group.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
+      // Batched proxies stay hidden; their shared InstancedMesh carries the quality flags.
+      if (m.userData.batchedProxy) return;
       if (m.userData.outline || m.userData.inkOutline) {
         m.visible = this.outlines;
       } else {
         m.castShadow = m.userData.baseCastShadow === true && this.enemyShadows;
       }
     });
+    if (e.batchRefs) {
+      for (const ref of e.batchRefs) {
+        const bm = ref.batch.mesh;
+        if (ref.batch.outline) {
+          bm.visible = this.outlines;
+        } else {
+          bm.visible = true;
+          bm.castShadow = ref.batch.baseCast && this.enemyShadows;
+        }
+      }
+    }
+  }
+
+  /**
+   * Registers an enemy's merged rigid parts in the per-kind InstancedMesh batches. The original
+   * meshes stay in the group as hidden transform proxies so all existing animation rotates them;
+   * each frame syncEnemyBatches() copies their world matrices into the shared instances. Draw
+   * calls then scale with enemy kinds, not with the number of enemies.
+   */
+  private setupEnemyBatch(e: Enemy, kind: EnemyKind): void {
+    const slots = this.batchFreeSlots[kind];
+    const slot = slots.pop();
+    if (slot === undefined) return; // unbaked fallback (cannot happen while live < MAX_ENEMIES)
+    e.batchSlot = slot;
+    let byKind = this.enemyBatches.get(kind);
+    if (!byKind) {
+      byKind = new Map();
+      this.enemyBatches.set(kind, byKind);
+    }
+    const refs: EnemyBatchRef[] = [];
+    const visit = (parent: THREE.Object3D, path: string): void => {
+      let groupIdx = 0;
+      let meshIdx = 0;
+      for (const child of parent.children) {
+        const m = child as THREE.Mesh;
+        if (m.isMesh) {
+          const order = meshIdx++;
+          if (m.userData.batchedProxy) continue;
+          const mat = m.material as THREE.Material | undefined;
+          if (!mat || Array.isArray(mat)) continue;
+          const outline = m.userData.outline === true || m.userData.inkOutline === true;
+          // Merged meshes carry a stable key from their source boundary group; unmerged direct
+          // children use their group path, mesh order and material. Both stay identical across
+          // spawns of a kind.
+          const batchKey = m.userData.batchKey as string | undefined;
+          const key = batchKey ? `K:${batchKey}` : `${path}|m${order}|${mat.uuid}|${outline ? 'o' : 'l'}`;
+          let batch = byKind!.get(key);
+          if (!batch) {
+            const geometry = m.geometry.clone();
+            const mesh = new THREE.InstancedMesh(geometry, mat, MAX_ENEMIES);
+            mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            for (let s = 0; s < MAX_ENEMIES; s++) mesh.setMatrixAt(s, this.zeroMatrix);
+            mesh.instanceMatrix.needsUpdate = true;
+            mesh.frustumCulled = false;
+            mesh.castShadow = !outline && m.castShadow === true;
+            mesh.receiveShadow = m.receiveShadow;
+            batch = { mesh, geometry, outline, baseCast: m.castShadow === true };
+            byKind!.set(key, batch);
+            this.scene.add(mesh);
+          }
+          // Reuse the template geometry so the proxy transform and instanced draw stay in sync.
+          m.geometry = batch.geometry;
+          m.visible = false;
+          m.castShadow = false;
+          m.receiveShadow = false;
+          m.userData.batchedProxy = true;
+          refs.push({ proxy: m, batch });
+        } else if (!(child as THREE.Sprite).isSprite && !(child as THREE.Points).isPoints) {
+          visit(child, `${path}/${groupIdx}`);
+          groupIdx++;
+        }
+      }
+    };
+    visit(e.group, '');
+    e.batchRefs = refs;
+  }
+
+  /** Copies every live enemy's rigid-part world matrices into its shared batch instances. */
+  private syncEnemyBatches(): void {
+    // Slots are handed out low-first, so count = highest live slot + 1 avoids drawing empty copies.
+    const topSlot = new Map<THREE.InstancedMesh, number>();
+    for (const byKind of this.enemyBatches.values()) {
+      for (const batch of byKind.values()) {
+        if (batch.mesh.count !== 0) batch.mesh.count = 0;
+      }
+    }
+    for (const e of this.enemies) {
+      if (e.batchSlot === undefined || !e.batchRefs || e.batchRefs.length === 0) continue;
+      e.group.updateMatrixWorld(true);
+      const slot = e.batchSlot;
+      for (const ref of e.batchRefs) {
+        const m = ref.batch.mesh;
+        m.setMatrixAt(slot, ref.proxy.matrixWorld);
+        const prev = topSlot.get(m);
+        if (prev === undefined || slot > prev) topSlot.set(m, slot);
+      }
+    }
+    for (const [m, top] of topSlot) {
+      m.count = top + 1;
+      m.instanceMatrix.needsUpdate = true;
+    }
   }
 
   /** Drops the oldest lingering corpses until at most `keep` remain. */
@@ -375,6 +507,16 @@ export class EnemyManager {
   }
 
   private removeEnemy(e: Enemy): void {
+    // Release the batch slot and collapse its instances so removed enemies draw nothing.
+    if (e.batchSlot !== undefined && e.batchRefs) {
+      for (const ref of e.batchRefs) {
+        ref.batch.mesh.setMatrixAt(e.batchSlot, this.zeroMatrix);
+        ref.batch.mesh.instanceMatrix.needsUpdate = true;
+      }
+      this.batchFreeSlots[e.kind].push(e.batchSlot);
+      e.batchSlot = undefined;
+      e.batchRefs = undefined;
+    }
     this.scene.remove(e.group);
     const merged = e.group.userData.mergedGeos as THREE.BufferGeometry[] | undefined;
     if (merged) {
@@ -405,6 +547,14 @@ export class EnemyManager {
   /** Releases manager-lifetime shared materials/geometries (per-enemy assets are freed by clear()). */
   dispose(): void {
     this.clear();
+    for (const byKind of this.enemyBatches.values()) {
+      for (const b of byKind.values()) {
+        this.scene.remove(b.mesh);
+        b.mesh.dispose();
+        b.geometry.dispose();
+      }
+    }
+    this.enemyBatches.clear();
     for (const k of Object.values(this.kinds)) {
       k.skin.dispose();
       k.cloth.dispose();
@@ -565,9 +715,11 @@ export class EnemyManager {
       );
     this.applyVariation(e);
     this.mergeEnemyMeshes(e);
+    this.setupEnemyBatch(e, kind);
     this.applyEnemyQuality(e);
 
     this.enemies.push(e);
+    this.syncEnemyBatches();
 
     // portal effect
     const portalPos = this.tmpA.set(pos.x, terrainHeight(pos.x, pos.z), pos.z);
@@ -650,9 +802,27 @@ export class EnemyManager {
       if (fore?.isObject3D) boundary.add(fore);
     });
     e.group.updateMatrixWorld(true);
+    // Stable path of a boundary group from the enemy root, ignoring mesh siblings (which are
+    // appended by merging). Used to give merged parts a deterministic batch slot key.
+    const boundaryPath = (b: THREE.Object3D): string => {
+      let path = '';
+      let cur: THREE.Object3D | null = b;
+      while (cur && cur !== e.group) {
+        const parent: THREE.Object3D | null = cur.parent;
+        if (!parent) break;
+        let idx = 0;
+        for (const c of parent.children) {
+          if (c === cur) break;
+          if (!(c as THREE.Mesh).isMesh && !(c as THREE.Sprite).isSprite && !(c as THREE.Points).isPoints) idx++;
+        }
+        path = `/${idx}${path}`;
+        cur = parent;
+      }
+      return path || 'root';
+    };
     for (const b of [...boundary]) {
       if (b === e.group || (b as THREE.Sprite).isSprite || (b as THREE.Mesh).isMesh) continue;
-      this.mergeRegion(b, boundary, created);
+      this.mergeRegion(b, boundary, created, boundaryPath(b));
     }
     if (created.length > 0) e.group.userData.mergedGeos = created;
     // Tag outline hulls and remember each lit mesh's authored castShadow so setQuality can restore it.
@@ -665,7 +835,7 @@ export class EnemyManager {
     e.group.updateMatrixWorld(true);
   }
 
-  private mergeRegion(root: THREE.Object3D, boundary: Set<THREE.Object3D>, created: THREE.BufferGeometry[]): void {
+  private mergeRegion(root: THREE.Object3D, boundary: Set<THREE.Object3D>, created: THREE.BufferGeometry[], batchPrefix: string): void {
     interface OutlineItem {
       outline: THREE.Mesh;
       matrix: THREE.Matrix4;
@@ -741,6 +911,8 @@ export class EnemyManager {
     }
 
     let mergedAny = false;
+    let litSeq = 0;
+    let outlineSeq = 0;
     const consumed = new Set<Entry>();
     for (const b of litBuckets.values()) {
       if (b.list.length < 2) continue;
@@ -758,6 +930,7 @@ export class EnemyManager {
       merged.receiveShadow = first.receiveShadow;
       merged.renderOrder = first.renderOrder;
       merged.frustumCulled = first.frustumCulled;
+      merged.userData.batchKey = `${batchPrefix}|${first.material.uuid}|l${litSeq++}`;
       root.add(merged);
       created.push(mergedGeo);
       for (const en of b.list) consumed.add(en);
@@ -788,6 +961,7 @@ export class EnemyManager {
           merged.receiveShadow = false;
           merged.userData.outline = true;
           merged.userData.inkOutline = true;
+          merged.userData.batchKey = `${batchPrefix}|${b.material.uuid}|o${outlineSeq++}`;
           root.add(merged);
           created.push(mergedGeo);
           for (const it of b.list) it.outline.removeFromParent();
@@ -801,6 +975,7 @@ export class EnemyManager {
             m.receiveShadow = false;
             m.userData.outline = true;
             m.userData.inkOutline = true;
+            m.userData.batchKey = `${batchPrefix}|${b.material.uuid}|o${outlineSeq++}`;
             root.add(m);
             created.push(g);
             it.outline.removeFromParent();
@@ -3569,6 +3744,7 @@ export class EnemyManager {
       if (e.state === 'active') resolveCircle(e.pos, e.radius);
     }
 
+    this.syncEnemyBatches();
     this.updateProjectiles(dt, playerFeet);
   }
 

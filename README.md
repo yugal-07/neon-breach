@@ -83,7 +83,7 @@ Touch devices automatically switch to touch mode; `Pause → Touch Controls` can
   fire button, button scale and opacity, plus FOV, invert Y, shake, volumes and quality. Settings
   are clamped and persisted.
 
-Touch devices default to the Turbo profile when no quality preference is saved. The adaptive
+All devices default to the Ultra profile when no quality preference is saved. The adaptive
 governor lowers internal resolution first, then trims post effects, and on phones may drop to Turbo
 once if the device cannot hold target frame rates.
 

@@ -267,8 +267,8 @@ export class Game {
   private glowTex!: THREE.Texture;
 
   // settings / perf
-  private quality: QualitySettings = effectiveQuality('high', false);
-  private qualityName: QualityName = 'high';
+  private quality: QualitySettings = effectiveQuality('ultra', false);
+  private qualityName: QualityName = 'ultra';
   private qualitySaved = false;
   private textureTier: TextureTier = 'desktop';
   private dprScale = 1;
@@ -595,7 +595,7 @@ export class Game {
       if (q === 'ultra' || q === 'high' || q === 'turbo') {
         this.qualityName = q;
         this.qualitySaved = true;
-      } else if (this.touchMode) this.qualityName = 'turbo';
+      }
       const s = Number(localStorage.getItem(SENS_KEY));
       if (Number.isFinite(s) && s >= 0.3 && s <= 2.5) this.sens = s;
       const rawTouchSens = localStorage.getItem(TOUCH_SENS_KEY);
@@ -955,13 +955,11 @@ export class Game {
     this.touchAimHeld = false;
     if (touch) {
       if (document.pointerLockElement === this.canvas) document.exitPointerLock();
-      if (!this.qualitySaved) this.qualityName = 'turbo';
     } else {
       this.touchControls.reset();
       this.firing = false;
       this.fireBuffer = 0;
       this.aiming = false;
-      if (!this.qualitySaved && this.qualityName === 'turbo') this.qualityName = 'high';
     }
     this.applyQuality(this.qualityName, false);
     this.applyInputModeUi();

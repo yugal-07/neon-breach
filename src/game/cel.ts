@@ -224,11 +224,16 @@ const outlineVert = /* glsl */ `
   uniform float uThickness;
   #include <fog_pars_vertex>
   void main() {
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    // Support InstancedMesh (batched enemy parts): fold instanceMatrix into the model matrix.
+    mat4 instModel = modelMatrix;
+    #ifdef USE_INSTANCING
+      instModel = modelMatrix * instanceMatrix;
+    #endif
+    vec4 mvPosition = viewMatrix * instModel * vec4(position, 1.0);
     // Project the view-space normal onto XY and push the vertex along it by an
     // amount proportional to depth: screen-space width stays constant at any
     // camera distance / model scale (uThickness ~0.002–0.006 reads as 2–5 px).
-    vec3 mvNormal = normalize(normalMatrix * normal);
+    vec3 mvNormal = normalize(mat3(viewMatrix) * mat3(instModel) * normal);
     vec2 dir = mvNormal.xy;
     float len = length(dir);
     dir = len > 1e-4 ? dir / len : vec2(0.0, 1.0);

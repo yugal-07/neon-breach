@@ -834,37 +834,60 @@ export async function createWorld(
   // ------------------------------------------------------------------ village props (pines, shrubs, fences, crops)
   await nextStage('DRESSING THE VILLAGE');
   {
-    const pineParts: THREE.BufferGeometry[] = [];
-    for (const p of VILLAGE_PINES) {
-      pineParts.push(buildTree(p.x, terrainHeight(p.x, p.z), p.z, p.h, p.seed, villageTreeKind(p.seed)));
-    }
-    if (pineParts.length) {
-      const merged = mergeGeometries(pineParts, false)!;
-      for (const g of pineParts) g.dispose();
-      const mesh = new THREE.Mesh(
-        track(merged),
-        track(createInkToonMaterial({ vertexColors: true, side: THREE.DoubleSide })),
-      );
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      scene.add(mesh);
-    }
+    // Foliage is batched per spatial cell: each chunk gets real bounds, so trees behind the
+    // camera or outside the shadow frustum cost nothing. Material is shared by all chunks.
+    const FOLIAGE_CELL = 26;
+    const FOLIAGE_GRID = Math.ceil((WORLD.HALF * 2) / FOLIAGE_CELL);
+    const foliageCell = (x: number, z: number): number => {
+      const cx = clamp(Math.floor((x + WORLD.HALF) / FOLIAGE_CELL), 0, FOLIAGE_GRID - 1);
+      const cz = clamp(Math.floor((z + WORLD.HALF) / FOLIAGE_CELL), 0, FOLIAGE_GRID - 1);
+      return cz * FOLIAGE_GRID + cx;
+    };
+    const addFoliageChunks = (
+      buckets: THREE.BufferGeometry[][],
+      material: THREE.Material,
+      castShadow: boolean,
+    ): void => {
+      let used = false;
+      for (const parts of buckets) {
+        if (!parts.length) continue;
+        const merged = mergeGeometries(parts, false);
+        for (const g of parts) g.dispose();
+        if (!merged) continue;
+        if (!used) {
+          track(material);
+          used = true;
+        }
+        track(merged);
+        const mesh = new THREE.Mesh(merged, material);
+        mesh.castShadow = castShadow;
+        mesh.receiveShadow = true;
+        scene.add(mesh);
+      }
+      if (!used) material.dispose();
+    };
 
-    const shrubParts: THREE.BufferGeometry[] = [];
-    for (const sh of VILLAGE_SHRUBS) {
-      shrubParts.push(buildShrub(sh.x, terrainHeight(sh.x, sh.z), sh.z, sh.s, sh.seed));
-    }
-    if (shrubParts.length) {
-      const merged = mergeGeometries(shrubParts, false)!;
-      for (const g of shrubParts) g.dispose();
-      const mesh = new THREE.Mesh(
-        track(merged),
-        track(createInkToonMaterial({ vertexColors: true, side: THREE.DoubleSide })),
+    const pineCells: THREE.BufferGeometry[][] = Array.from({ length: FOLIAGE_GRID * FOLIAGE_GRID }, () => []);
+    for (const p of VILLAGE_PINES) {
+      pineCells[foliageCell(p.x, p.z)]!.push(
+        buildTree(p.x, terrainHeight(p.x, p.z), p.z, p.h, p.seed, villageTreeKind(p.seed)),
       );
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      scene.add(mesh);
     }
+    addFoliageChunks(
+      pineCells,
+      createInkToonMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+      true,
+    );
+
+    const shrubCells: THREE.BufferGeometry[][] = Array.from({ length: FOLIAGE_GRID * FOLIAGE_GRID }, () => []);
+    for (const sh of VILLAGE_SHRUBS) {
+      shrubCells[foliageCell(sh.x, sh.z)]!.push(buildShrub(sh.x, terrainHeight(sh.x, sh.z), sh.z, sh.s, sh.seed));
+    }
+    addFoliageChunks(
+      shrubCells,
+      createInkToonMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+      true,
+    );
 
     const fenceParts: THREE.BufferGeometry[] = [];
     const woodA: RGB = [0.32, 0.2, 0.1];

@@ -57,30 +57,6 @@ const MAPLE_PALETTE: LeafPalette = {
   warmChance: 0.35,
 };
 
-// Leaf template: x = width, y = length (base -> tip), z = blade depth (fold).
-const LEAF_SHAPE: ReadonlyArray<readonly [number, number, number]> = [
-  [0, -0.5, 0.0],
-  [-0.34, -0.1, 0.06],
-  [0, -0.08, -0.03],
-  [0.34, -0.1, 0.06],
-  [-0.25, 0.24, 0.05],
-  [0, 0.26, -0.025],
-  [0.25, 0.24, 0.05],
-  [0, 0.6, 0.0],
-];
-const LEAF_TRIS: ReadonlyArray<readonly [number, number, number]> = [
-  [0, 2, 1],
-  [0, 3, 2],
-  [1, 2, 5],
-  [1, 5, 4],
-  [2, 3, 6],
-  [2, 6, 5],
-  [4, 5, 7],
-  [5, 6, 7],
-];
-// Brightness gradient along the leaf (base -> tip) so blades catch the moon.
-const LEAF_SHADE = [0.78, 0.95, 1.02, 1.06, 1.08, 1.1, 1.15, 1.22];
-
 // Phone tier: 4-vertex folded kite (2 tris instead of 8), same take on the leaf blade.
 const LOW_LEAF_SHAPE: ReadonlyArray<readonly [number, number, number]> = [
   [0, -0.5, 0.0],
@@ -93,6 +69,22 @@ const LOW_LEAF_TRIS: ReadonlyArray<readonly [number, number, number]> = [
   [1, 2, 3],
 ];
 const LOW_LEAF_SHADE = [0.82, 0.98, 1.1, 1.2];
+
+// Desktop tier: folded 5-vertex blade (4 tris instead of 8) keeps the crease and curl.
+const MED_LEAF_SHAPE: ReadonlyArray<readonly [number, number, number]> = [
+  [0, -0.5, 0.0],
+  [-0.34, -0.08, 0.06],
+  [0, -0.04, -0.03],
+  [0.34, -0.08, 0.06],
+  [0, 0.6, 0.0],
+];
+const MED_LEAF_TRIS: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 2, 1],
+  [0, 3, 2],
+  [1, 2, 4],
+  [2, 3, 4],
+];
+const MED_LEAF_SHADE = [0.8, 0.96, 1.02, 1.02, 1.22];
 
 class TreeGeo {
   readonly low = getTextureTier() === 'phone';
@@ -141,8 +133,8 @@ class TreeGeo {
     const d = this.dir.subVectors(p1, p0);
     if (d.lengthSq() < 1e-8) return;
     d.normalize();
-    // Phone tier: cap trunk/limb ring resolution; desktop keeps its authored segments.
-    if (this.low) seg = Math.max(3, Math.min(seg, 4));
+    // Phone tier caps at 4 rings; desktop caps at 5 (trunk/limb silhouettes stay round enough).
+    seg = this.low ? Math.max(3, Math.min(seg, 4)) : Math.min(seg, 5);
     this.ref.set(0, 1, 0);
     if (Math.abs(d.y) > 0.9) this.ref.set(1, 0, 0);
     const u = this.uAxis.crossVectors(d, this.ref).normalize();
@@ -186,9 +178,9 @@ class TreeGeo {
     const sx = len * widthRatio;
     const base = this.count;
     const shade = this.tmp;
-    const shape = this.low ? LOW_LEAF_SHAPE : LEAF_SHAPE;
-    const tris = this.low ? LOW_LEAF_TRIS : LEAF_TRIS;
-    const shades = this.low ? LOW_LEAF_SHADE : LEAF_SHADE;
+    const shape = this.low ? LOW_LEAF_SHAPE : MED_LEAF_SHAPE;
+    const tris = this.low ? LOW_LEAF_TRIS : MED_LEAF_TRIS;
+    const shades = this.low ? LOW_LEAF_SHADE : MED_LEAF_SHADE;
     for (let i = 0; i < shape.length; i++) {
       const [px, py, pz] = shape[i]!;
       const droop = py > 0 ? -py * py * 0.26 : 0;
@@ -306,7 +298,8 @@ function addRosette(
   const side2 = new THREE.Vector3().crossVectors(ax, side).normalize();
   const spin = rng() * TAU;
   const col: RGB = [0, 0, 0];
-  const n = g.low ? Math.max(2, Math.ceil(count * 0.6)) : count;
+  // Fewer, slightly larger leaves keep canopy coverage while cutting vertex work.
+  const n = g.low ? Math.max(2, Math.ceil(count * 0.6)) : Math.max(3, Math.ceil(count * 0.72));
   for (let i = 0; i < n; i++) {
     const a = spin + (i / n) * TAU + (rng() - 0.5) * 0.6;
     const radial = new THREE.Vector3()
@@ -322,8 +315,8 @@ function addRosette(
       .addScaledVector(ax, 0.35)
       .addScaledVector(_up, 0.6)
       .normalize();
-    const len = leafLen * (0.78 + rng() * 0.48);
-    const w = widthRatio * (0.82 + rng() * 0.36);
+    const len = leafLen * (0.78 + rng() * 0.48) * (g.low ? 1 : 1.08);
+    const w = widthRatio * (0.82 + rng() * 0.36) * (g.low ? 1 : 1.06);
     const upness = clamp(0.52 + radial.y * 0.32 * spread + ax.y * 0.2, 0, 1);
     pickLeafColor(rng, pal, upness, col);
     const lc = center.clone().addScaledVector(dir, len * 0.42);
@@ -368,7 +361,7 @@ function growBranch(
     .addScaledVector(side, len * (rng() - 0.35) * 0.14)
     .addScaledVector(_up, -droop);
   const rEnd = rad * (depth >= opts.maxDepth ? 0.42 : 0.66);
-  const seg = depth === 0 ? 6 : depth === 1 ? 5 : 4;
+  const seg = depth === 0 ? 5 : depth === 1 ? 4 : 3;
   addBentBranch(g, start, mid, end, rad, rEnd, seg);
 
   if (depth >= opts.maxDepth) {
@@ -477,7 +470,7 @@ export function buildTree(x: number, y: number, z: number, h: number, seed: numb
         // Needle sprays along the outer 70% of each branch, plus a tip bunch.
         const p = new THREE.Vector3();
         const tan = new THREE.Vector3();
-        const nodes = low ? 3 : 5;
+        const nodes = low ? 3 : 4;
         for (let n = 0; n < nodes; n++) {
           sampleBent(trunkP, mid, end, 0.3 + (n / (nodes - 1)) * 0.7, p, tan);
           addRosette(g, rng, p, tan, needleLen * (1 - n * 0.06), needleW, pal, 7, 0.8);
