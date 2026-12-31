@@ -161,6 +161,7 @@ function collectEls() {
     fps: $('fps'),
     qualityTag: $('quality-tag'),
     damageVignette: $('damage-vignette'),
+    powerFlash: $('power-flash'),
     dreadEdge: $('dread-edge'),
     hitDir: $('hit-dir'),
     scopeOverlay: $('scope-overlay'),
@@ -267,6 +268,7 @@ interface HudCache {
   energy: number;
   powerCds: string;
   powerFlash: boolean;
+  castFlash: number;
 }
 
 /**
@@ -359,6 +361,11 @@ export class Game {
     typeof location !== 'undefined' && new URLSearchParams(location.search).get('arena') === '1';
   private readonly duelBrainDebug =
     typeof location !== 'undefined' && new URLSearchParams(location.search).get('brain') === '1';
+  private readonly vfxGalleryMode =
+    typeof location !== 'undefined' && new URLSearchParams(location.search).get('vfx') === '1';
+  private vfxGalleryActive = false;
+  private vfxGalleryT = 0;
+  private vfxGalleryStep = 0;
   private readonly duelInput = { attack: false, guard: false, dodge: false, jump: false, lockOn: false };
   private touchModePref: 'auto' | 'on' | 'off' = 'auto';
   private touchSens = 1;
@@ -443,6 +450,8 @@ export class Game {
   private powerReleasePending = false;
   private powerMovePending = false;
   private powerFlashT = 0;
+  private castFlashT = 0;
+  private castFlashColor = '255,255,255';
   private powerMoveT = 0;
   private powerMoveVx = 0;
   private powerMoveVz = 0;
@@ -651,6 +660,7 @@ export class Game {
       energy: -1,
       powerCds: '',
       powerFlash: false,
+      castFlash: -1,
     };
 
     await stage('READING THE LEDGER');
@@ -774,6 +784,7 @@ export class Game {
     this.updateMenuCamera(0.016);
     this.shell.refresh();
     if (this.duelArenaMode) this.startDuelArena();
+    else if (this.vfxGalleryMode) this.startVfxGallery();
     else this.maybeShowOnboarding();
     const loop = (now: number) => {
       const raw = (now - this.lastTime) / 1000;
@@ -1197,6 +1208,7 @@ export class Game {
     this.anime.setQuality(q);
     this.enemies.setQuality(q);
     this.effects.particleScale = q.particleScale;
+    this.powers?.setQuality(q);
     this.dprScale = 1;
     this.perfWindow = [];
     this.perfWindowTime = 0;
@@ -1766,6 +1778,7 @@ export class Game {
     this.powers.setVisible(true);
     this.cancelPowerHold();
     this.powerFlashT = 0;
+    this.castFlashT = 0;
     this.powerMoveT = 0;
     this.powerMoveVx = 0;
     this.powerMoveVz = 0;
@@ -1871,6 +1884,7 @@ export class Game {
       energy: -1,
       powerCds: '',
       powerFlash: false,
+      castFlash: -1,
     };
 
     el.killFeed.replaceChildren();
@@ -2565,6 +2579,19 @@ export class Game {
       onSlide: (dirX, dirZ, speed, duration) => this.startPowerMove('slide', dirX, dirZ, speed, duration),
       onJetDash: (dirX, dirZ, speed, duration) => this.startPowerMove('dash', dirX, dirZ, speed, duration),
       onJump: (lift, duration) => this.startPowerGlide(lift, duration),
+      onCameraKick: (amount) => {
+        if (this.shakeEnabled) this.shakeAmt = Math.min(1.2, this.shakeAmt + amount);
+        this.recoilPitch = Math.min(0.05, this.recoilPitch + amount * 0.03);
+      },
+      onScreenFlash: (element, strength) => {
+        if (this.quality.vfx < 1) return;
+        const c = ELEMENTS[element].color;
+        this.castFlashColor = `${(c >> 16) & 255},${(c >> 8) & 255},${c & 255}`;
+        this.castFlashT = Math.min(1, Math.max(this.castFlashT, strength));
+      },
+      onHitStop: (seconds) => {
+        if (this.shakeEnabled) this.hitStopT = Math.max(this.hitStopT, seconds);
+      },
     };
   }
 
@@ -3676,6 +3703,17 @@ export class Game {
       c.dmg = dmgK;
       el.damageVignette.style.opacity = String(dmgK * 0.9);
     }
+    // elemental cast flash frame
+    this.castFlashT = Math.max(0, this.castFlashT - dt * 4.4);
+    const flashK = Math.round(clamp(this.castFlashT, 0, 1) * 40) / 40;
+    if (flashK !== c.castFlash) {
+      c.castFlash = flashK;
+      const pf = el.powerFlash;
+      if (pf) {
+        pf.style.setProperty('--power-flash-color', this.castFlashColor);
+        pf.style.opacity = String(flashK * 0.8);
+      }
+    }
     // Direct-render phones have no AnimePass post grade, so drive the vermilion dread edge in CSS.
     const dreadEdge = this.quality.post === 'direct' ? Math.round(clamp((this.dread - 0.2) * 0.62, 0, 0.48) * 20) / 20 : 0;
     if (dreadEdge !== c.dreadEdge) {
@@ -3899,12 +3937,14 @@ export class Game {
       grass: Math.max(0.15, q.grass * 0.6),
       lampLights: Math.max(0, q.lampLights - 1),
       particleScale: q.particleScale * 0.75,
+      vfx: Math.max(0, q.vfx - 1),
     };
     this.quality = reduced;
     this.world.setQuality(reduced);
     this.anime.setQuality(reduced);
     this.enemies.setQuality(reduced);
     this.effects.particleScale = reduced.particleScale;
+    this.powers?.setQuality(reduced);
   }
 
   private updatePerf(rawDt: number): void {
@@ -4018,6 +4058,7 @@ export class Game {
         this.updatePlayer(gdt);
         this.updateCamera(dt);
         this.handlePowerFrame(gdt);
+        if (this.vfxGalleryActive) this.updateVfxGallery(gdt);
 
         const w = this.weapon;
         const def = w.def;
@@ -4201,5 +4242,47 @@ export class Game {
 
   debugSetQuality(name: QualityName): void {
     this.applyQuality(name, false);
+  }
+
+  // ================================================================== ?vfx=1 elemental gallery
+
+  /** Auto-fire every element light/heavy/move at a stationary target so the VFX can be eyeballed fast. */
+  private startVfxGallery(): void {
+    this.freeMouse = true;
+    this.startRun(true);
+    this.vfxGalleryActive = true;
+    this.vfxGalleryT = 0.9;
+    this.vfxGalleryStep = 0;
+  }
+
+  private updateVfxGallery(dt: number): void {
+    this.player.hp = this.maxHp;
+    this.vfxGalleryT -= dt;
+    if (this.vfxGalleryT > 0) return;
+    this.vfxGalleryT = 1.05;
+    const order: ElementId[] = ['water', 'wind', 'fire', 'earth'];
+    const slots: Array<'light' | 'heavy' | 'move'> = ['light', 'heavy', 'move'];
+    const step = this.vfxGalleryStep++;
+    const id = order[Math.floor(step / slots.length) % order.length]!;
+    const slot = slots[step % slots.length]!;
+    const yaw = WORLD.SPAWN_YAW as number;
+    this.player.pos.set(WORLD.SPAWN_X, 0, WORLD.SPAWN_Z);
+    this.player.vel.set(0, 0, 0);
+    this.player.yaw = yaw;
+    this.player.pitch = slot === 'move' ? -0.24 : 0.02;
+    this.updateCamera(0.0001);
+    if (step % slots.length === 0) {
+      const fx = -Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      const tx = WORLD.SPAWN_X + fx * 5.5;
+      const tz = WORLD.SPAWN_Z + fz * 5.5;
+      this.enemies.spawn('shambler', 99999, 0, 0, new THREE.Vector3(tx, 0, tz));
+    }
+    this.powers.state.energy = ENERGY.MAX;
+    this.powers.state.switchReadyAt = 0;
+    if (this.powers.activeElement !== id) this.powers.selectElement(id, this.elapsed);
+    this.powers.state.readyAt[id][slot] = 0;
+    this.showNotice(`${ELEMENTS[id].name} // ${slot.toUpperCase()}`, false, 0.9);
+    this.castPowerSlot(slot);
   }
 }

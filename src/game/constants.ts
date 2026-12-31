@@ -19,6 +19,8 @@ export interface QualitySettings {
   grass: number;
   corpseCap: number;
   lampLights: number;
+  /** Elemental VFX tier: 2 = full (flash frames, arcs, glyphs), 1 = reduced, 0 = minimal (phone turbo). */
+  vfx: number;
 }
 
 /** Desktop profiles: ULTRA / HIGH visuals stay as designed. */
@@ -39,6 +41,7 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     grass: 1,
     corpseCap: 9,
     lampLights: 4,
+    vfx: 2,
   },
   high: {
     name: 'high',
@@ -56,6 +59,7 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     grass: 1,
     corpseCap: 9,
     lampLights: 4,
+    vfx: 2,
   },
   turbo: {
     name: 'turbo',
@@ -73,6 +77,7 @@ export const QUALITY: Record<QualityName, QualitySettings> = {
     grass: 1,
     corpseCap: 9,
     lampLights: 0,
+    vfx: 1,
   },
 };
 
@@ -90,6 +95,7 @@ export const MOBILE_QUALITY_OVERLAY: Record<QualityName, Partial<QualitySettings
     grass: 0.8,
     corpseCap: 6,
     lampLights: 4,
+    vfx: 2,
   },
   high: {
     dprCap: 1.1,
@@ -104,6 +110,7 @@ export const MOBILE_QUALITY_OVERLAY: Record<QualityName, Partial<QualitySettings
     corpseCap: 4,
     particleScale: 0.75,
     lampLights: 2,
+    vfx: 1,
   },
   turbo: {
     dprCap: 0.9,
@@ -119,6 +126,7 @@ export const MOBILE_QUALITY_OVERLAY: Record<QualityName, Partial<QualitySettings
     particleScale: 0.5,
     beams: false,
     lampLights: 0,
+    vfx: 0,
   },
 };
 
@@ -763,6 +771,22 @@ export const ELEMENTS: Record<ElementId, ElementSpec> = {
     heavy: { name: 'SPIKES', cost: 40, damage: 80, cooldown: 8, range: 20, radius: 3, patchTime: 5 },
     move: { name: 'PILLAR', cost: 25, damage: 0, cooldown: 1.5, range: 3.2, duration: 5, radius: 0.85, pillarHeight: 2.4 },
   },
+};
+
+/** Per-element VFX language: linear-HDR tints, flash spike count and ground glyph kind. */
+export interface ElementVfxStyle {
+  flash: [number, number, number];
+  hot: [number, number, number];
+  accent: [number, number, number];
+  spikes: number;
+  glyph: 'ripple' | 'vortex' | 'scorch' | 'fracture';
+}
+
+export const ELEMENT_VFX: Record<ElementId, ElementVfxStyle> = {
+  water: { flash: [1.4, 2.6, 3.6], hot: [2.6, 3.0, 3.4], accent: [0.5, 1.8, 2.9], spikes: 4, glyph: 'ripple' },
+  wind: { flash: [1.3, 3.2, 1.9], hot: [2.3, 3.2, 2.5], accent: [0.7, 2.5, 1.5], spikes: 3, glyph: 'vortex' },
+  fire: { flash: [3.6, 1.3, 0.32], hot: [3.6, 2.5, 1.0], accent: [3.0, 0.85, 0.18], spikes: 8, glyph: 'scorch' },
+  earth: { flash: [2.7, 1.55, 0.42], hot: [2.9, 2.1, 0.95], accent: [2.1, 1.1, 0.3], spikes: 6, glyph: 'fracture' },
 };
 
 /** Element status/combo numbers (plan.md 2.3, 2.4, 2.5). */

@@ -5151,3 +5151,20 @@ body.duel-mode #damage-vignette {
     width: min(300px, 70vw);
   }
 }
+
+/* ---------- elemental cast flash: brief anime impact frame ---------- */
+#power-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    ellipse at 50% 52%,
+    rgba(var(--power-flash-color, 255, 255, 255), 0.62) 0%,
+    rgba(var(--power-flash-color, 255, 255, 255), 0.22) 42%,
+    rgba(var(--power-flash-color, 255, 255, 255), 0) 76%
+  );
+  will-change: opacity;
+}

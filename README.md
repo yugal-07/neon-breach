@@ -35,14 +35,14 @@ generated in code. There are no servers, accounts, or external assets to downloa
   movement power on one shared energy bar (max 100, refills after 1 s; each wakizashi hit restores
   15). Only one element is active at a time; switch with `5`–`8` or `X` (1.5 s cooldown). Tap `C`
   for light, hold `C` for 0.35 s then release for heavy, and press `V` for the movement power.
-  Powers work with any weapon and leave weapon/ammo unchanged. Water applies `wet`, Wind
+  Powers work with any weapon and leave weapon/ammo unchanged; attacks fire element laser
+  streams (Water, Wind, Fire, Earth) with element impact bursts. Water applies `wet`, Wind
   `airborne`, Fire `burning`, and Earth `staggered`; combos include wet + Wind heavy freeze, wet +
   Fire steam burst, wet + Earth mud, burning + Wind spread, frozen + Earth/wakizashi shatter, and
   Fire igniting Earth terrain into molten ground. Freeze grants 6 s resistance after it ends;
-  Shuten-oni freezes for half duration and cannot be knocked back. Water starts unlocked; Wind,
-  Fire, and Earth unlock after clearing districts 1, 2, and 3 (all four in Endless Night).
-  Damage and fire-rate bonuses apply to powers, and power kills grant normal score, combo, and
-  ammo drops.
+  Shuten-oni freezes for half duration and cannot be knocked back. All four elements are unlocked
+  from the start (campaign, Continue, and Endless). Damage and fire-rate bonuses apply to powers,
+  and power kills grant normal score, combo, and ammo drops.
 - **Movement:** Sprint, jump, aim down sights, dash with brief invulnerability (`Q`), and shove (`F`).
 - **Score:** Kills, headshot bonuses, wave bonuses, and combo multipliers. Best score,
   along with sensitivity, volume, touch settings, and quality settings, is saved in `localStorage`.
@@ -75,7 +75,7 @@ generated in code. There are no servers, accounts, or external assets to downloa
 | `U` | Open Ink Blessing draft (when charged) |
 | `1` `2` `3` `4` / wheel | Weapons (4 = Wakizashi) |
 | `5` `6` `7` `8` | Select Water, Wind, Fire, Earth |
-| `X` | Next unlocked element |
+| `X` | Cycle element |
 | `C` | Light power (hold 0.35 s, release for heavy) |
 | `V` | Element movement power |
 | `M` | Mute |
@@ -107,7 +107,7 @@ Touch devices automatically switch to touch mode; `Pause → Touch Controls` can
   they clear the thumb arc.
 - **Actions:** `JUMP`, `DASH`, `SHOVE`, `RLD` (cooldown/reload rings), contextual `UNSEAL`, and the
   top-right pause button. The `INK BLESSING` chip is tappable when charged.
-- **Powers:** `ELEMENT` cycles unlocked elements, `POWER` taps for light and holds for heavy, and
+- **Powers:** `ELEMENT` cycles elements, `POWER` taps for light and holds for heavy, and
   `MOVE` casts the movement power. The HUD shows the active element, energy bar, and
   light/heavy/move cooldowns.
 - **Aim assist:** touch-only reticle friction near a live yōkai's body/head, off in mouse mode and
@@ -164,12 +164,14 @@ src/
   mobile-shell.ts     Fullscreen, landscape lock, rotate gate, viewport/orientation wiring
   style.css           All UI/HUD/touch/mobile-shell styling
   assets/fonts/       Locally subset WOFF2 fonts (~155 KB total; no network requests)
+  assets/vfx/laser/   Local laser VFX textures extracted from the supplied pack
   game/
     game.ts           Main loop, player, waves, HUD wiring, settings, perf governor
     touch.ts          Multi-touch input engine (floating stick, look, fire, aim, slots, powers)
     constants.ts      Weapons, waves, districts, elements, quality profiles/overlays, touch tuning
     elements.ts       Element tables, status/combos, energy and power cooldowns (pure logic)
-    powers.ts         Elemental casts, pooled projectiles/patches/pillar and hand view-model
+    powers.ts         Elemental casts, patches/pillar and hand view-model
+    laserVfx.ts       Pooled element laser streams and impact animations (Three.js)
     enemies.ts        Yōkai models/AI, statuses + merged draw groups and quality flags
     weapon.ts         Gun + wakizashi view-models, shooting, reloads and slashes
     world.ts          Province layout, collision, shrine seals, culling/sky quality
