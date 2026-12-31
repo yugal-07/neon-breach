@@ -209,11 +209,9 @@ export function isStaggered(statuses: Statuses): boolean {
   return statuses.staggered > 0;
 }
 
-/** Elements unlocked for a run from saved district progress (or all four in Endless). */
-export function unlockedElements(clearedDistricts: number, endless = false): ElementId[] {
-  if (endless) return [...ELEMENT_ORDER];
-  const n = Math.max(0, Math.floor(clearedDistricts));
-  return ELEMENT_ORDER.filter((id) => ELEMENTS[id].unlockDistrict <= n);
+/** All four elements are unlocked from the start (campaign, Continue and Endless). */
+export function unlockedElements(_clearedDistricts = 0, _endless = false): ElementId[] {
+  return [...ELEMENT_ORDER];
 }
 
 export interface PowerState {
@@ -233,7 +231,7 @@ const emptyReadyAt = (): Record<ElementId, Record<PowerSlot, number>> => ({
   earth: { light: 0, heavy: 0, move: 0 },
 });
 
-export function createPowerState(unlocked: ElementId[] = ['water']): PowerState {
+export function createPowerState(unlocked: ElementId[] = ELEMENT_ORDER): PowerState {
   const list = unlocked.filter((id) => ELEMENT_ORDER.includes(id));
   const unique = [...new Set(list)];
   return {

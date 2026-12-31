@@ -19,12 +19,12 @@ const {
 } = await loadModule('/src/game/elements.ts');
 const { COMBOS, ELEMENTS, ELEMENT_RULES, ENERGY } = await loadModule('/src/game/constants.ts');
 
-test('element tables expose four elements and energy limits', () => {
-  assert.deepEqual(unlockedElements(0), ['water']);
-  assert.deepEqual(unlockedElements(1), ['water', 'wind']);
-  assert.deepEqual(unlockedElements(2), ['water', 'wind', 'fire']);
-  assert.deepEqual(unlockedElements(3), ['water', 'wind', 'fire', 'earth']);
-  assert.deepEqual(unlockedElements(0, true), ['water', 'wind', 'fire', 'earth']);
+test('element tables expose all four elements unlocked from start and energy limits', () => {
+  const all = ['water', 'wind', 'fire', 'earth'];
+  for (const cleared of [0, 1, 2, 3]) assert.deepEqual(unlockedElements(cleared), all);
+  assert.deepEqual(unlockedElements(0, true), all);
+  assert.deepEqual(createPowerState().unlocked, all);
+  assert.equal(createPowerState().active, 'water');
   for (const id of ['water', 'wind', 'fire', 'earth']) {
     assert.ok(ELEMENTS[id].light.cost > 0);
     assert.ok(ELEMENTS[id].heavy.cost > 0);

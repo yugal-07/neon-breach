@@ -6,7 +6,6 @@ import {
   isFree,
   raycastCity,
   removeDynamicObstacle,
-  type CityRayHit,
 } from './city';
 import {
   COMBOS,
@@ -14,8 +13,8 @@ import {
   ELEMENTS,
   WORLD,
   type ElementId,
-  type ElementPowerSpec,
   type PowerSlot,
+  type QualitySettings,
 } from './constants';
 import type { Effects } from './effects';
 import {
@@ -26,7 +25,8 @@ import {
   switchElement,
   type PowerState,
 } from './elements';
-import type { Enemy, EnemyManager } from './enemies';
+import type { ElementHitOutcome, Enemy, EnemyManager } from './enemies';
+import { LaserVfx } from './laserVfx';
 import { walkHeight } from './terrain';
 import { clamp, damp } from './utils';
 
@@ -43,29 +43,10 @@ export interface PowerCastContext {
   onSlide: (dirX: number, dirZ: number, speed: number, duration: number) => void;
   onJetDash: (dirX: number, dirZ: number, speed: number, duration: number) => void;
   onJump: (lift: number, glideDuration: number) => void;
-}
-
-type ProjectileElement = 'wind' | 'fire' | 'earth';
-
-interface ProjSlot {
-  active: boolean;
-  kind: 'straight' | 'lob';
-  element: ProjectileElement;
-  slot: PowerSlot;
-  mesh: THREE.Mesh;
-  sprite: THREE.Sprite | null;
-  dir: THREE.Vector3;
-  vel: THREE.Vector3;
-  speed: number;
-  range: number;
-  gravity: number;
-  radius: number;
-  damage: number;
-  casterX: number;
-  casterZ: number;
-  age: number;
-  maxAge: number;
-  spin: number;
+  /** Optional feel hooks: screen flash, camera kick, brief hit-stop. */
+  onScreenFlash?: (element: ElementId, strength: number) => void;
+  onCameraKick?: (amount: number) => void;
+  onHitStop?: (seconds: number) => void;
 }
 
 interface PatchSlot {
@@ -108,10 +89,13 @@ const HAND_POSES: Record<ElementId, HandPose> = {
 
 const CAST_DURATION: Record<PowerSlot, number> = { light: 0.24, heavy: 0.44, move: 0.3 };
 
+/** Camera kick on cast release, per element (heavy). */
+const HEAVY_KICK: Record<ElementId, number> = { water: 0.24, wind: 0.28, fire: 0.36, earth: 0.4 };
+
 /**
- * Elemental powers: casting, pooled projectiles/rock/patch/pillar, and the
- * left-hand view-model (plan.md 2.3, 2.4, 2.6). All tuning comes from
- * ELEMENTS / ELEMENT_RULES / COMBOS in constants.ts.
+ * Elemental powers: casting, instant laser attacks, terrain patches, earth
+ * pillar, and the left-hand view-model. All tuning comes from ELEMENTS /
+ * ELEMENT_RULES / COMBOS in constants.ts.
  */
 export class Powers {
   readonly state: PowerState;
@@ -121,11 +105,11 @@ export class Powers {
   private readonly enemies: EnemyManager;
   private readonly effects: Effects;
   private readonly audio: AudioEngine;
+  private readonly vfx: LaserVfx;
 
   private readonly fxColor: Record<ElementId, THREE.Color>;
   private readonly hdrColor: Record<ElementId, THREE.Color>;
 
-  private readonly projectiles: ProjSlot[] = [];
   private readonly patches: PatchSlot[] = [];
   private readonly hits: Enemy[] = [];
 
@@ -134,7 +118,6 @@ export class Powers {
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
   private readonly tmpD = new THREE.Vector3();
-  private readonly tmpE = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
 
@@ -168,6 +151,14 @@ export class Powers {
   private energyFlash = false;
   private aimX = 0;
   private aimZ = 0;
+  private vfxTier = 2;
+  private castHits = 0;
+
+  // hand cast motion smear (pooled afterimages)
+  private readonly ghosts: THREE.Mesh[] = [];
+  private readonly ghostMats: THREE.MeshBasicMaterial[] = [];
+  private readonly ghostHist: THREE.Vector3[] = [];
+  private smearT = 0;
 
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
   private readonly ownedMats: THREE.Material[] = [];
@@ -185,7 +176,8 @@ export class Powers {
     this.enemies = enemies;
     this.effects = effects;
     this.audio = audio;
-    this.state = createPowerState(['water']);
+    this.vfx = new LaserVfx(scene, glowTex);
+    this.state = createPowerState(ELEMENT_ORDER);
 
     this.fxColor = {
       water: new THREE.Color(ELEMENTS.water.color),
@@ -198,70 +190,6 @@ export class Powers {
       return new THREE.Color().setRGB(g[0], g[1], g[2]);
     };
     this.hdrColor = { water: hdr('water'), wind: hdr('wind'), fire: hdr('fire'), earth: hdr('earth') };
-
-    // ---------------------------------------------------------------- projectile pools
-    const bladeGeo = new THREE.ConeGeometry(0.12, 1.1, 6);
-    const rockGeo = new THREE.IcosahedronGeometry(0.28, 0);
-    this.ownedGeos.push(bladeGeo, rockGeo);
-    const windMat = new THREE.MeshBasicMaterial({ color: this.hdrColor.wind });
-    const fireMat = new THREE.MeshBasicMaterial({ color: this.hdrColor.fire });
-    const rockMat = new THREE.MeshBasicMaterial({ color: this.hdrColor.earth });
-    const windSprMat = new THREE.SpriteMaterial({
-      map: glowTex,
-      color: this.hdrColor.wind,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const fireSprMat = new THREE.SpriteMaterial({
-      map: glowTex,
-      color: this.hdrColor.fire,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.ownedMats.push(windMat, fireMat, rockMat, windSprMat, fireSprMat);
-
-    for (const el of ['wind', 'fire', 'earth'] as const) {
-      const count = el === 'earth' ? 8 : 6;
-      const mat = el === 'wind' ? windMat : el === 'fire' ? fireMat : rockMat;
-      const sprMat = el === 'wind' ? windSprMat : el === 'fire' ? fireSprMat : null;
-      for (let i = 0; i < count; i++) {
-        const mesh = new THREE.Mesh(el === 'earth' ? rockGeo : bladeGeo, mat);
-        mesh.visible = false;
-        mesh.frustumCulled = false;
-        scene.add(mesh);
-        let sprite: THREE.Sprite | null = null;
-        if (sprMat) {
-          sprite = new THREE.Sprite(sprMat);
-          sprite.visible = false;
-          sprite.renderOrder = 8;
-          scene.add(sprite);
-        }
-        this.projectiles.push({
-          active: false,
-          kind: el === 'earth' ? 'lob' : 'straight',
-          element: el,
-          slot: 'light',
-          mesh,
-          sprite,
-          dir: new THREE.Vector3(),
-          vel: new THREE.Vector3(),
-          speed: 0,
-          range: 0,
-          gravity: 0,
-          radius: 0,
-          damage: 0,
-          casterX: 0,
-          casterZ: 0,
-          age: 0,
-          maxAge: 0,
-          spin: 0,
-        });
-      }
-    }
 
     // ---------------------------------------------------------------- Earth terrain patches
     const patchGeo = new THREE.RingGeometry(0.35, 1, 48);
@@ -373,6 +301,28 @@ export class Powers {
       this.handRig.add(o);
     }
 
+    // pooled afterimage ghost orbs (camera-space, trailing the casting orb)
+    for (let i = 0; i < 4; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: this.hdrColor.water,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.ownedMats.push(mat);
+      const m = new THREE.Mesh(orbGeo, mat);
+      m.position.copy(this.orbMesh.position);
+      m.visible = false;
+      m.frustumCulled = false;
+      m.renderOrder = 19;
+      this.handRoot.add(m);
+      this.ghosts.push(m);
+      this.ghostMats.push(mat);
+      this.ghostHist.push(new THREE.Vector3());
+    }
+
     this.snapPose();
     this.applyElementLook();
   }
@@ -382,8 +332,8 @@ export class Powers {
   reset(unlocked: ElementId[]): void {
     Object.assign(this.state, createPowerState(ELEMENT_ORDER.filter((id) => unlocked.includes(id))));
     this.energyFlash = false;
+    this.vfx.clear();
     this.clearPillar();
-    for (const p of this.projectiles) this.retireProjectile(p);
     for (const p of this.patches) {
       p.active = false;
       p.molten = false;
@@ -399,6 +349,11 @@ export class Powers {
     this.glyphRing.scale.setScalar(1);
     this.orbSprite.scale.setScalar(HAND_GLOW_BASE);
     this.spriteMat.opacity = 0.72;
+    this.smearT = 0;
+    for (let i = 0; i < this.ghosts.length; i++) {
+      this.ghosts[i]!.visible = false;
+      this.ghostMats[i]!.opacity = 0;
+    }
     this.snapPose();
     this.applyElementLook();
   }
@@ -416,6 +371,12 @@ export class Powers {
   setVisible(visible: boolean): void {
     this.handVisible = visible;
     this.applyElementLook();
+  }
+
+  /** Apply quality tier gating to the VFX pools and the hand smear. */
+  setQuality(q: QualitySettings): void {
+    this.vfxTier = Math.max(0, Math.min(2, Math.round(q.vfx)));
+    this.vfx.setQuality(q);
   }
 
   selectElement(id: ElementId, now: number): boolean {
@@ -461,25 +422,18 @@ export class Powers {
   update(dt: number, _camera: THREE.PerspectiveCamera, _playerPos: THREE.Vector3): void {
     regenEnergy(this.state, dt);
     const step = Math.max(0, dt);
-    for (let i = 0; i < this.projectiles.length; i++) {
-      const p = this.projectiles[i]!;
-      if (p.active) this.updateProjectile(p, step);
-    }
     for (let i = 0; i < this.patches.length; i++) this.updatePatch(this.patches[i]!, step);
     if (this.pillarActive) {
       this.pillarT -= step;
       if (this.pillarT <= 0) this.clearPillar();
     }
     this.updateHand(step);
+    this.vfx.update(step);
   }
 
   dispose(): void {
+    this.vfx.dispose();
     this.clearPillar();
-    for (const p of this.projectiles) {
-      this.retireProjectile(p);
-      this.scene.remove(p.mesh);
-      if (p.sprite) this.scene.remove(p.sprite);
-    }
     for (const p of this.patches) {
       p.active = false;
       this.scene.remove(p.mesh);
@@ -519,8 +473,48 @@ export class Powers {
     if (!castPower(this.state, id, slot, ctx.now, ctx.cooldownMul)) return this.deny(id, slot);
     this.audio.elementCast(id, slot);
     this.startCastAnim(slot);
+    this.castHits = 0;
     this.executeCast(id, slot, ctx);
+    this.castFeedback(id, slot, ctx);
     return true;
+  }
+
+  /** Shared cast-side feel: hand flare, camera kick, screen flash and hit-stop. */
+  private castFeedback(id: ElementId, slot: PowerSlot, ctx: PowerCastContext): void {
+    const heavy = slot === 'heavy';
+    const hand = this.handWorld(ctx.camera, this.tmpC);
+    this.vfx.castPulse(id, hand, heavy);
+    if (slot === 'move') {
+      ctx.onCameraKick?.(0.12);
+      ctx.onScreenFlash?.(id, 0.22);
+      return;
+    }
+    if (heavy) {
+      ctx.onCameraKick?.(HEAVY_KICK[id] + (this.castHits > 0 ? 0.06 : 0));
+      ctx.onScreenFlash?.(id, this.castHits > 0 ? 0.62 : 0.42);
+      if (this.castHits > 0) ctx.onHitStop?.(0.05);
+    } else {
+      ctx.onCameraKick?.(0.045 + (this.castHits > 0 ? 0.02 : 0));
+      ctx.onScreenFlash?.(id, this.castHits > 0 ? 0.22 : 0.12);
+    }
+  }
+
+  /** Extra punch when a hit resolves an elemental combo (freeze, shatter, steam, mud). */
+  private comboBurst(outcome: ElementHitOutcome, x: number, y: number, z: number): void {
+    if (outcome.added.includes('frozen')) {
+      this.tmpC.set(x, y, z);
+      this.vfx.impact('water', this.tmpC, { heavy: true, radius: 1.15 });
+      this.vfx.shockwave('water', x, z, 2.8, true);
+    } else if (outcome.removed.includes('frozen')) {
+      this.tmpC.set(x, y, z);
+      this.vfx.impact('earth', this.tmpC, { heavy: true, radius: 1.2 });
+    } else if (outcome.added.includes('mud')) {
+      this.vfx.groundGlyph('earth', x, z, 1.9, 1.1);
+    } else if (outcome.removed.includes('wet') && outcome.bonus > 0) {
+      // steam burst
+      this.tmpC.set(x, y, z);
+      this.effects.ring(this.tmpC, this.fxColor.wind, { from: 0.4, to: 3.2, life: 0.35, strength: 1.1 });
+    }
   }
 
   private deny(id: ElementId, slot: PowerSlot): false {
@@ -540,15 +534,15 @@ export class Powers {
         else this.waterFreezeWave(ctx);
         break;
       case 'wind':
-        if (slot === 'light') this.spawnStraight('wind', 'light', ctx, ELEMENTS.wind.light);
+        if (slot === 'light') this.windLaser(ctx);
         else this.windGale(ctx);
         break;
       case 'fire':
-        if (slot === 'light') this.spawnStraight('fire', 'light', ctx, ELEMENTS.fire.light);
+        if (slot === 'light') this.fireLaser(ctx);
         else this.fireWave(ctx);
         break;
       case 'earth':
-        if (slot === 'light') this.launchRock(ctx);
+        if (slot === 'light') this.earthLaser(ctx);
         else this.earthSpikes(ctx);
         break;
     }
@@ -574,6 +568,9 @@ export class Powers {
         drag: 2.6,
         radius: 0.3,
       });
+      this.vfx.trail('water', this.tmpA, this.tmpB, { heavy: false });
+      this.vfx.shockwave('water', px, pz, 2.6, true);
+      this.vfx.groundGlyph('water', px, pz, 2.0, 1.2);
     } else if (id === 'wind') {
       ctx.onJump(spec.lift ?? 7.5, spec.duration ?? 2.5);
       this.tmpA.set(px, gy + 0.12, pz);
@@ -588,6 +585,8 @@ export class Powers {
         drag: 2.2,
         radius: 0.35,
       });
+      this.vfx.shockwave('wind', px, pz, 2.8, true);
+      this.vfx.groundGlyph('wind', px, pz, 2.1, 1.2);
     } else if (id === 'fire') {
       ctx.onJetDash(this.tmpDir.x, this.tmpDir.z, spec.speed ?? 34, spec.duration ?? 0.22);
       this.tmpA.set(px, gy + 0.35, pz);
@@ -604,6 +603,10 @@ export class Powers {
         cone: 0.7,
         radius: 0.3,
       });
+      this.tmpC.set(px + this.tmpDir.x * 1.6, gy + 0.35, pz + this.tmpDir.z * 1.6);
+      this.vfx.trail('fire', this.tmpA, this.tmpC, { heavy: false });
+      this.vfx.shockwave('fire', px, pz, 3.0, true);
+      this.vfx.groundGlyph('fire', px, pz, 2.2, 1.25);
     } else {
       const radius = spec.radius ?? 0.85;
       const height = spec.pillarHeight ?? 2.4;
@@ -632,6 +635,8 @@ export class Powers {
         drag: 2.5,
         radius: radius * 0.55,
       });
+      this.vfx.shockwave('earth', this.aimX, this.aimZ, radius * 2.4, true);
+      this.vfx.groundGlyph('earth', this.aimX, this.aimZ, radius * 2.0, 1.6);
     }
   }
 
@@ -657,7 +662,6 @@ export class Powers {
 
   private waterWhip(ctx: PowerCastContext): void {
     const spec = ELEMENTS.water.light;
-    const color = this.fxColor.water;
     const px = ctx.playerPos.x;
     const pz = ctx.playerPos.z;
     const range = spec.range ?? 7;
@@ -675,22 +679,13 @@ export class Powers {
         nearestD = d;
         nearest = e;
       }
-      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'water', 'light');
+      this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'water', 'light');
       const gy = walkHeight(e.pos.x, e.pos.z);
       this.tmpC.set(e.pos.x, gy + e.hitBaseY + e.bodyY, e.pos.z);
-      if (outcome.hit) {
-        this.effects.burst(this.tmpC, color, 8, {
-          speed: 4.5,
-          up: 0.35,
-          life: 0.32,
-          size: 0.11,
-          gravity: 8,
-          drag: 2.8,
-          radius: 0.14,
-        });
-      }
+      this.vfx.impact('water', this.tmpC, { heavy: false, radius: 0.85 });
     }
     const hitCount = this.hits.length;
+    this.castHits = hitCount;
     this.hits.length = 0;
 
     // Hand-to-target whip streak (lower-left of view), clamped by city geometry.
@@ -701,15 +696,14 @@ export class Powers {
       const gy = walkHeight(nearest.pos.x, nearest.pos.z);
       end.set(nearest.pos.x, gy + nearest.hitBaseY + nearest.bodyY, nearest.pos.z);
     }
-    const hand = this.tmpA.set(-0.28, -0.24, -0.45).applyQuaternion(ctx.camera.quaternion).add(ctx.camera.position);
-    this.effects.tracer(hand, end, color, 0.085);
-    this.effects.impact(end, color, hitCount > 0);
+    const hand = this.handWorld(ctx.camera, this.tmpA);
+    this.vfx.beam('water', hand, end, { heavy: false, width: 0.9 });
+    if (hitCount === 0) this.vfx.impact('water', end, { heavy: false, radius: 0.6 });
     if (hitCount > 0) this.audio.elementImpact('water');
   }
 
   private waterFreezeWave(ctx: PowerCastContext): void {
     const spec = ELEMENTS.water.heavy;
-    const color = this.fxColor.water;
     const px = ctx.playerPos.x;
     const pz = ctx.playerPos.z;
     const range = spec.range ?? 8;
@@ -719,11 +713,22 @@ export class Powers {
     for (let i = 0; i < this.hits.length; i++) {
       const e = this.hits[i]!;
       const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'water', 'heavy');
-      if (outcome.hit) hits++;
+      if (outcome.hit) {
+        hits++;
+        const gy = walkHeight(e.pos.x, e.pos.z);
+        this.tmpC.set(e.pos.x, gy + e.hitBaseY + e.bodyY, e.pos.z);
+        this.vfx.impact('water', this.tmpC, { heavy: true });
+        this.comboBurst(outcome, e.pos.x, gy + 1, e.pos.z);
+      }
     }
     this.hits.length = 0;
+    this.castHits = hits;
     if (hits > 0) ctx.onHeal(spec.heal ?? ELEMENTS.water.heavy.heal ?? 10);
-    this.coneWaveVisual(ctx, color, range, 'water');
+    this.coneLaser(ctx, 'water', range, hits);
+    const gx = px - Math.sin(ctx.yaw) * range * 0.5;
+    const gz = pz - Math.cos(ctx.yaw) * range * 0.5;
+    this.vfx.shockwave('water', gx, gz, 4.6, true);
+    this.vfx.groundGlyph('water', gx, gz, 3.0, 1.35);
     if (hits > 0) this.audio.elementImpact('water');
   }
 
@@ -742,10 +747,19 @@ export class Powers {
       if (outcome.hit) {
         hits++;
         this.enemies.knockback(e, e.pos.x - px, e.pos.z - pz, knock);
+        const gy = walkHeight(e.pos.x, e.pos.z);
+        this.tmpC.set(e.pos.x, gy + e.hitBaseY + e.bodyY, e.pos.z);
+        this.vfx.impact('wind', this.tmpC, { heavy: true });
+        this.comboBurst(outcome, e.pos.x, gy + 1, e.pos.z);
       }
     }
     this.hits.length = 0;
-    this.coneWaveVisual(ctx, this.fxColor.wind, range, 'wind');
+    this.castHits = hits;
+    this.coneLaser(ctx, 'wind', range, hits);
+    const gx = px - Math.sin(ctx.yaw) * range * 0.5;
+    const gz = pz - Math.cos(ctx.yaw) * range * 0.5;
+    this.vfx.shockwave('wind', gx, gz, 4.8, true);
+    this.vfx.groundGlyph('wind', gx, gz, 3.1, 1.35);
     if (hits > 0) this.audio.elementImpact('wind');
   }
 
@@ -761,9 +775,16 @@ export class Powers {
     for (let i = 0; i < this.hits.length; i++) {
       const e = this.hits[i]!;
       const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'fire', 'heavy');
-      if (outcome.hit) hits++;
+      if (outcome.hit) {
+        hits++;
+        const gy = walkHeight(e.pos.x, e.pos.z);
+        this.tmpC.set(e.pos.x, gy + e.hitBaseY + e.bodyY, e.pos.z);
+        this.vfx.impact('fire', this.tmpC, { heavy: true });
+        this.comboBurst(outcome, e.pos.x, gy + 1, e.pos.z);
+      }
     }
     this.hits.length = 0;
+    this.castHits = hits;
 
     // Ignite any Earth patch whose centre is inside the cone/range.
     const fx = -Math.sin(ctx.yaw);
@@ -779,126 +800,109 @@ export class Powers {
       this.ignitePatch(p);
     }
 
-    this.coneWaveVisual(ctx, this.fxColor.fire, range, 'fire');
+    this.coneLaser(ctx, 'fire', range, hits);
+    const gx = px - Math.sin(ctx.yaw) * range * 0.5;
+    const gz = pz - Math.cos(ctx.yaw) * range * 0.5;
+    this.vfx.shockwave('fire', gx, gz, 5.0, true);
+    this.vfx.groundGlyph('fire', gx, gz, 3.2, 1.4);
     if (hits > 0) this.audio.elementImpact('fire');
   }
 
-  private coneWaveVisual(ctx: PowerCastContext, color: THREE.Color, range: number, style: ElementId): void {
-    const px = ctx.playerPos.x;
-    const pz = ctx.playerPos.z;
-    const gy = walkHeight(px, pz);
-    const fx = -Math.sin(ctx.yaw);
-    const fz = -Math.cos(ctx.yaw);
-    const reach = style === 'wind' ? 0.55 : style === 'water' ? 0.5 : 0.65;
-    const mid = this.tmpA.set(px + fx * range * 0.35, gy + 1.15, pz + fz * range * 0.35);
-    const far = this.tmpB.set(px + fx * range, gy + 1.15, pz + fz * range);
-    this.effects.ring(mid, color, {
-      from: 0.35,
-      to: range * reach,
-      life: 0.42,
-      strength: 1.15,
-      vertical: true,
-      face: far,
-    });
-    const ground = this.tmpC.set(px + fx * range * 0.3, gy + 0.08, pz + fz * range * 0.3);
-    this.effects.ring(ground, color, {
-      from: 0.4,
-      to: range * (style === 'fire' ? 1.0 : 0.85),
-      life: 0.46,
-      strength: style === 'fire' ? 1.35 : 1.05,
-    });
-    this.tmpD.set(fx, style === 'fire' ? 0.18 : 0.1, fz).normalize();
-    this.effects.burst(mid, color, style === 'fire' ? 34 : 24, {
-      speed: style === 'fire' ? 10.5 : 8.5,
-      up: style === 'wind' ? 0.5 : 0.3,
-      life: style === 'fire' ? 0.55 : 0.45,
-      size: style === 'fire' ? 0.17 : 0.14,
-      gravity: style === 'wind' ? -1.5 : style === 'fire' ? -2 : 3,
-      drag: 2.2,
-      dir: this.tmpD,
-      cone: style === 'fire' ? 0.5 : 0.42,
-      radius: style === 'fire' ? 0.35 : 0.25,
-    });
-    this.effects.flash(mid, color, style === 'fire' ? 2.2 : 1.6, 0.16);
+  private handWorld(camera: THREE.PerspectiveCamera, out: THREE.Vector3): THREE.Vector3 {
+    return out.set(-0.28, -0.24, -0.45).applyQuaternion(camera.quaternion).add(camera.position);
   }
 
-  private spawnStraight(
-    element: 'wind' | 'fire',
-    slot: PowerSlot,
-    ctx: PowerCastContext,
-    spec: ElementPowerSpec,
-  ): void {
-    let p = this.projectiles.find((s) => s.element === element && !s.active);
-    if (!p) {
-      p = this.projectiles.find((s) => s.element === element);
-      if (!p) return;
-      this.retireProjectile(p);
-    }
+  private coneLaser(ctx: PowerCastContext, element: ElementId, range: number, hits: number): void {
     ctx.camera.getWorldDirection(this.tmpDir);
-    if (this.tmpDir.lengthSq() < 1e-6) this.tmpDir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw));
-    else this.tmpDir.normalize();
-    const origin = this.tmpA.copy(ctx.camera.position).addScaledVector(this.tmpDir, 0.5);
-
-    p.active = true;
-    p.slot = slot;
-    p.speed = spec.speed ?? (element === 'wind' ? 62 : 72);
-    p.range = spec.range ?? 30;
-    p.radius = spec.radius ?? 0.35;
-    p.damage = spec.damage * ctx.damageMul;
-    p.gravity = 0;
-    p.dir.copy(this.tmpDir);
-    p.vel.set(0, 0, 0);
-    p.casterX = ctx.playerPos.x;
-    p.casterZ = ctx.playerPos.z;
-    p.age = 0;
-    p.maxAge = 0;
-    p.spin = 0;
-    p.mesh.position.copy(origin);
-    p.mesh.quaternion.setFromUnitVectors(this.up, this.tmpDir);
-    if (element === 'wind') p.mesh.scale.set(0.75, 1.0, 0.75);
-    else p.mesh.scale.set(1.25, 0.8, 1.25);
-    p.mesh.visible = true;
-    if (p.sprite) {
-      p.sprite.position.copy(origin);
-      p.sprite.scale.setScalar(element === 'wind' ? 0.5 : 0.62);
-      p.sprite.visible = true;
-    }
-    this.effects.flash(origin, this.fxColor[element], element === 'fire' ? 1.25 : 0.9, 0.09);
+    const wall = raycastCity(ctx.camera.position, this.tmpDir, range * 0.85);
+    const end = this.tmpB.copy(ctx.camera.position).addScaledVector(this.tmpDir, wall ? wall.t : range * 0.85);
+    const hand = this.handWorld(ctx.camera, this.tmpA);
+    this.vfx.beam(element, hand, end, { heavy: true, width: 1.4 });
+    if (hits === 0) this.vfx.impact(element, end, { heavy: true });
   }
 
-  private launchRock(ctx: PowerCastContext): void {
+  private windLaser(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.wind.light;
+    const range = spec.range ?? 30;
+    const origin = ctx.camera.position;
+    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
+    const wall = raycastCity(origin, dir, range);
+    const wallT = wall ? wall.t : range;
+    const hit = this.enemies.raycast(origin, dir, wallT);
+    const end = this.tmpB;
+    if (hit) end.copy(hit.point);
+    else if (wall) end.set(wall.x, wall.y, wall.z);
+    else end.copy(origin).addScaledVector(dir, range);
+    if (hit) this.enemies.hitElement(hit.enemy, spec.damage * ctx.damageMul, 'wind', 'light');
+    this.castHits = hit ? 1 : 0;
+    const hand = this.handWorld(ctx.camera, this.tmpA);
+    this.vfx.beam('wind', hand, end, { heavy: false });
+    this.vfx.impact('wind', end, { heavy: false, radius: hit ? 0.85 : wall ? 0.7 : 0.45 });
+    if (hit || wall) this.audio.elementImpact('wind');
+  }
+
+  private fireLaser(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.fire.light;
+    const range = spec.range ?? 40;
+    const origin = ctx.camera.position;
+    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
+    const wall = raycastCity(origin, dir, range);
+    const wallT = wall ? wall.t : range;
+    const hit = this.enemies.raycast(origin, dir, wallT);
+    const end = this.tmpB;
+    if (hit) end.copy(hit.point);
+    else if (wall) end.set(wall.x, wall.y, wall.z);
+    else end.copy(origin).addScaledVector(dir, range);
+    const pad = spec.radius ?? 0.35;
+    for (let i = 0; i < 4; i++) {
+      this.tmpC.copy(origin).lerp(end, i / 3);
+      this.ignitePatchesNear(this.tmpC.x, this.tmpC.y, this.tmpC.z, pad);
+    }
+    if (hit) this.enemies.hitElement(hit.enemy, spec.damage * ctx.damageMul, 'fire', 'light');
+    this.castHits = hit ? 1 : 0;
+    const hand = this.handWorld(ctx.camera, this.tmpA);
+    this.vfx.beam('fire', hand, end, { heavy: false });
+    this.vfx.impact('fire', end, { heavy: false, radius: hit ? 1.0 : wall ? 0.8 : 0.5 });
+    if (hit || wall) this.audio.elementImpact('fire');
+  }
+
+  private earthLaser(ctx: PowerCastContext): void {
     const spec = ELEMENTS.earth.light;
-    let p = this.projectiles.find((s) => s.element === 'earth' && !s.active);
-    if (!p) {
-      p = this.projectiles.find((s) => s.element === 'earth');
-      if (!p) return;
-      this.retireProjectile(p);
+    const range = spec.range ?? 18;
+    const radius = spec.radius ?? 1.1;
+    const origin = ctx.camera.position;
+    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
+    const wall = raycastCity(origin, dir, range);
+    const wallT = wall ? wall.t : range;
+    const hit = this.enemies.raycast(origin, dir, wallT);
+    const end = this.tmpB;
+    if (hit) end.copy(hit.point);
+    else if (wall) end.set(wall.x, wall.y, wall.z);
+    else {
+      end.copy(origin).addScaledVector(dir, range);
+      const lim = WORLD.HALF - 0.5;
+      end.x = clamp(end.x, -lim, lim);
+      end.z = clamp(end.z, -lim, lim);
+      end.y = walkHeight(end.x, end.z) + 0.08;
     }
-    ctx.camera.getWorldDirection(this.tmpDir);
-    if (this.tmpDir.lengthSq() < 1e-6) this.tmpDir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw));
-    else this.tmpDir.normalize();
-    const origin = this.tmpA.copy(ctx.camera.position).addScaledVector(this.tmpDir, 0.6);
 
-    p.active = true;
-    p.slot = 'light';
-    p.speed = spec.speed ?? 22;
-    p.range = spec.range ?? 18;
-    p.radius = spec.radius ?? 1.1;
-    p.gravity = spec.gravity ?? 18;
-    p.damage = spec.damage * ctx.damageMul;
-    p.dir.copy(this.tmpDir);
-    p.vel.copy(this.tmpDir).multiplyScalar(p.speed);
-    p.casterX = ctx.playerPos.x;
-    p.casterZ = ctx.playerPos.z;
-    p.age = 0;
-    p.maxAge = (p.range / p.speed) * 2;
-    p.spin = 6;
-    p.mesh.position.copy(origin);
-    p.mesh.rotation.set(0, 0, 0);
-    p.mesh.scale.setScalar(1);
-    p.mesh.visible = true;
-    if (p.sprite) p.sprite.visible = false;
-    this.effects.flash(origin, this.fxColor.earth, 0.9, 0.09);
+    this.hits.length = 0;
+    this.enemies.queryRadius(end.x, end.z, radius, this.hits, { fromX: ctx.playerPos.x, fromZ: ctx.playerPos.z });
+    for (let i = 0; i < this.hits.length; i++) {
+      const e = this.hits[i]!;
+      this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'earth', 'light');
+    }
+    this.castHits = this.hits.length;
+    this.hits.length = 0;
+
+    const hand = this.handWorld(ctx.camera, this.tmpA);
+    this.vfx.beam('earth', hand, end, { heavy: false });
+    this.vfx.impact('earth', end, { heavy: true, radius });
+    this.vfx.shockwave('earth', end.x, end.z, radius * 2.4, true);
+    this.audio.elementImpact('earth');
   }
 
   private earthSpikes(ctx: PowerCastContext): void {
@@ -934,39 +938,24 @@ export class Powers {
     this.enemies.queryRadius(tx, tz, spec.radius ?? 3, this.hits, { fromX: px, fromZ: pz });
     for (let i = 0; i < this.hits.length; i++) {
       const e = this.hits[i]!;
-      this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'earth', 'heavy');
+      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'earth', 'heavy');
+      const gyE = walkHeight(e.pos.x, e.pos.z);
+      this.comboBurst(outcome, e.pos.x, gyE + 1, e.pos.z);
     }
+    this.castHits = this.hits.length;
     this.hits.length = 0;
 
     const gy = walkHeight(tx, tz);
-    const color = this.fxColor.earth;
     const center = this.tmpA.set(tx, gy + 0.1, tz);
-    const burstPos = this.tmpB.set(tx, gy + 0.35, tz);
-    const radius = spec.radius ?? 3;
-    this.effects.ring(center, color, { from: radius * 0.2, to: radius * 1.35, life: 0.5, strength: 1.35 });
-    this.effects.ring(center, color, { from: 0.3, to: radius * 0.75, life: 0.34, strength: 1.15 });
-    this.effects.impact(burstPos, color, true);
-    this.effects.burst(burstPos, color, 30, {
-      speed: 8.5,
-      up: 1.15,
-      life: 0.62,
-      size: 0.17,
-      gravity: 16,
-      drag: 2.2,
-      radius: radius * 0.45,
-    });
-    this.effects.burst(burstPos, color, 12, {
-      speed: 4.2,
-      up: 0.8,
-      life: 0.45,
-      size: 0.11,
-      gravity: 14,
-      drag: 2.4,
-      radius: radius * 0.5,
-    });
+    const hand = this.handWorld(camera, this.tmpC);
+    const target = this.tmpD.set(tx, gy + 0.3, tz);
+    this.vfx.beam('earth', hand, target, { heavy: true, width: 1.4 });
+    this.vfx.impact('earth', center, { heavy: true, radius: 1.8 });
+    this.vfx.shockwave('earth', tx, tz, (spec.radius ?? 3) * 2.1, true);
+    this.vfx.groundGlyph('earth', tx, tz, (spec.radius ?? 3) * 1.15, 1.9);
     this.audio.elementImpact('earth');
 
-    this.placePatch(tx, tz, gy, radius, spec.patchTime ?? 5);
+    this.placePatch(tx, tz, gy, spec.radius ?? 3, spec.patchTime ?? 5);
   }
 
   // ------------------------------------------------------------------ Earth patches + molten
@@ -1004,20 +993,9 @@ export class Powers {
     p.molten = true;
     p.moltenT = COMBOS.earthPatchFire.duration;
     this.refreshPatchColor(p);
-    const color = this.fxColor.fire;
     const gy = walkHeight(p.x, p.z);
-    this.tmpA.set(p.x, gy + 0.08, p.z);
-    this.effects.ring(this.tmpA, color, { from: 0.4, to: p.radius * 1.25, life: 0.42, strength: 1.3 });
-    this.tmpB.set(p.x, gy + 0.4, p.z);
-    this.effects.burst(this.tmpB, color, 20, {
-      speed: 5.5,
-      up: 0.8,
-      life: 0.55,
-      size: 0.13,
-      gravity: 6,
-      drag: 2.4,
-      radius: p.radius * 0.5,
-    });
+    this.tmpA.set(p.x, gy + 0.4, p.z);
+    this.vfx.impact('fire', this.tmpA, { radius: 0.8 });
   }
 
   private ignitePatchesNear(x: number, y: number, z: number, pad: number): void {
@@ -1063,190 +1041,6 @@ export class Powers {
     p.mat.opacity = (p.moltenT > 0 ? 0.78 : 0.45) * fade;
   }
 
-  // ------------------------------------------------------------------ projectiles
-
-  private updateProjectile(p: ProjSlot, dt: number): void {
-    if (dt <= 0) return;
-    if (p.kind === 'lob') this.updateLob(p, dt);
-    else this.updateStraight(p, dt);
-  }
-
-  private updateStraight(p: ProjSlot, dt: number): void {
-    const stepLen = Math.min(p.range, p.speed * dt);
-    if (stepLen <= 0) {
-      this.retireProjectile(p);
-      return;
-    }
-    const prev = this.tmpA.copy(p.mesh.position);
-    const dir = p.dir;
-    const wall = raycastCity(prev, dir, stepLen);
-    const wallT = wall ? wall.t : stepLen;
-    const hit = this.enemies.raycast(prev, dir, wallT);
-    const travel = hit ? hit.t : wallT;
-    const end = this.tmpB.copy(prev).addScaledVector(dir, travel);
-
-    if (p.element === 'fire') {
-      this.tmpC.copy(prev).lerp(end, 0.5);
-      this.ignitePatchesNear(this.tmpC.x, this.tmpC.y, this.tmpC.z, p.radius);
-      this.ignitePatchesNear(end.x, end.y, end.z, p.radius);
-    }
-    if (hit) {
-      this.hitProjectile(p, hit.enemy, hit.point, hit.crit);
-      return;
-    }
-    if (wall) {
-      end.set(wall.x, wall.y, wall.z);
-      this.impactProjectileWorld(p, end);
-      return;
-    }
-    p.mesh.position.copy(end);
-    if (p.sprite) p.sprite.position.copy(end);
-    p.range -= stepLen;
-    if (p.range <= 1e-3) this.retireProjectile(p);
-  }
-
-  private hitProjectile(p: ProjSlot, e: Enemy, point: THREE.Vector3, crit: boolean): void {
-    if (p.element === 'fire') this.ignitePatchesNear(point.x, point.y, point.z, p.radius);
-    this.enemies.hitElement(e, p.damage, p.element, p.slot, { crit });
-    const color = this.fxColor[p.element];
-    this.effects.impact(point, color, p.element === 'fire');
-    if (p.element === 'fire') {
-      this.effects.burst(point, color, 14, {
-        speed: 6,
-        up: 0.5,
-        life: 0.42,
-        size: 0.14,
-        gravity: 6,
-        drag: 2.6,
-        radius: 0.18,
-      });
-    } else {
-      this.effects.burst(point, color, 8, {
-        speed: 5.5,
-        up: 0.3,
-        life: 0.3,
-        size: 0.1,
-        gravity: 4,
-        drag: 3,
-        radius: 0.12,
-      });
-    }
-    this.audio.elementImpact(p.element);
-    this.retireProjectile(p);
-  }
-
-  private impactProjectileWorld(p: ProjSlot, point: THREE.Vector3): void {
-    if (p.element === 'fire') this.ignitePatchesNear(point.x, point.y, point.z, p.radius);
-    const color = this.fxColor[p.element];
-    this.effects.impact(point, color, p.element === 'fire');
-    if (p.element === 'fire') {
-      this.effects.burst(point, color, 12, {
-        speed: 5,
-        up: 0.4,
-        life: 0.38,
-        size: 0.12,
-        gravity: 7,
-        drag: 2.8,
-        radius: 0.12,
-      });
-    } else {
-      this.effects.burst(point, color, 6, {
-        speed: 4,
-        up: 0.3,
-        life: 0.26,
-        size: 0.08,
-        gravity: 5,
-        drag: 3,
-        radius: 0.08,
-      });
-    }
-    this.audio.elementImpact(p.element);
-    this.retireProjectile(p);
-  }
-
-  private updateLob(p: ProjSlot, dt: number): void {
-    const prev = this.tmpA.copy(p.mesh.position);
-    p.vel.y -= p.gravity * dt;
-    const next = this.tmpB.copy(prev).addScaledVector(p.vel, dt);
-    const delta = this.tmpC.subVectors(next, prev);
-    const stepLen = delta.length();
-    let wall: CityRayHit | null = null;
-    let wallT = stepLen;
-    if (stepLen > 1e-5) {
-      delta.divideScalar(stepLen);
-      wall = raycastCity(prev, delta, stepLen);
-      if (wall) wallT = wall.t;
-    }
-    const hit = stepLen > 1e-5 ? this.enemies.raycast(prev, delta, wallT) : null;
-    if (hit) {
-      this.explodeRock(p, hit.point.x, hit.point.y, hit.point.z);
-      return;
-    }
-    if (wall) {
-      this.explodeRock(p, wall.x, wall.y, wall.z);
-      return;
-    }
-    const gy = walkHeight(next.x, next.z);
-    if (next.y <= gy + 0.12) {
-      this.explodeRock(p, next.x, gy + 0.05, next.z);
-      return;
-    }
-    p.mesh.position.copy(next);
-    p.mesh.rotation.x += p.spin * dt;
-    p.mesh.rotation.y += p.spin * 0.65 * dt;
-    p.age += dt;
-    if (p.age >= p.maxAge || Math.abs(next.x) > WORLD.HALF || Math.abs(next.z) > WORLD.HALF) {
-      const lim = WORLD.HALF - 0.5;
-      const x = clamp(next.x, -lim, lim);
-      const z = clamp(next.z, -lim, lim);
-      this.explodeRock(p, x, walkHeight(x, z) + 0.05, z);
-    }
-  }
-
-  private explodeRock(p: ProjSlot, x: number, y: number, z: number): void {
-    const spec = ELEMENTS.earth.light;
-    const radius = spec.radius ?? 1.1;
-    this.hits.length = 0;
-    this.enemies.queryRadius(x, z, radius, this.hits, { fromX: p.casterX, fromZ: p.casterZ });
-    for (let i = 0; i < this.hits.length; i++) {
-      const e = this.hits[i]!;
-      this.enemies.hitElement(e, p.damage, 'earth', 'light');
-    }
-    this.hits.length = 0;
-    const color = this.fxColor.earth;
-    const gy = walkHeight(x, z);
-    const point = this.tmpD.set(x, Math.max(y, gy + 0.08), z);
-    const ground = this.tmpE.set(x, gy + 0.06, z);
-    this.effects.impact(point, color, true);
-    this.effects.ring(ground, color, { from: radius * 0.3, to: radius * 1.5, life: 0.38, strength: 1.25 });
-    this.effects.burst(point, color, 18, {
-      speed: 7.5,
-      up: 0.55,
-      life: 0.5,
-      size: 0.15,
-      gravity: 12,
-      drag: 2.4,
-      radius: 0.25,
-    });
-    this.effects.burst(ground, color, 8, {
-      speed: 4,
-      up: 0.8,
-      life: 0.4,
-      size: 0.11,
-      gravity: 10,
-      drag: 2.5,
-      radius: radius * 0.4,
-    });
-    this.audio.elementImpact('earth');
-    this.retireProjectile(p);
-  }
-
-  private retireProjectile(p: ProjSlot): void {
-    p.active = false;
-    p.mesh.visible = false;
-    if (p.sprite) p.sprite.visible = false;
-  }
-
   // ------------------------------------------------------------------ pillar
 
   private clearPillar(): void {
@@ -1275,6 +1069,7 @@ export class Powers {
     this.castKind = slot;
     this.castDur = CAST_DURATION[slot];
     this.castT = this.castDur;
+    this.smearT = 1;
   }
 
   private snapPose(): void {
@@ -1300,6 +1095,7 @@ export class Powers {
     if (!id) return;
     this.orbMat.color.copy(this.hdrColor[id]);
     this.spriteMat.color.copy(this.hdrColor[id]);
+    for (const m of this.ghostMats) m.color.copy(this.hdrColor[id]);
   }
 
   private updateHand(dt: number): void {
@@ -1377,5 +1173,29 @@ export class Powers {
     this.glyphRing.scale.setScalar(1 + pulse * 0.35);
     this.orbSprite.scale.setScalar(HAND_GLOW_BASE * (1 + pulse * 1.2));
     this.spriteMat.opacity = 0.72 + pulse * 0.25;
+
+    // motion smear / afterimage trail behind the casting hand
+    const gx = this.handRig.position.x + this.orbMesh.position.x;
+    const gy = this.handRig.position.y + orbY;
+    const gz = this.handRig.position.z + this.orbMesh.position.z;
+    const gh = this.ghostHist;
+    for (let i = gh.length - 1; i > 0; i--) gh[i]!.copy(gh[i - 1]!);
+    gh[0]!.set(gx, gy, gz);
+    if (this.smearT > 0) this.smearT = Math.max(0, this.smearT - dt * 3.4);
+    const smearOn = this.vfxTier >= 1 && this.handVisible && this.smearT > 0.01;
+    for (let i = 0; i < this.ghosts.length; i++) {
+      const gm = this.ghosts[i]!;
+      const mat = this.ghostMats[i]!;
+      if (!smearOn) {
+        gm.visible = false;
+        mat.opacity = 0;
+        continue;
+      }
+      const hist = gh[Math.min(gh.length - 1, i + 1)]!;
+      gm.position.copy(hist);
+      gm.scale.setScalar((1 + pulse * 0.5) * (1 + i * 0.42));
+      mat.opacity = this.smearT * (0.5 - i * 0.11) * (0.55 + pulse * 0.45);
+      gm.visible = true;
+    }
   }
 }
