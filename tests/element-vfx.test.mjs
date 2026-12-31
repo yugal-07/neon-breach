@@ -75,3 +75,63 @@ test('quality tiers gate pooled FX density (ultra > phone turbo)', () => {
   ultra.vfx.dispose();
   turbo.vfx.dispose();
 });
+test('wind and fire signature FX are pooled, batched and gated by quality tier', () => {
+  const { scene, vfx } = makeVfx();
+  const gy = 0;
+  // Wind: cyclone ribbons, orb charge/launch, dome, tunnel.
+  vfx.windCyclone(0, gy, 0, 4.2);
+  assert.ok(vfx.activeRibbons > 0, 'cyclone spawns ribbon swirls');
+  assert.ok(vfx.activeFx > 0, 'cyclone spawns flash/ring FX');
+  vfx.windOrbCharge(0, 1.2, -1, 0.5);
+  vfx.windOrbLaunch(0, 1.2, -1, 0, 0, -1, 26, 0.5, 0.5);
+  vfx.windDome(0, 1, -5, 3);
+  vfx.windTunnel(0, 1, 0, 0, 0, -1, 16, 1.5);
+  assert.ok(vfx.activeRibbons > 0, 'tunnel spawns helix + loop ribbons');
+  vfx.update(0.05);
+  settle(vfx, 4);
+  assert.equal(vfx.activeRibbons, 0, 'wind ribbons expire');
+  assert.equal(vfx.activeFx, 0, 'wind billboard/ground FX expire');
+
+  // Fire: whip ribbon, hand charge, sun hover/column/explosion, ring launch/shatter.
+  vfx.fireWhip(0, 1.2, 0, 0, 1.0, -5);
+  vfx.fireChargeOrb(0, 1.2, -0.4, 0.6);
+  vfx.fireSunHover(0, -6, 0.5);
+  vfx.fireColumn(0, -6);
+  vfx.fireExplosion(0, -6, 4.2);
+  vfx.fireRingLaunch(0, 1, -1, 0, -1, 24, 0.8);
+  vfx.fireRingTrail(0, 1, -3, 0, -1);
+  vfx.fireRingShatter(0, -6);
+  assert.ok(vfx.activeRibbons > 0, 'fire spawns ribbon plumes/columns');
+  assert.ok(vfx.activeFx > 0, 'fire spawns flash/ring/glyph FX');
+  vfx.update(0.05);
+  settle(vfx, 5);
+  assert.equal(vfx.activeRibbons, 0, 'fire ribbons expire');
+  assert.equal(vfx.activeFx, 0, 'fire FX expire');
+
+  // Phone turbo keeps only the core flashes/rings (no ribbons/glyphs).
+  file: {
+    const a = makeVfx();
+    a.vfx.setQuality(effectiveQuality('ultra', false));
+    a.vfx.windCyclone(0, 0, 0, 4.2);
+    const full = a.vfx.activeRibbons;
+    a.vfx.dispose();
+    const b = makeVfx();
+    b.vfx.setQuality(effectiveQuality('turbo', true));
+    b.vfx.windCyclone(0, 0, 0, 4.2);
+    const low = b.vfx.activeRibbons;
+    assert.ok(full > low, `ultra ribbons ${full} > phone turbo ribbons ${low}`);
+    b.vfx.dispose();
+  }
+  vfx.dispose();
+  assert.equal(scene.children.length, 0);
+});
+
+test('element table exposes the six reference-named wind/fire attacks', async () => {
+  const { ELEMENTS } = await loadModule('/src/game/constants.ts');
+  assert.equal(ELEMENTS.wind.light.name, 'CYCLONE');
+  assert.equal(ELEMENTS.wind.heavy.name, 'VORTEX ORB');
+  assert.equal(ELEMENTS.wind.move.name, 'GALE CANNON');
+  assert.equal(ELEMENTS.fire.light.name, 'FLAME WHIP');
+  assert.equal(ELEMENTS.fire.heavy.name, 'HOVERING SUN');
+  assert.equal(ELEMENTS.fire.move.name, 'FIRE RING');
+});

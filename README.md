@@ -31,18 +31,28 @@ generated in code. There are no servers, accounts, or external assets to downloa
 - **Wakizashi:** Fast 100° slash that hits up to 3 yōkai in front, headshots for double damage, and
   every third combo hit deals 1.5× damage with a wider arc. It cannot hit through walls and can
   damage every yōkai, including Shuten-oni. Overdrive speeds it up.
-- **Elemental powers:** Water, Wind, Fire, and Earth each have a light cast, heavy cast, and
-  movement power on one shared energy bar (max 100, refills after 1 s; each wakizashi hit restores
-  15). Only one element is active at a time; switch with `5`–`8` or `X` (1.5 s cooldown). Tap `C`
-  for light, hold `C` for 0.35 s then release for heavy, and press `V` for the movement power.
-  Powers work with any weapon and leave weapon/ammo unchanged; attacks fire element laser
-  streams (Water, Wind, Fire, Earth) with element impact bursts. Water applies `wet`, Wind
-  `airborne`, Fire `burning`, and Earth `staggered`; combos include wet + Wind heavy freeze, wet +
-  Fire steam burst, wet + Earth mud, burning + Wind spread, frozen + Earth/wakizashi shatter, and
-  Fire igniting Earth terrain into molten ground. Freeze grants 6 s resistance after it ends;
-  Shuten-oni freezes for half duration and cannot be knocked back. All four elements are unlocked
-  from the start (campaign, Continue, and Endless). Damage and fire-rate bonuses apply to powers,
-  and power kills grant normal score, combo, and ammo drops.
+- **Elemental powers:** Water, Wind, Fire, and Earth each have a light cast, heavy cast, and a third
+  `V` power on one shared energy bar (max 100, refills after 1 s; each wakizashi hit restores 15).
+  Only one element is active at a time; switch with `5`–`8` or `X` (1.5 s cooldown). Tap `C` for
+  light, hold `C` for 0.35 s (longer charges Wind/Fire heavy) then release for heavy.
+  - **Water:** `Whip` (light), `Freeze Wave` (heavy), `Ice Slide` (`V`, movement).
+  - **Wind:** `CYCLONE` (light) — coiling wind-up then a wide spinning ground vortex sweep that
+    pushes nearby yōkai; `VORTEX ORB` (heavy) — hold to charge an orb in the hand, release to launch
+    it and detonate in a wind-dome blast; `GALE CANNON` (`V`) — a spiralling ring tunnel that pierces
+    downrange, drags debris and bursts at the first wall.
+  - **Fire:** `FLAME WHIP` (light) — overhead arcing fire plume slash; `HOVERING SUN` (heavy) — marks
+    the aim point with a hovering sun, drops a fire column and detonates in a big AoE; `FIRE RING`
+    (`V`) — a flat spinning fire disc projectile that hits along its path and shatters.
+  - **Earth:** `Rock` (light), `Spikes` (heavy), `Pillar` (`V`, cover).
+
+  Powers work with any weapon, leave weapon/ammo unchanged and drive flash frames, slash arcs,
+  shockwave rings and element ground glyphs. Water applies `wet`, Wind `airborne`, Fire `burning`,
+  and Earth `staggered`; combos include wet + Wind heavy freeze, wet + Fire steam burst, wet + Earth
+  mud, burning + Wind spread, frozen + Earth/wakizashi shatter, and Fire igniting Earth terrain into
+  molten ground. Freeze grants 6 s resistance after it ends; Shuten-oni freezes for half duration
+  and cannot be knocked back. All four elements are unlocked from the start (campaign, Continue,
+  and Endless). Damage and fire-rate bonuses apply to powers, and power kills grant normal score,
+  combo, and ammo drops.
 - **Movement:** Sprint, jump, aim down sights, dash with brief invulnerability (`Q`), and shove (`F`).
 - **Score:** Kills, headshot bonuses, wave bonuses, and combo multipliers. Best score,
   along with sensitivity, volume, touch settings, and quality settings, is saved in `localStorage`.

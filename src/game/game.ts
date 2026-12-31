@@ -447,6 +447,7 @@ export class Game {
   private keyPowerHeld = false;
   private touchPowerHeld = false;
   private powerHoldT = 0;
+  private lastCastHold = 0;
   private powerReleasePending = false;
   private powerMovePending = false;
   private powerFlashT = 0;
@@ -2552,11 +2553,18 @@ export class Game {
     }
     if (this.powerReleasePending) {
       this.powerReleasePending = false;
-      const heavy = this.powerHoldT >= ENERGY.HOLD_HEAVY;
+      const held = this.powerHoldT;
+      const heavy = held >= ENERGY.HOLD_HEAVY;
       this.powerHoldT = 0;
+      this.lastCastHold = held;
       this.castPowerSlot(heavy ? 'heavy' : 'light');
+      this.lastCastHold = 0;
+      this.powers.setHold(false, 0);
     } else if (this.keyPowerHeld || this.touchPowerHeld) {
       this.powerHoldT += gdt;
+      this.powers.setHold(true, this.powerHoldT);
+    } else {
+      this.powers.setHold(false, 0);
     }
   }
 
@@ -2572,6 +2580,7 @@ export class Game {
       onGround: p.onGround,
       damageMul: (over ? OVERDRIVE.DAMAGE_MUL : 1) * this.upgrades.damage,
       cooldownMul: (over ? OVERDRIVE.RATE_MUL : 1) * this.upgrades.fireRate,
+      holdT: this.lastCastHold,
       onHeal: (amount) => {
         this.player.hp = Math.min(this.maxHp, this.player.hp + amount);
         this.showNotice(`+${amount} LIFE`, true, 1.2);
@@ -4259,7 +4268,7 @@ export class Game {
     this.player.hp = this.maxHp;
     this.vfxGalleryT -= dt;
     if (this.vfxGalleryT > 0) return;
-    this.vfxGalleryT = 1.05;
+    this.vfxGalleryT = 1.45;
     const order: ElementId[] = ['water', 'wind', 'fire', 'earth'];
     const slots: Array<'light' | 'heavy' | 'move'> = ['light', 'heavy', 'move'];
     const step = this.vfxGalleryStep++;
@@ -4269,20 +4278,21 @@ export class Game {
     this.player.pos.set(WORLD.SPAWN_X, 0, WORLD.SPAWN_Z);
     this.player.vel.set(0, 0, 0);
     this.player.yaw = yaw;
-    this.player.pitch = slot === 'move' ? -0.24 : 0.02;
+    this.player.pitch = slot === 'move' ? -0.2 : 0.02;
     this.updateCamera(0.0001);
-    if (step % slots.length === 0) {
-      const fx = -Math.sin(yaw);
-      const fz = -Math.cos(yaw);
-      const tx = WORLD.SPAWN_X + fx * 5.5;
-      const tz = WORLD.SPAWN_Z + fz * 5.5;
-      this.enemies.spawn('shambler', 99999, 0, 0, new THREE.Vector3(tx, 0, tz));
-    }
+    // fresh stationary targets at two ranges so every attack has something to hit
+    this.enemies.clear();
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    this.enemies.spawn('shambler', 99999, 0, 0, new THREE.Vector3(WORLD.SPAWN_X + fx * 5.5, 0, WORLD.SPAWN_Z + fz * 5.5));
+    this.enemies.spawn('shambler', 99999, 0, 0, new THREE.Vector3(WORLD.SPAWN_X + fx * 11, 0, WORLD.SPAWN_Z + fz * 11));
     this.powers.state.energy = ENERGY.MAX;
     this.powers.state.switchReadyAt = 0;
     if (this.powers.activeElement !== id) this.powers.selectElement(id, this.elapsed);
     this.powers.state.readyAt[id][slot] = 0;
-    this.showNotice(`${ELEMENTS[id].name} // ${slot.toUpperCase()}`, false, 0.9);
+    this.showNotice(`${ELEMENTS[id].name} // ${slot === 'light' ? ELEMENTS[id].light.name : slot === 'heavy' ? ELEMENTS[id].heavy.name : ELEMENTS[id].move.name}`, false, 1.2);
+    this.lastCastHold = slot === 'heavy' ? 0.95 : 0;
     this.castPowerSlot(slot);
+    this.lastCastHold = 0;
   }
 }

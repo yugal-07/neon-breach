@@ -47,6 +47,15 @@ const WIND_GREEN: RGB = [0.55, 0.92, 0.66];
 const WIND_PALE: RGB = [1.0, 1.9, 1.2];
 const EARTH_OCHRE: RGB = [1.7, 1.05, 0.32];
 const EARTH_DUST: RGB = [0.62, 0.47, 0.27];
+const WIND_RIBBON: RGB = [0.82, 1.9, 2.15];
+const WIND_HOT: RGB = [2.2, 3.0, 3.2];
+const FIRE_RIBBON: RGB = [3.1, 0.95, 0.2];
+const LEAF_COLORS: RGB[] = [
+  [0.6, 0.42, 0.14],
+  [0.78, 0.6, 0.22],
+  [0.36, 0.5, 0.22],
+  [0.86, 0.7, 0.32],
+];
 
 interface BeamStyle {
   width: number;
@@ -89,6 +98,31 @@ function loadTextures(): LaserTextures {
     streak: loadTexture(streakUrl),
     windFog: loadTexture(windFogUrl),
   };
+}
+
+function createLeafTexture(): THREE.Texture {
+  if (typeof document === 'undefined') return new THREE.Texture();
+  const S = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return new THREE.Texture();
+  ctx.clearRect(0, 0, S, S);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(S * 0.5, S * 0.06);
+  ctx.quadraticCurveTo(S * 0.98, S * 0.4, S * 0.5, S * 0.94);
+  ctx.quadraticCurveTo(S * 0.02, S * 0.4, S * 0.5, S * 0.06);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(S * 0.5, S * 0.12);
+  ctx.lineTo(S * 0.5, S * 0.9);
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 const PARTICLE_VERT = /* glsl */ `
@@ -237,11 +271,25 @@ const FX_BILLBOARD_FRAG = /* glsl */ `
       float ends = smoothstep(1.0, 0.84, abs(vP.x));
       a = (core + glow) * ends;
       col = mix(vColor, vec3(1.0), core * 0.85);
-    } else {
+    } else if (vKind < 3.5) {
+      // Thin halo ring.
+      float ring = smoothstep(0.11, 0.0, abs(r - 0.82));
+      float glow = smoothstep(0.3, 0.0, abs(r - 0.82)) * 0.35;
+      a = ring * 1.25 + glow;
+      col = mix(vColor, vec3(1.0), ring * 0.6);
+    } else if (vKind < 4.5) {
       // Soft radial glow orb / smear.
       float core = exp(-r * r * 8.0);
       a = core * 0.9 + pow(clamp(1.0 - r, 0.0, 1.0), 2.0) * 0.4;
       col = mix(vColor, vec3(1.0), core * 0.35);
+    } else {
+      // Hemispherical wind dome burst: bright rim, inner wash, radial streaks, hot core.
+      float rim = smoothstep(0.17, 0.0, abs(r - 0.86));
+      float wash = smoothstep(0.86, 0.15, r) * 0.22;
+      float streaks = pow(abs(cos(ang * 14.0 + vSeed * 6.2831)), 26.0) * smoothstep(0.88, 0.12, r) * 0.55;
+      float coreGlow = exp(-r * r * 6.0) * 0.55;
+      a = rim * 1.25 + wash + streaks + coreGlow;
+      col = mix(vColor, vec3(1.0), clamp(rim * 0.6 + coreGlow * 0.8, 0.0, 1.0));
     }
     if (a <= 0.003) discard;
     gl_FragColor = vec4(col, clamp(a * vAlpha, 0.0, 1.0) * uOpacity);
@@ -838,6 +886,491 @@ class ParticleLayer {
   }
 }
 
+
+const RIBBON_VERT = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aAlpha;
+  attribute float aClosed;
+  varying vec2 vUv;
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vClosed;
+  void main() {
+    vUv = uv;
+    vColor = aColor;
+    vAlpha = aAlpha;
+    vClosed = aClosed;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+const RIBBON_FRAG = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vClosed;
+  void main() {
+    if (vAlpha <= 0.001) discard;
+    float v = vUv.y * 2.0 - 1.0;
+    float av = abs(v);
+    float core = pow(max(0.0, 1.0 - av), 5.0);
+    float body = pow(max(0.0, 1.0 - av), 1.6);
+    float flow = 0.72 + 0.28 * sin(vUv.x * 52.0 - uTime * 22.0);
+    float ends = mix(smoothstep(0.0, 0.07, vUv.x) * smoothstep(1.0, 0.93, vUv.x), 1.0, vClosed);
+    float a = (core * 1.35 + body * 0.42) * flow * ends * vAlpha;
+    if (a <= 0.003) discard;
+    vec3 col = mix(vColor, vec3(1.0, 1.0, 1.0) * 2.2, clamp(core * 0.9, 0.0, 1.0));
+    gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+  }
+`;
+
+const MAX_RIBBONS = 22;
+const RIBBON_SEG = 26;
+
+interface RibbonSlot {
+  active: boolean;
+  wasActive: boolean;
+  mode: number; // 0 helix body, 1 ground spiral, 2 tunnel helix, 3 loop ring, 4 whip arc
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  ax: number;
+  ay: number;
+  az: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  ux: number;
+  uy: number;
+  uz: number;
+  len: number;
+  r0: number;
+  r1: number;
+  ell: number;
+  turns: number;
+  phase: number;
+  spin: number;
+  width: number;
+  arc: number;
+  curl: number;
+  life: number;
+  maxLife: number;
+  delay: number;
+  r: number;
+  g: number;
+  b: number;
+  alpha: number;
+  closed: boolean;
+}
+
+/**
+ * One batched additive mesh for all elemental ribbons (coiling swirls, ground
+ * spirals, spiral tunnel helices, loop rings, flame whips). Fixed capacity,
+ * rewritten per frame with zero allocation.
+ */
+class RibbonLayer {
+  readonly mesh: THREE.Mesh;
+  private readonly cap: number;
+  private readonly slots: RibbonSlot[] = [];
+  private readonly geom: THREE.BufferGeometry;
+  private readonly mat: THREE.ShaderMaterial;
+  private readonly posArr: Float32Array;
+  private readonly uvArr: Float32Array;
+  private readonly colArr: Float32Array;
+  private readonly alphaArr: Float32Array;
+  private readonly closedArr: Float32Array;
+  private readonly aPos: THREE.BufferAttribute;
+  private readonly aUv: THREE.BufferAttribute;
+  private readonly aCol: THREE.BufferAttribute;
+  private readonly aAlpha: THREE.BufferAttribute;
+  private readonly aClosed: THREE.BufferAttribute;
+  private readonly cam = { x: 0, y: 0, z: 0 };
+  private cursor = 0;
+  aliveCount = 0;
+  private dirty = false;
+  private _px = 0;
+  private _py = 0;
+  private _pz = 0;
+
+  constructor(scene: THREE.Scene, cap = MAX_RIBBONS, renderOrder = 10) {
+    this.cap = cap;
+    const vertsPerRibbon = (RIBBON_SEG + 1) * 2;
+    const total = cap * vertsPerRibbon;
+    this.posArr = new Float32Array(total * 3);
+    this.uvArr = new Float32Array(total * 2);
+    this.colArr = new Float32Array(total * 3);
+    this.alphaArr = new Float32Array(total);
+    this.closedArr = new Float32Array(total);
+    const idx = new Uint16Array(cap * RIBBON_SEG * 6);
+    let k = 0;
+    for (let i = 0; i < cap; i++) {
+      const base = i * vertsPerRibbon;
+      for (let j = 0; j < RIBBON_SEG; j++) {
+        const a = base + j * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        idx[k++] = a;
+        idx[k++] = b;
+        idx[k++] = c;
+        idx[k++] = b;
+        idx[k++] = d;
+        idx[k++] = c;
+      }
+    }
+    this.aPos = new THREE.BufferAttribute(this.posArr, 3);
+    this.aUv = new THREE.BufferAttribute(this.uvArr, 2);
+    this.aCol = new THREE.BufferAttribute(this.colArr, 3);
+    this.aAlpha = new THREE.BufferAttribute(this.alphaArr, 1);
+    this.aClosed = new THREE.BufferAttribute(this.closedArr, 1);
+    this.geom = new THREE.BufferGeometry();
+    this.geom.setAttribute('position', this.aPos);
+    this.geom.setAttribute('uv', this.aUv);
+    this.geom.setAttribute('aColor', this.aCol);
+    this.geom.setAttribute('aAlpha', this.aAlpha);
+    this.geom.setAttribute('aClosed', this.aClosed);
+    this.geom.setIndex(new THREE.BufferAttribute(idx, 1));
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: RIBBON_VERT,
+      fragmentShader: RIBBON_FRAG,
+    });
+    this.mesh = new THREE.Mesh(this.geom, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = renderOrder;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+    for (let i = 0; i < cap; i++) {
+      this.slots.push({
+        active: false,
+        wasActive: false,
+        mode: 0,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        ax: 0,
+        ay: 0,
+        az: -1,
+        sx: 1,
+        sy: 0,
+        sz: 0,
+        ux: 0,
+        uy: 1,
+        uz: 0,
+        len: 1,
+        r0: 1,
+        r1: 1,
+        ell: 1,
+        turns: 1,
+        phase: 0,
+        spin: 0,
+        width: 0.2,
+        arc: 0,
+        curl: 0,
+        life: 0,
+        maxLife: 1,
+        delay: 0,
+        r: 1,
+        g: 1,
+        b: 1,
+        alpha: 1,
+        closed: false,
+      });
+    }
+  }
+
+  spawn(
+    mode: number,
+    x: number,
+    y: number,
+    z: number,
+    ax: number,
+    ay: number,
+    az: number,
+    len: number,
+    r0: number,
+    r1: number,
+    ell: number,
+    turns: number,
+    phase: number,
+    spin: number,
+    width: number,
+    life: number,
+    delay: number,
+    r: number,
+    g: number,
+    b: number,
+    alpha: number,
+    arc = 0,
+    curl = 0,
+  ): void {
+    let slot: RibbonSlot | null = null;
+    for (let i = 0; i < this.cap; i++) {
+      const s = this.slots[(this.cursor + i) % this.cap]!;
+      if (!s.active) {
+        slot = s;
+        this.cursor = (this.cursor + i + 1) % this.cap;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = this.slots[this.cursor]!;
+      this.cursor = (this.cursor + 1) % this.cap;
+    }
+    if (!slot.active) this.aliveCount++;
+    slot.active = true;
+    slot.mode = mode;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.vx = 0;
+    slot.vy = 0;
+    slot.vz = 0;
+    // normalize axis; build side/up basis for tunnel, loop and whip modes
+    let al = Math.hypot(ax, ay, az);
+    if (al < 1e-5) {
+      ax = 0;
+      ay = 0;
+      az = -1;
+      al = 1;
+    }
+    const dx = ax / al;
+    const dy = ay / al;
+    const dz = az / al;
+    slot.ax = dx;
+    slot.ay = dy;
+    slot.az = dz;
+    // side = cross(axis, up) normalized, up = cross(side, axis)
+    let sx = -dz;
+    let sy = 0;
+    let sz = dx;
+    let sl = Math.hypot(sx, sz);
+    if (sl < 1e-4) {
+      sx = 1;
+      sy = 0;
+      sz = 0;
+      sl = 1;
+    }
+    sx /= sl;
+    sy /= sl;
+    sz /= sl;
+    const ux = -sz * dy;
+    const uy = sz * dx - sx * dz;
+    const uz = sx * dy;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    slot.sx = sx;
+    slot.sy = sy;
+    slot.sz = sz;
+    slot.ux = ux / ul;
+    slot.uy = uy / ul;
+    slot.uz = uz / ul;
+    slot.len = len;
+    slot.r0 = r0;
+    slot.r1 = r1;
+    slot.ell = ell;
+    slot.turns = turns;
+    slot.phase = phase;
+    slot.spin = spin;
+    slot.width = width;
+    slot.arc = arc;
+    slot.curl = curl;
+    slot.life = life;
+    slot.maxLife = life;
+    slot.delay = delay;
+    slot.r = r;
+    slot.g = g;
+    slot.b = b;
+    slot.alpha = alpha;
+    slot.closed = mode === 3;
+    this.dirty = true;
+  }
+
+  private sample(s: RibbonSlot, u: number, age: number): void {
+    const ang = s.phase + s.spin * age + u * s.turns * TAU;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    if (s.mode === 0) {
+      // coiling helix around the caster (vertical spiral)
+      const rad = s.r0 + (s.r1 - s.r0) * u;
+      this._px = s.x + ca * rad;
+      this._py = s.y + u * s.len;
+      this._pz = s.z + sa * rad * s.ell;
+    } else if (s.mode === 1) {
+      // flat ground-hugging spiral
+      const rad = s.r0 + (s.r1 - s.r0) * u;
+      this._px = s.x + ca * rad;
+      this._py = s.y + Math.sin(u * Math.PI) * 0.22;
+      this._pz = s.z + sa * rad * s.ell;
+    } else if (s.mode === 2) {
+      // spiral tunnel along axis
+      const rad = s.r0 + (s.r1 - s.r0) * u;
+      const l = u * s.len;
+      this._px = s.x + s.ax * l + s.sx * ca * rad + s.ux * sa * rad;
+      this._py = s.y + s.ay * l + s.sy * ca * rad + s.uy * sa * rad;
+      this._pz = s.z + s.az * l + s.sz * ca * rad + s.uz * sa * rad;
+    } else if (s.mode === 3) {
+      // circular loop ring
+      const t = s.maxLife > 0 ? 1 - s.life / s.maxLife : 1;
+      const rad = s.r0 + (s.r1 - s.r0) * t;
+      const l = u * s.len;
+      this._px = s.x + s.ax * l + s.sx * ca * rad + s.ux * sa * rad;
+      this._py = s.y + s.ay * l + s.sy * ca * rad + s.uy * sa * rad;
+      this._pz = s.z + s.az * l + s.sz * ca * rad + s.uz * sa * rad;
+    } else {
+      // whip arc: starts at anchor, arches up, sweeps down to the target
+      const l = u * s.len;
+      const raise = Math.sin(u * Math.PI) * s.arc;
+      const curl = Math.sin(u * Math.PI) * s.curl;
+      this._px = s.x + s.ax * l + s.ux * raise + s.sx * curl;
+      this._py = s.y + s.ay * l + s.uy * raise + s.sy * curl;
+      this._pz = s.z + s.az * l + s.uz * raise + s.sz * curl;
+    }
+  }
+
+  update(dt: number, camX: number, camY: number, camZ: number): void {
+    this.mat.uniforms.uTime!.value += dt;
+    const cam = this.cam;
+    cam.x = camX;
+    cam.y = camY;
+    cam.z = camZ;
+    if (this.aliveCount === 0 && !this.dirty) return;
+    const vertsPerRibbon = (RIBBON_SEG + 1) * 2;
+    let any = false;
+    for (let i = 0; i < this.cap; i++) {
+      const s = this.slots[i]!;
+      const base = i * vertsPerRibbon;
+      if (!s.active) {
+        if (s.wasActive) {
+          for (let v = 0; v < vertsPerRibbon; v++) this.alphaArr[base + v] = 0;
+          s.wasActive = false;
+        }
+        continue;
+      }
+      s.life -= dt;
+      if (s.life <= 0) {
+        s.active = false;
+        this.aliveCount--;
+        for (let v = 0; v < vertsPerRibbon; v++) this.alphaArr[base + v] = 0;
+        s.wasActive = false;
+        this.dirty = true;
+        continue;
+      }
+      if (s.vx !== 0 || s.vy !== 0 || s.vz !== 0) {
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+      }
+      const age = s.maxLife - s.life;
+      if (age < s.delay) {
+        if (s.wasActive) {
+          for (let v = 0; v < vertsPerRibbon; v++) this.alphaArr[base + v] = 0;
+          s.wasActive = false;
+        }
+        continue;
+      }
+      any = true;
+      s.wasActive = true;
+      const inA = clamp((age - s.delay) / 0.08, 0, 1);
+      const outA = clamp(s.life / Math.max(0.001, s.maxLife * 0.45), 0, 1);
+      const alpha = s.alpha * inA * outA;
+      for (let j = 0; j <= RIBBON_SEG; j++) {
+        const u = j / RIBBON_SEG;
+        this.sample(s, u, age);
+        const px = this._px;
+        const py = this._py;
+        const pz = this._pz;
+        const uA = Math.max(0, u - 0.02);
+        const uB = Math.min(1, u + 0.02);
+        this.sample(s, uA, age);
+        const tax = this._px;
+        const tay = this._py;
+        const taz = this._pz;
+        this.sample(s, uB, age);
+        const tx = this._px - tax;
+        const ty = this._py - tay;
+        const tz = this._pz - taz;
+        // camera-facing ribbon width: cross(tangent, point->camera)
+        const cx = cam.x - px;
+        const cy = cam.y - py;
+        const cz = cam.z - pz;
+        let wx = ty * cz - tz * cy;
+        let wy = tz * cx - tx * cz;
+        let wz = tx * cy - ty * cx;
+        const wl = Math.hypot(wx, wy, wz);
+        if (wl < 1e-5) {
+          wx = 0;
+          wy = 1;
+          wz = 0;
+        } else {
+          wx /= wl;
+          wy /= wl;
+          wz /= wl;
+        }
+        const taper = s.mode === 4 ? Math.sin(Math.min(1, u * 1.02) * Math.PI) * 0.8 + 0.2 : 0.68 + 0.32 * Math.sin(u * Math.PI);
+        const half = s.width * taper * 0.5;
+        const va = base + j * 2;
+        const vb = va + 1;
+        this.posArr[va * 3] = px - wx * half;
+        this.posArr[va * 3 + 1] = py - wy * half;
+        this.posArr[va * 3 + 2] = pz - wz * half;
+        this.posArr[vb * 3] = px + wx * half;
+        this.posArr[vb * 3 + 1] = py + wy * half;
+        this.posArr[vb * 3 + 2] = pz + wz * half;
+        this.uvArr[va * 2] = u;
+        this.uvArr[va * 2 + 1] = 0;
+        this.uvArr[vb * 2] = u;
+        this.uvArr[vb * 2 + 1] = 1;
+        this.colArr[va * 3] = s.r;
+        this.colArr[va * 3 + 1] = s.g;
+        this.colArr[va * 3 + 2] = s.b;
+        this.colArr[vb * 3] = s.r;
+        this.colArr[vb * 3 + 1] = s.g;
+        this.colArr[vb * 3 + 2] = s.b;
+        this.alphaArr[va] = alpha;
+        this.alphaArr[vb] = alpha;
+        this.closedArr[va] = s.closed ? 1 : 0;
+        this.closedArr[vb] = s.closed ? 1 : 0;
+      }
+    }
+    this.mesh.visible = any;
+    this.aPos.needsUpdate = true;
+    this.aUv.needsUpdate = true;
+    this.aCol.needsUpdate = true;
+    this.aAlpha.needsUpdate = true;
+    this.aClosed.needsUpdate = true;
+    this.dirty = any;
+  }
+
+  clear(): void {
+    for (let i = 0; i < this.cap; i++) {
+      const s = this.slots[i]!;
+      s.active = false;
+      s.wasActive = false;
+      const base = i * (RIBBON_SEG + 1) * 2;
+      for (let v = 0; v < (RIBBON_SEG + 1) * 2; v++) this.alphaArr[base + v] = 0;
+    }
+    this.aliveCount = 0;
+    this.mesh.visible = false;
+    this.aAlpha.needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.geom.dispose();
+    this.mat.dispose();
+  }
+}
+
 interface BeamSlot {
   mesh: THREE.Mesh;
   mat: THREE.ShaderMaterial;
@@ -904,10 +1437,13 @@ export class LaserVfx {
 
   private readonly bill: QuadFxLayer;
   private readonly ground: QuadFxLayer;
+  private readonly ribbons: RibbonLayer;
+  private readonly leafTex: THREE.Texture;
   private vfxTier = 2;
   private particleMul = 1;
 
   private readonly layers: ParticleLayer[];
+  private readonly leaves: ParticleLayer;
   private readonly flame: ParticleLayer;
   private readonly smoke: ParticleLayer;
   private readonly smokeDark: ParticleLayer;
@@ -937,6 +1473,8 @@ export class LaserVfx {
   private spikeCursor = 0;
   private spikeDirty = false;
 
+  private readonly fxA = new THREE.Vector3();
+  private readonly fxB = new THREE.Vector3();
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpMid = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
@@ -957,11 +1495,14 @@ export class LaserVfx {
     this.bubble = new ParticleLayer(scene, this.textures.bubble, true, 80, 9);
     this.streaks = new ParticleLayer(scene, this.textures.streak, true, 120, 10);
     this.sparks = new ParticleLayer(scene, glowTex, true, 180, 10);
-    this.layers = [this.flame, this.smoke, this.smokeDark, this.fog, this.bubble, this.streaks, this.sparks];
+    this.leafTex = createLeafTexture();
+    this.leaves = new ParticleLayer(scene, this.leafTex, false, 64, 7, 0.95);
+    this.layers = [this.flame, this.smoke, this.smokeDark, this.fog, this.bubble, this.streaks, this.sparks, this.leaves];
 
-    // pooled batched quad FX: flash frames, slashes, arcs (billboard) + rings/glyphs (ground)
+    // pooled batched FX: flash/slash/arc/dome billboards, ground rings/glyphs, and ribbons
     this.bill = new QuadFxLayer(scene, 84, false, 11);
     this.ground = new QuadFxLayer(scene, 32, true, 5);
+    this.ribbons = new RibbonLayer(scene, MAX_RIBBONS, 10);
 
     // beams
     this.beamGeo = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true);
@@ -1094,6 +1635,10 @@ export class LaserVfx {
     return this.bill.alive + this.ground.alive;
   }
 
+  get activeRibbons(): number {
+    return this.ribbons.aliveCount;
+  }
+
   /** Gate pooled FX and particle counts per quality tier (0 = phone turbo, 2 = full). */
   setQuality(q: QualitySettings): void {
     this.vfxTier = Math.max(0, Math.min(2, Math.round(q.vfx)));
@@ -1200,6 +1745,431 @@ export class LaserVfx {
   }
 
   // ------------------------------------------------------------------ casts
+
+  // ------------------------------------------------------------------ wind & fire signature attacks
+
+  private spawnLeafBurst(x: number, y: number, z: number, count: number, speed: number, up: number, radius: number): void {
+    const n = Math.max(1, Math.round(count * this.particleMul));
+    for (let i = 0; i < n; i++) {
+      const a = rand(0, TAU);
+      const el = rand(0.05, 0.95);
+      const sp = rand(0.35, 1) * speed;
+      const c = LEAF_COLORS[i % LEAF_COLORS.length]!;
+      const k = rand(0.75, 1.15);
+      this.leaves.spawn(
+        x + randBell() * radius,
+        y + rand(0, 0.5),
+        z + randBell() * radius,
+        Math.cos(a) * Math.cos(el) * sp,
+        Math.sin(el) * sp + up,
+        Math.sin(a) * Math.cos(el) * sp,
+        c[0] * k, c[1] * k, c[2] * k,
+        rand(0.65, 1.35),
+        rand(0.075, 0.14),
+        rand(0.04, 0.08),
+        1.6,
+        1.5,
+        rand(0, TAU),
+        rand(-7, 7),
+      );
+    }
+  }
+
+  private spawnRockBurst(x: number, y: number, z: number, count: number, speed: number, up: number, sizeMul = 1): void {
+    const n = Math.max(1, Math.round(count * this.particleMul));
+    for (let i = 0; i < n; i++) {
+      const a = rand(0, TAU);
+      const out = rand(0.4, 1) * speed;
+      this.spawnRock(
+        x + Math.cos(a) * rand(0, 0.25),
+        y + rand(0, 0.3),
+        z + Math.sin(a) * rand(0, 0.25),
+        Math.cos(a) * out,
+        rand(0.5, 1) * up,
+        Math.sin(a) * out,
+        rand(0.08, 0.2) * sizeMul,
+        rand(0.55, 1.1),
+        16,
+      );
+    }
+  }
+
+  /** Whirlwind / Cyclone: coiling body swirl then a flat wide spinning ground vortex sweep. */
+  windCyclone(px: number, gy: number, pz: number, radius: number): void {
+    const c = WIND_RIBBON;
+    const coils = this.vfxTier >= 1 ? 3 : 1;
+    for (let i = 0; i < coils; i++) {
+      const ph = (i / coils) * TAU + rand(-0.2, 0.2);
+      this.ribbons.spawn(
+        0, px, gy + 0.2, pz, 0, 1, 0, 2.05, 0.62 + i * 0.16, 1.1 + i * 0.2,
+        0.8 + i * 0.12, 1.15, ph, 8.5, 0.2, 0.44, i * 0.06,
+        c[0], c[1], c[2], 0.95,
+      );
+    }
+    const sweep = this.vfxTier >= 2 ? 3 : this.vfxTier >= 1 ? 2 : 1;
+    for (let i = 0; i < sweep; i++) {
+      const ph = (i / sweep) * TAU;
+      this.ribbons.spawn(
+        1, px, gy + 0.08, pz, 0, 1, 0, 0, 0.5, radius * (0.95 + i * 0.08),
+        1, 1.05 + i * 0.15, ph, 9.5, 0.26, 0.55, 0.3 + i * 0.05,
+        c[0], c[1], c[2], 1,
+      );
+    }
+    this.fxGroundRing('wind', px, pz, radius * 1.15, true);
+    if (this.vfxTier >= 1) this.fxGlyph('wind', px, pz, Math.min(2.5, radius * 0.8), 0.95);
+    const arcs = this.vfxTier >= 2 ? 3 : 1;
+    for (let i = 0; i < arcs; i++) {
+      this.bill.spawn(
+        1, px + rand(-0.25, 0.25), gy + rand(0.55, 1.15), pz + rand(-0.25, 0.25),
+        radius * 0.6, radius * 1.1, 0.26, c[0], c[1], c[2], 0.9,
+        rand(0, TAU), rand(-6, 6), Math.random(), 4, 0.4, 1.6,
+      );
+    }
+    this.spawnLeafBurst(px, gy + 0.3, pz, this.vfxTier >= 1 ? 26 : 10, 5.2, 1.2, radius * 0.55);
+    const nFog = Math.max(1, Math.round(9 * this.particleMul));
+    for (let i = 0; i < nFog; i++) {
+      this.spawnSwirlBurst(
+        this.fog, px, gy + 0.35, pz, radius * 0.45, 2.2, 5.8, 0.2,
+        0.24, 0.55, 0.55, -0.25, 1.8, WIND_GREEN, rand(0.85, 1.15), 1,
+      );
+    }
+  }
+
+  /** Orb charge flourish: small orbiting ribbons and glow around the charging orb. */
+  windOrbCharge(x: number, y: number, z: number, charge: number): void {
+    const c = WIND_RIBBON;
+    this.ribbons.spawn(
+      0, x, y - 0.22, z, 0, 1, 0, 0.42, 0.3 + charge * 0.18, 0.38 + charge * 0.22,
+      0.75, 1.7, rand(0, TAU), 15, 0.1, 0.24, 0, c[0], c[1], c[2], 0.95,
+    );
+    this.bill.spawn(
+      4, x, y, z, 0.32, 0.62 + charge * 0.42, 0.13, c[0], c[1], c[2], 0.8,
+      0, 0, Math.random(), 4, 0.5, 1.5,
+    );
+    if (this.vfxTier >= 1) {
+      this.streaks.spawn(
+        x + randBell() * 0.16, y + randBell() * 0.16, z + randBell() * 0.16,
+        randBell() * 0.4, randBell() * 0.4, randBell() * 0.4,
+        WIND_HOT[0], WIND_HOT[1], WIND_HOT[2],
+        rand(0.18, 0.3), 0.07, 0.02, -0.2, 1.6, rand(0, TAU), rand(-3, 3),
+      );
+    }
+  }
+
+  /** Launch the vortex orb projectile visual (moving glow core + halo ring). */
+  windOrbLaunch(x: number, y: number, z: number, dx: number, dy: number, dz: number, speed: number, life: number, charge: number): void {
+    const c = WIND_RIBBON;
+    const vx = dx * speed;
+    const vy = dy * speed;
+    const vz = dz * speed;
+    this.bill.spawn(4, x, y, z, 0.5, 0.9 + charge * 0.55, life, c[0], c[1], c[2], 0.95, 0, 0, Math.random(), 4, 0.2, 1.2, vx, vy, vz);
+    this.bill.spawn(3, x, y, z, 0.6, 1.05 + charge * 0.5, life, WIND_HOT[0], WIND_HOT[1], WIND_HOT[2], 0.85, rand(0, TAU), 5, Math.random(), 4, 0.2, 1.2, vx, vy, vz);
+  }
+
+  /** Trail puffs while the vortex orb flies. */
+  windOrbTrail(x: number, y: number, z: number, dx: number, dy: number, dz: number): void {
+    const back = -rand(1.2, 3.2);
+    this.streaks.spawn(
+      x + randBell() * 0.14, y + randBell() * 0.14, z + randBell() * 0.14,
+      dx * back + randBell() * 0.6, dy * back + randBell() * 0.6, dz * back + randBell() * 0.6,
+      WIND_HOT[0], WIND_HOT[1], WIND_HOT[2],
+      rand(0.16, 0.3), 0.1, 0.025, -0.2, 1.4, rand(0, TAU), rand(-4, 4),
+    );
+    this.fog.spawn(
+      x + randBell() * 0.2, y + randBell() * 0.2, z + randBell() * 0.2,
+      dx * back * 0.5 + randBell() * 0.4, randBell() * 0.4, dz * back * 0.5 + randBell() * 0.4,
+      WIND_GREEN[0], WIND_GREEN[1], WIND_GREEN[2],
+      rand(0.22, 0.36), 0.16, 0.34, -0.2, 1.8, rand(0, TAU), rand(-2, 2),
+    );
+  }
+
+  /** Hemispherical wind dome detonation (vortex orb impact). */
+  windDome(x: number, y: number, z: number, radius: number): void {
+    const c = ELEMENT_VFX.wind;
+    const r = radius;
+    if (this.vfxTier >= 1) {
+      this.bill.spawn(
+        5, x, y + 0.2, z, r * 0.35, r * 2.15, 0.62,
+        WIND_RIBBON[0], WIND_RIBBON[1], WIND_RIBBON[2], 1,
+        0, 0, Math.random(), 4, 0.45, 1.5,
+      );
+      this.bill.spawn(
+        3, x, y, z, r * 0.5, r * 2.6, 0.48,
+        WIND_HOT[0], WIND_HOT[1], WIND_HOT[2], 0.85,
+        0, 1, Math.random(), 4, 0.8, 1.5,
+      );
+    }
+    this.fxFlash('wind', x, y, z, r * 0.78, true);
+    this.fxCrackle('wind', x, y, z, r * 0.9, this.vfxTier >= 2 ? 6 : 2);
+    const nStreak = Math.max(1, Math.round((this.vfxTier >= 2 ? 30 : this.vfxTier >= 1 ? 18 : 8) * this.particleMul));
+    for (let i = 0; i < nStreak; i++) {
+      const a = rand(0, TAU);
+      const el = rand(-0.1, 0.9);
+      const sp = rand(7, 22);
+      this.streaks.spawn(
+        x + Math.cos(a) * rand(0, r * 0.12), y + rand(0, 0.35), z + Math.sin(a) * rand(0, r * 0.12),
+        Math.cos(a) * Math.cos(el) * sp, Math.sin(el) * sp + 1.5, Math.sin(a) * Math.cos(el) * sp,
+        WIND_HOT[0], WIND_HOT[1], WIND_HOT[2],
+        rand(0.22, 0.42), rand(0.16, 0.3), 0.04, 2.5, 2.0, rand(0, TAU), rand(-4, 4),
+      );
+    }
+    const nFog = Math.max(1, Math.round((this.vfxTier >= 1 ? 14 : 6) * this.particleMul));
+    for (let i = 0; i < nFog; i++) {
+      this.spawnSwirlBurst(
+        this.fog, x, y + 0.4, z, r * 0.3, 3.0, 8.5, 0.3,
+        0.28, 0.65, 0.55, -0.3, 1.7, WIND_GREEN, rand(0.85, 1.15), 1,
+      );
+    }
+    this.spawnLeafBurst(x, y + 0.2, z, this.vfxTier >= 1 ? 28 : 10, 8.5, 2.0, r * 0.4);
+    this.fxGroundRing('wind', x, z, r * 1.25, true);
+    if (this.vfxTier >= 1) {
+      this.fxGroundRing('wind', x, z, r * 0.85, false);
+      this.fxGlyph('wind', x, z, r * 0.8, 1.05);
+    }
+    const nRock = this.vfxTier >= 1 ? 12 : 4;
+    this.spawnRockBurst(x, y, z, nRock, 8.5, 5.5, 1.25 * Math.min(1.8, r * 0.45));
+  }
+
+  /** Gale Cannon: spiral ring tunnel downrange with debris drag and end burst. */
+  windTunnel(x: number, y: number, z: number, dx: number, dy: number, dz: number, dist: number, radius: number): void {
+    const c = WIND_RIBBON;
+    const ex = x + dx * dist;
+    const ey = y + dy * dist;
+    const ez = z + dz * dist;
+    this.fxA.set(x, y, z);
+    this.fxB.set(ex, ey, ez);
+    this.beam('wind', this.fxA, this.fxB, { heavy: true, width: 1.8, duration: 0.46 });
+    const tunnels = this.vfxTier >= 2 ? 3 : this.vfxTier >= 1 ? 2 : 1;
+    for (let i = 0; i < tunnels; i++) {
+      const ph = (i / tunnels) * TAU;
+      this.ribbons.spawn(
+        2, x, y, z, dx, dy, dz, dist, 0.16, radius * (0.8 + i * 0.1),
+        1, 5.2 + i * 0.55, ph, 8.5, 0.3 - i * 0.04, 0.5, 0,
+        c[0], c[1], c[2], 0.95,
+      );
+    }
+    const loops = this.vfxTier >= 2 ? 6 : this.vfxTier >= 1 ? 4 : 2;
+    for (let i = 0; i < loops; i++) {
+      const d = ((i + 0.55) / loops) * dist;
+      const rad = 0.32 + (i / loops) * radius * 0.85;
+      this.ribbons.spawn(
+        3, x + dx * d, y + dy * d, z + dz * d, dx, dy, dz, 0, rad, rad * 1.75,
+        1, 1, rand(0, TAU), 7, 0.2, 0.5, i * 0.045,
+        c[0], c[1], c[2], 0.85,
+      );
+    }
+    // debris ripped off the ground along the corridor
+    const steps = Math.max(1, Math.round((this.vfxTier >= 1 ? 5 : 2) * this.particleMul));
+    for (let i = 0; i < steps; i++) {
+      const u = (i + 0.5) / steps;
+      const px = x + dx * dist * u;
+      const pz = z + dz * dist * u;
+      const py = walkHeight(px, pz) + 0.15;
+      this.spawnRockBurst(px, py, pz, this.vfxTier >= 2 ? 3 : 2, 4.5, 4.2, 0.85);
+      if (i % 2 === 0) this.spawnLeafBurst(px, py + 0.2, pz, 4, 4.5, 1.2, 0.35);
+      if (this.vfxTier >= 1) this.fxGroundRing('wind', px, pz, radius * 1.2, false);
+    }
+    // end burst
+    this.fxA.set(ex, ey, ez);
+    this.impact('wind', this.fxA, { heavy: true, radius: 0.9 + radius * 0.25 });
+    this.shockwave('wind', ex, ez, radius * 1.8, true);
+  }
+
+  /** Flame Whip: thick fire plume arcing overhead and sweeping down through the target. */
+  fireWhip(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number): void {
+    const dx = tx - fx;
+    const dy = ty - fy;
+    const dz = tz - fz;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const nx = dx / len;
+    const ny = dy / len;
+    const nz = dz / len;
+    const arc = 1.5 + Math.min(1.4, len * 0.16);
+    const plumes = this.vfxTier >= 1 ? 2 : 1;
+    for (let i = 0; i < plumes; i++) {
+      this.ribbons.spawn(
+        4, fx, fy, fz, nx, ny, nz, len, 0, 0, 1, 1, rand(0, TAU), 0,
+        i === 0 ? 0.46 : 0.26, i === 0 ? 0.36 : 0.3, 0,
+        FIRE_RIBBON[0], FIRE_RIBBON[1], FIRE_RIBBON[2], 0.95,
+        arc * (i === 0 ? 1 : 1.15) + rand(-0.15, 0.3), rand(-0.5, 0.5),
+      );
+    }
+    // flame particles along the arc
+    const n = Math.max(1, Math.round(10 * this.particleMul));
+    for (let i = 0; i < n; i++) {
+      const u = (i + rand(0.1, 0.9)) / n;
+      const raise = Math.sin(u * Math.PI) * arc;
+      const px = fx + dx * u + randBell() * 0.15;
+      const py = fy + dy * u + raise + randBell() * 0.15;
+      const pz = fz + dz * u + randBell() * 0.15;
+      this.flame.spawn(
+        px, py, pz,
+        nx * rand(1, 3) + randBell() * 0.8, rand(0.2, 1.2), nz * rand(1, 3) + randBell() * 0.8,
+        FIRE_ORANGE[0], FIRE_ORANGE[1], FIRE_ORANGE[2],
+        rand(0.2, 0.4), rand(0.16, 0.28), 0.05, -1.2, 1.8, rand(0, TAU), rand(-3, 3),
+      );
+    }
+    this.fxA.set(tx, ty, tz);
+    this.impact('fire', this.fxA, { heavy: false, radius: 1.05 });
+    this.fxGroundRing('fire', tx, tz, 1.7, false);
+  }
+
+  /** Small churning fireball in the hand while charging a heavy fire cast. */
+  fireChargeOrb(x: number, y: number, z: number, charge: number): void {
+    this.bill.spawn(
+      4, x, y, z, 0.28, 0.5 + charge * 0.42, 0.13,
+      FIRE_RIBBON[0], FIRE_RIBBON[1], FIRE_RIBBON[2], 0.85,
+      0, 0, Math.random(), 4, 0.5, 1.5,
+    );
+    this.ribbons.spawn(
+      0, x, y - 0.18, z, 0, 1, 0, 0.36, 0.24 + charge * 0.12, 0.3 + charge * 0.16,
+      0.8, 1.5, rand(0, TAU), 12, 0.09, 0.22, 0, FIRE_RIBBON[0], FIRE_RIBBON[1], FIRE_RIBBON[2], 0.9,
+    );
+    this.flame.spawn(
+      x + randBell() * 0.15, y + randBell() * 0.15, z + randBell() * 0.15,
+      randBell() * 0.6, rand(0.2, 1.2), randBell() * 0.6,
+      FIRE_ORANGE[0], FIRE_ORANGE[1], FIRE_ORANGE[2],
+      rand(0.18, 0.32), 0.12, 0.04, -1.2, 1.6, rand(0, TAU), rand(-3, 3),
+    );
+  }
+
+  /** Hovering sun orb above the target spot. */
+  fireSunHover(x: number, z: number, charge: number): void {
+    const gy = walkHeight(x, z);
+    const sunY = gy + 3.3 + charge * 0.6;
+    this.bill.spawn(4, x, sunY, z, 0.55, 1.15 + charge * 0.35, 1.08, 2.0, 0.72, 0.24, 0.95, 0, 0, Math.random(), 4, 0.12, 0.5);
+    this.bill.spawn(0, x, sunY, z, 0.55, 1.25 + charge * 0.3, 1.08, 3.2, 1.0, 0.35, 0.72, rand(0, TAU), 4.5, Math.random(), 8, 0.15, 0.35);
+    this.bill.spawn(3, x, sunY, z, 1.2, 1.8 + charge * 0.45, 1.05, 2.8, 0.78, 0.22, 0.7, 0, 2.6, Math.random(), 4, 0.2, 0.45);
+    this.fxGroundRing('fire', x, z, 1.6, false);
+    if (this.vfxTier >= 1) this.fxGlyph('fire', x, z, 1.5, 1.0);
+    // embers dropping from the sun
+    const n = Math.max(1, Math.round(6 * this.particleMul));
+    for (let i = 0; i < n; i++) {
+      this.smokeDark.spawn(
+        x + randBell() * 0.35, sunY - 0.25, z + randBell() * 0.35,
+        randBell() * 0.5, rand(-0.4, 0.6), randBell() * 0.5,
+        FIRE_SMOKE[0], FIRE_SMOKE[1], FIRE_SMOKE[2],
+        rand(0.5, 0.8), 0.16, 0.42, -0.5, 1.2, rand(0, TAU), rand(-1, 1),
+      );
+      this.flame.spawn(
+        x + randBell() * 0.3, sunY - 0.3, z + randBell() * 0.3,
+        randBell() * 0.4, rand(-1.6, -0.4), randBell() * 0.4,
+        FIRE_ORANGE[0], FIRE_ORANGE[1], FIRE_ORANGE[2],
+        rand(0.3, 0.55), 0.12, 0.04, 2.2, 0.8, rand(0, TAU), rand(-2, 2),
+      );
+    }
+  }
+
+  /** Vertical fire column dropping from the sun onto the target spot. */
+  fireColumn(x: number, z: number): void {
+    const gy = walkHeight(x, z);
+    const top = gy + 3.7;
+    this.fxA.set(x, top, z);
+    this.fxB.set(x, gy + 0.1, z);
+    this.beam('fire', this.fxA, this.fxB, { heavy: true, width: 3.2, duration: 0.5 });
+    const cols = this.vfxTier >= 1 ? 2 : 1;
+    for (let i = 0; i < cols; i++) {
+      this.ribbons.spawn(
+        0, x, gy + 0.1, z, 0, 1, 0, 3.4, 0.3, 1.25 + i * 0.15,
+        0.85, 1.15 + i * 0.5, rand(0, TAU), i === 0 ? 13 : -10, 0.42 - i * 0.06, 0.5, 0,
+        FIRE_RIBBON[0], FIRE_RIBBON[1], FIRE_RIBBON[2], 0.95,
+      );
+    }
+    const n = Math.max(1, Math.round((this.vfxTier >= 1 ? 14 : 6) * this.particleMul));
+    for (let i = 0; i < n; i++) {
+      const h = rand(0, 3.4);
+      this.flame.spawn(
+        x + randBell() * 0.5, gy + h, z + randBell() * 0.5,
+        randBell() * 0.9, rand(-2.2, 1.8), randBell() * 0.9,
+        FIRE_ORANGE[0], FIRE_ORANGE[1], FIRE_ORANGE[2],
+        rand(0.22, 0.45), rand(0.2, 0.34), 0.06, -1.4, 1.5, rand(0, TAU), rand(-3, 3),
+      );
+    }
+    this.fxGroundRing('fire', x, z, 2.4, true);
+  }
+
+  /** Massive fire detonation (hovering sun impact): double rings, huge plume, debris, embers. */
+  fireExplosion(x: number, z: number, radius: number): void {
+    const gy = walkHeight(x, z);
+    const c = ELEMENT_VFX.fire;
+    this.fxA.set(x, gy + 0.85, z);
+    this.impact('fire', this.fxA, { heavy: true, radius });
+    this.fxFlash('fire', x, gy + 1.1, z, radius * 0.95, true);
+    if (this.vfxTier >= 1) {
+      this.bill.spawn(
+        0, x, gy + 1.2, z, radius * 0.8, radius * 2.7, 0.34,
+        c.flash[0], c.flash[1], c.flash[2], 1,
+        rand(0, TAU), 2.5, Math.random(), 10, 0.5, 1.4,
+      );
+      this.fxSlash('fire', x, gy + 1.2, z, radius * 0.95, rand(0, TAU), true);
+      this.fxSlash('fire', x, gy + 1.2, z, radius * 0.82, rand(0, TAU), false);
+      this.fxCrackle('fire', x, gy + 1.2, z, radius, 6);
+      this.fxGroundRing('fire', x, z, radius * 1.35, true);
+      this.fxGroundRing('fire', x, z, radius * 0.85, true);
+      this.fxGlyph('fire', x, z, radius * 0.95, 1.6);
+    }
+    // big plume of flame + smoke + embers
+    const nFlame = Math.max(1, Math.round((this.vfxTier >= 2 ? 26 : this.vfxTier >= 1 ? 16 : 8) * this.particleMul));
+    for (let i = 0; i < nFlame; i++) {
+      const a = rand(0, TAU);
+      const r0 = rand(0, radius * 0.45);
+      this.flame.spawn(
+        x + Math.cos(a) * r0, gy + rand(0.2, 1.6), z + Math.sin(a) * r0,
+        Math.cos(a) * rand(1, 4.5), rand(1.5, 6.5), Math.sin(a) * rand(1, 4.5),
+        FIRE_ORANGE[0], FIRE_ORANGE[1], FIRE_ORANGE[2],
+        rand(0.4, 0.85), rand(0.28, 0.5), 0.08, -2.2, 1.4, rand(0, TAU), rand(-3, 3),
+      );
+    }
+    const nSmoke = Math.max(1, Math.round(10 * this.particleMul));
+    for (let i = 0; i < nSmoke; i++) {
+      this.spawnRadialBurst(
+        this.smokeDark, x, gy + 0.8, z, radius * 0.35, 1.4, 4.0, 0.3,
+        0.35, 0.85, 0.85, -0.6, 1.2, FIRE_SMOKE, rand(0.85, 1.15), 1,
+      );
+    }
+    this.spawnRockBurst(x, gy + 0.4, z, this.vfxTier >= 1 ? 16 : 6, 10, 7.5, 1.3);
+  }
+
+  /** Spinning fire ring projectile launch (flat horizontal disc + glow). */
+  fireRingLaunch(x: number, y: number, z: number, dx: number, dz: number, speed: number, life: number): void {
+    const c = ELEMENT_VFX.fire;
+    const vx = dx * speed;
+    const vz = dz * speed;
+    this.ground.spawn(
+      0, x, y, z, 1.05, 1.15, life,
+      c.flash[0], c.flash[1], c.flash[2], 1,
+      rand(0, TAU), 11, Math.random(), 4, 1, 0.7, vx, 0, vz,
+    );
+    this.bill.spawn(4, x, y + 0.1, z, 0.5, 0.85, life, 2.6, 0.8, 0.2, 0.75, 0, 0, Math.random(), 4, 0.5, 1.4, vx, 0, vz);
+    this.bill.spawn(3, x, y + 0.15, z, 1.1, 1.28, life, 3.0, 1.0, 0.4, 0.8, 0, 5, Math.random(), 4, 0.7, 1.4, vx, 0, vz);
+  }
+
+  /** Trail while the fire ring travels. */
+  fireRingTrail(x: number, y: number, z: number, dx: number, dz: number): void {
+    this.flame.spawn(
+      x + randBell() * 0.35, y + randBell() * 0.2, z + randBell() * 0.35,
+      -dx * rand(0.5, 2.5) + randBell() * 0.7, rand(0.3, 1.4), -dz * rand(0.5, 2.5) + randBell() * 0.7,
+      FIRE_ORANGE[0], FIRE_ORANGE[1], FIRE_ORANGE[2],
+      rand(0.2, 0.4), rand(0.16, 0.28), 0.05, -1.0, 1.8, rand(0, TAU), rand(-3, 3),
+    );
+    if (this.vfxTier >= 1) {
+      this.sparks.spawn(
+        x + randBell() * 0.3, y + randBell() * 0.2, z + randBell() * 0.3,
+        -dx * rand(1, 4) + randBell() * 1.2, rand(0.4, 2.4), -dz * rand(1, 4) + randBell() * 1.2,
+        FIRE_YELLOW[0], FIRE_YELLOW[1], FIRE_YELLOW[2],
+        rand(0.18, 0.34), 0.07, 0.014, 2.5, 1.6, 0, 0,
+      );
+    }
+  }
+
+  /** Fire ring shatter burst on hit/wall. */
+  fireRingShatter(x: number, z: number): void {
+    const gy = walkHeight(x, z);
+    this.fxA.set(x, gy + 0.55, z);
+    this.impact('fire', this.fxA, { heavy: false, radius: 1.3 });
+    this.fxSlash('fire', x, gy + 0.6, z, 1.4, rand(0, TAU), false);
+    this.fxGroundRing('fire', x, z, 2.1, false);
+  }
 
   beam(element: ElementId, from: THREE.Vector3, to: THREE.Vector3, opts: LaserBeamOptions = {}): void {
     const heavy = opts.heavy ?? false;
@@ -1547,12 +2517,17 @@ export class LaserVfx {
 
   // ------------------------------------------------------------------ lifecycle
 
-  update(dt: number): void {
+  update(dt: number, camera?: THREE.PerspectiveCamera): void {
     this.time += dt;
 
     for (const l of this.layers) l.update(dt);
     this.bill.update(dt);
     this.ground.update(dt);
+    if (camera) {
+      this.ribbons.update(dt, camera.position.x, camera.position.y, camera.position.z);
+    } else {
+      this.ribbons.update(dt, 0, 1.5, 0);
+    }
 
     for (const b of this.beams) {
       if (!b.active) continue;
@@ -1654,6 +2629,7 @@ export class LaserVfx {
     for (const l of this.layers) l.clear();
     this.bill.clear();
     this.ground.clear();
+    this.ribbons.clear();
     for (const b of this.beams) {
       b.active = false;
       b.mesh.visible = false;
@@ -1685,6 +2661,9 @@ export class LaserVfx {
     this.bill.dispose();
     this.scene.remove(this.ground.mesh);
     this.ground.dispose();
+    this.scene.remove(this.ribbons.mesh);
+    this.ribbons.dispose();
+    this.leafTex.dispose();
     for (const b of this.beams) {
       this.scene.remove(b.mesh);
       b.mat.dispose();

@@ -47,6 +47,8 @@ export interface PowerCastContext {
   onScreenFlash?: (element: ElementId, strength: number) => void;
   onCameraKick?: (amount: number) => void;
   onHitStop?: (seconds: number) => void;
+  /** How long the cast button was held before release (seconds). */
+  holdT?: number;
 }
 
 interface PatchSlot {
@@ -91,6 +93,62 @@ const CAST_DURATION: Record<PowerSlot, number> = { light: 0.24, heavy: 0.44, mov
 
 /** Camera kick on cast release, per element (heavy). */
 const HEAVY_KICK: Record<ElementId, number> = { water: 0.24, wind: 0.28, fire: 0.36, earth: 0.4 };
+
+const ORB_HOVER: number = 0.85;
+const ORB_BLAST: number = 1.0;
+
+interface OrbAttack {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  dx: number;
+  dy: number;
+  dz: number;
+  dist: number;
+  range: number;
+  radius: number;
+  damage: number;
+  charge: number;
+  trailT: number;
+  onCameraKick?: (amount: number) => void;
+  onScreenFlash?: (element: ElementId, strength: number) => void;
+  onHitStop?: (seconds: number) => void;
+}
+
+interface SunAttack {
+  active: boolean;
+  t: number;
+  x: number;
+  z: number;
+  radius: number;
+  damage: number;
+  columnDone: boolean;
+  onCameraKick?: (amount: number) => void;
+  onScreenFlash?: (element: ElementId, strength: number) => void;
+  onHitStop?: (seconds: number) => void;
+}
+
+interface RingAttack {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  dx: number;
+  dz: number;
+  speed: number;
+  travelled: number;
+  range: number;
+  radius: number;
+  damage: number;
+  trailT: number;
+  hitIds: number[];
+  onCameraKick?: (amount: number) => void;
+  onScreenFlash?: (element: ElementId, strength: number) => void;
+}
 
 /**
  * Elemental powers: casting, instant laser attacks, terrain patches, earth
@@ -159,6 +217,22 @@ export class Powers {
   private readonly ghostMats: THREE.MeshBasicMaterial[] = [];
   private readonly ghostHist: THREE.Vector3[] = [];
   private smearT = 0;
+
+  // wind / fire signature attack state (one projectile/entity at a time, reused)
+  private readonly orb: OrbAttack = {
+    active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dx: 0, dy: 0, dz: -1,
+    dist: 0, range: 16, radius: 2.6, damage: 0, charge: 0, trailT: 0,
+  };
+  private readonly sun: SunAttack = {
+    active: false, t: 0, x: 0, z: 0, radius: 4.2, damage: 0, columnDone: false,
+  };
+  private readonly ring: RingAttack = {
+    active: false, x: 0, y: 0, z: 0, dx: 0, dz: -1, speed: 24, travelled: 0, range: 18,
+    radius: 1.25, damage: 0, trailT: 0, hitIds: [],
+  };
+  private holdActive = false;
+  private holdT = 0;
+  private holdEmit = 0;
 
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
   private readonly ownedMats: THREE.Material[] = [];
@@ -343,6 +417,13 @@ export class Powers {
     }
     this.castT = 0;
     this.castKind = null;
+    this.orb.active = false;
+    this.sun.active = false;
+    this.ring.active = false;
+    this.ring.hitIds.length = 0;
+    this.holdActive = false;
+    this.holdT = 0;
+    this.holdEmit = 0;
     this.handTime = 0;
     this.handRoot.scale.setScalar(1);
     this.orbMesh.scale.setScalar(1);
@@ -377,6 +458,12 @@ export class Powers {
   setQuality(q: QualitySettings): void {
     this.vfxTier = Math.max(0, Math.min(2, Math.round(q.vfx)));
     this.vfx.setQuality(q);
+  }
+
+  /** Called by the input layer each frame with the power button hold state. */
+  setHold(active: boolean, holdT: number): void {
+    this.holdActive = active;
+    this.holdT = holdT;
   }
 
   selectElement(id: ElementId, now: number): boolean {
@@ -419,7 +506,7 @@ export class Powers {
     return Math.max(0, this.state.readyAt[id][slot] - now);
   }
 
-  update(dt: number, _camera: THREE.PerspectiveCamera, _playerPos: THREE.Vector3): void {
+  update(dt: number, camera: THREE.PerspectiveCamera, playerPos: THREE.Vector3): void {
     regenEnergy(this.state, dt);
     const step = Math.max(0, dt);
     for (let i = 0; i < this.patches.length; i++) this.updatePatch(this.patches[i]!, step);
@@ -427,8 +514,9 @@ export class Powers {
       this.pillarT -= step;
       if (this.pillarT <= 0) this.clearPillar();
     }
+    this.updateAttacks(step, camera, playerPos);
     this.updateHand(step);
-    this.vfx.update(step);
+    this.vfx.update(step, camera);
   }
 
   dispose(): void {
@@ -485,8 +573,10 @@ export class Powers {
     const hand = this.handWorld(ctx.camera, this.tmpC);
     this.vfx.castPulse(id, hand, heavy);
     if (slot === 'move') {
-      ctx.onCameraKick?.(0.12);
-      ctx.onScreenFlash?.(id, 0.22);
+      const attackMove = id === 'wind' || id === 'fire';
+      ctx.onCameraKick?.(attackMove ? 0.28 : 0.12);
+      ctx.onScreenFlash?.(id, attackMove ? 0.36 : 0.22);
+      if (attackMove && this.castHits > 0) ctx.onHitStop?.(0.04);
       return;
     }
     if (heavy) {
@@ -525,7 +615,9 @@ export class Powers {
 
   private executeCast(id: ElementId, slot: PowerSlot, ctx: PowerCastContext): void {
     if (slot === 'move') {
-      this.castMove(id, ctx);
+      if (id === 'wind') this.windGaleCannon(ctx);
+      else if (id === 'fire') this.fireRing(ctx);
+      else this.castMove(id, ctx);
       return;
     }
     switch (id) {
@@ -534,12 +626,12 @@ export class Powers {
         else this.waterFreezeWave(ctx);
         break;
       case 'wind':
-        if (slot === 'light') this.windLaser(ctx);
-        else this.windGale(ctx);
+        if (slot === 'light') this.windCyclone(ctx);
+        else this.windVortexOrb(ctx);
         break;
       case 'fire':
-        if (slot === 'light') this.fireLaser(ctx);
-        else this.fireWave(ctx);
+        if (slot === 'light') this.fireFlameWhip(ctx);
+        else this.fireHoveringSun(ctx);
         break;
       case 'earth':
         if (slot === 'light') this.earthLaser(ctx);
@@ -732,80 +824,403 @@ export class Powers {
     if (hits > 0) this.audio.elementImpact('water');
   }
 
-  private windGale(ctx: PowerCastContext): void {
-    const spec = ELEMENTS.wind.heavy;
+  // ------------------------------------------------------------------ wind attacks (reference set)
+
+  /** Wind 1 — Cyclone: coiling swirl wind-up + wide ground-hugging vortex sweep around the caster. */
+  private windCyclone(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.wind.light;
     const px = ctx.playerPos.x;
     const pz = ctx.playerPos.z;
-    const range = spec.range ?? 8;
-    const knock = spec.knockback ?? 10;
+    const gy = walkHeight(px, pz);
+    const radius = spec.range ?? 4.2;
     this.hits.length = 0;
-    this.enemies.queryCone(px, pz, ctx.yaw, range, spec.arcDeg ?? 100, this.hits);
+    this.enemies.queryRadius(px, pz, radius, this.hits, { fromX: px, fromZ: pz });
     let hits = 0;
     for (let i = 0; i < this.hits.length; i++) {
       const e = this.hits[i]!;
-      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'wind', 'heavy');
+      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'wind', 'light');
       if (outcome.hit) {
         hits++;
-        this.enemies.knockback(e, e.pos.x - px, e.pos.z - pz, knock);
-        const gy = walkHeight(e.pos.x, e.pos.z);
-        this.tmpC.set(e.pos.x, gy + e.hitBaseY + e.bodyY, e.pos.z);
-        this.vfx.impact('wind', this.tmpC, { heavy: true });
-        this.comboBurst(outcome, e.pos.x, gy + 1, e.pos.z);
+        this.enemies.knockback(e, e.pos.x - px, e.pos.z - pz, spec.knockback ?? 8);
+        const gyE = walkHeight(e.pos.x, e.pos.z);
+        this.tmpC.set(e.pos.x, gyE + e.hitBaseY + e.bodyY, e.pos.z);
+        this.vfx.impact('wind', this.tmpC, { heavy: false, radius: 0.95 });
+        this.comboBurst(outcome, e.pos.x, gyE + 1, e.pos.z);
       }
     }
     this.hits.length = 0;
     this.castHits = hits;
-    this.coneLaser(ctx, 'wind', range, hits);
-    const gx = px - Math.sin(ctx.yaw) * range * 0.5;
-    const gz = pz - Math.cos(ctx.yaw) * range * 0.5;
-    this.vfx.shockwave('wind', gx, gz, 4.8, true);
-    this.vfx.groundGlyph('wind', gx, gz, 3.1, 1.35);
+    this.vfx.windCyclone(px, gy, pz, radius);
     if (hits > 0) this.audio.elementImpact('wind');
   }
 
-  private fireWave(ctx: PowerCastContext): void {
-    const spec = ELEMENTS.fire.heavy;
+  /** Wind 2 — Vortex Orb: held charge sphere launches forward and detonates in a wind dome. */
+  private windVortexOrb(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.wind.heavy;
+    const hold = clamp(ctx.holdT ?? 0.35, 0.35, 1.35);
+    const charge = clamp((hold - 0.35) / 1.0, 0, 1);
+    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
+    const hand = this.handWorld(ctx.camera, this.tmpA);
+    const ox = hand.x + dir.x * 0.35;
+    const oy = hand.y + dir.y * 0.35;
+    const oz = hand.z + dir.z * 0.35;
+    const range = spec.range ?? 16;
+    const speed = spec.speed ?? 26;
+    const radius = (spec.radius ?? 2.6) + charge * 0.9;
+    const damage = spec.damage * ctx.damageMul * (0.85 + 0.35 * charge);
+    const o = this.orb;
+    o.active = true;
+    o.x = ox;
+    o.y = oy;
+    o.z = oz;
+    o.dx = dir.x;
+    o.dy = dir.y;
+    o.dz = dir.z;
+    o.vx = dir.x * speed;
+    o.vy = dir.y * speed;
+    o.vz = dir.z * speed;
+    o.dist = 0;
+    o.range = range;
+    o.radius = radius;
+    o.damage = damage;
+    o.charge = charge;
+    o.trailT = 0;
+    o.onCameraKick = ctx.onCameraKick;
+    o.onScreenFlash = ctx.onScreenFlash;
+    o.onHitStop = ctx.onHitStop;
+    this.vfx.windOrbLaunch(ox, oy, oz, dir.x, dir.y, dir.z, speed, range / speed + 0.12, charge);
+    this.castHits = 0;
+  }
+
+  /** Wind 3 — Gale Cannon: spiral ring tunnel piercing push downrange with debris drag and end burst. */
+  private windGaleCannon(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.wind.move;
+    const origin = ctx.camera.position;
+    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
+    const range = spec.range ?? 22;
+    const radius = spec.radius ?? 1.5;
+    const wall = raycastCity(origin, dir, range);
+    const endT = wall ? wall.t : range;
+    let hits = 0;
+    for (const e of this.enemies.enemies) {
+      if (e.state !== 'active') continue;
+      const ey = walkHeight(e.pos.x, e.pos.z) + e.hitBaseY + e.bodyY;
+      const ex = e.pos.x - origin.x;
+      const eyv = ey - origin.y;
+      const ez = e.pos.z - origin.z;
+      const t = clamp(ex * dir.x + eyv * dir.y + ez * dir.z, 0, endT);
+      const cxp = origin.x + dir.x * t;
+      const cyp = origin.y + dir.y * t;
+      const czp = origin.z + dir.z * t;
+      const dd = Math.hypot(e.pos.x - cxp, ey - cyp, e.pos.z - czp);
+      if (dd > radius + e.radius) continue;
+      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'wind', 'move');
+      if (outcome.hit) {
+        hits++;
+        this.enemies.knockback(e, dir.x, dir.z, 11);
+        const gyE = walkHeight(e.pos.x, e.pos.z);
+        this.tmpC.set(e.pos.x, gyE + e.hitBaseY + e.bodyY, e.pos.z);
+        this.vfx.impact('wind', this.tmpC, { heavy: false, radius: 1.0 });
+        this.comboBurst(outcome, e.pos.x, gyE + 1, e.pos.z);
+      }
+    }
+    this.castHits = hits;
+    this.vfx.windTunnel(origin.x, origin.y - 0.08, origin.z, dir.x, dir.y, dir.z, endT, radius);
+    if (hits > 0) {
+      this.audio.elementImpact('wind');
+      ctx.onHitStop?.(0.04);
+    }
+  }
+
+  // ------------------------------------------------------------------ fire attacks (reference set)
+
+  /** Fire 1 — Flame Whip: thick flame plume arcs overhead and sweeps down through a close target. */
+  private fireFlameWhip(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.fire.light;
     const px = ctx.playerPos.x;
     const pz = ctx.playerPos.z;
-    const range = spec.range ?? 10;
-    const arcDeg = spec.arcDeg ?? 90;
+    const range = spec.range ?? 7;
     this.hits.length = 0;
-    this.enemies.queryCone(px, pz, ctx.yaw, range, arcDeg, this.hits);
+    this.enemies.queryCone(px, pz, ctx.yaw, range, spec.arcDeg ?? 65, this.hits);
     let hits = 0;
+    let nearest: Enemy | null = null;
+    let nearestD = Infinity;
     for (let i = 0; i < this.hits.length; i++) {
       const e = this.hits[i]!;
-      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'fire', 'heavy');
+      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'fire', 'light');
       if (outcome.hit) {
         hits++;
         const gy = walkHeight(e.pos.x, e.pos.z);
         this.tmpC.set(e.pos.x, gy + e.hitBaseY + e.bodyY, e.pos.z);
-        this.vfx.impact('fire', this.tmpC, { heavy: true });
+        this.vfx.impact('fire', this.tmpC, { heavy: false, radius: 1.0 });
         this.comboBurst(outcome, e.pos.x, gy + 1, e.pos.z);
+        const d = (e.pos.x - px) * (e.pos.x - px) + (e.pos.z - pz) * (e.pos.z - pz);
+        if (d < nearestD) {
+          nearestD = d;
+          nearest = e;
+        }
       }
     }
     this.hits.length = 0;
     this.castHits = hits;
+    const hand = this.handWorld(ctx.camera, this.tmpA);
+    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    let ex: number;
+    let ey: number;
+    let ez: number;
+    if (nearest) {
+      const gyE = walkHeight(nearest.pos.x, nearest.pos.z);
+      ex = nearest.pos.x;
+      ey = gyE + nearest.hitBaseY + nearest.bodyY;
+      ez = nearest.pos.z;
+    } else {
+      const wall = raycastCity(ctx.camera.position, dir, range);
+      if (wall) {
+        ex = wall.x;
+        ey = wall.y;
+        ez = wall.z;
+      } else {
+        ex = ctx.camera.position.x + dir.x * range * 0.75;
+        ey = ctx.camera.position.y + dir.y * range * 0.75 - 0.25;
+        ez = ctx.camera.position.z + dir.z * range * 0.75;
+      }
+    }
+    this.vfx.fireWhip(hand.x, hand.y, hand.z, ex, ey, ez);
+    if (hits > 0) this.audio.elementImpact('fire');
+  }
 
-    // Ignite any Earth patch whose centre is inside the cone/range.
-    const fx = -Math.sin(ctx.yaw);
-    const fz = -Math.cos(ctx.yaw);
-    const cosArc = Math.cos((arcDeg * Math.PI) / 360);
-    for (const p of this.patches) {
-      if (!p.active || p.molten) continue;
-      const dx = p.x - px;
-      const dz = p.z - pz;
-      const d = Math.hypot(dx, dz);
-      if (d - p.radius > range) continue;
-      if (d > p.radius && (dx * fx + dz * fz) / d < cosArc) continue;
-      this.ignitePatch(p);
+  /** Fire 2 — Hovering Sun: a sun orb marks the aim point, drops a fire column, then detonates. */
+  private fireHoveringSun(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.fire.heavy;
+    const range = spec.range ?? 16;
+    const origin = ctx.camera.position;
+    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
+    const wall = raycastCity(origin, dir, range);
+    const hitEnemy = this.enemies.raycast(origin, dir, wall ? wall.t : range);
+    let tx: number;
+    let tz: number;
+    if (hitEnemy) {
+      tx = hitEnemy.enemy.pos.x;
+      tz = hitEnemy.enemy.pos.z;
+    } else if (wall) {
+      tx = wall.x;
+      tz = wall.z;
+    } else {
+      tx = origin.x + dir.x * range;
+      tz = origin.z + dir.z * range;
+    }
+    const lim = WORLD.HALF - 0.5;
+    tx = clamp(tx, -lim, lim);
+    tz = clamp(tz, -lim, lim);
+    const hold = clamp(ctx.holdT ?? 0.5, 0.35, 1.6);
+    const charge = clamp((hold - 0.35) / 1.0, 0, 1);
+    const radius = (spec.radius ?? 4.2) + charge * 0.7;
+    const damage = spec.damage * ctx.damageMul * (0.9 + 0.25 * charge);
+    const su = this.sun;
+    su.active = true;
+    su.t = 0;
+    su.x = tx;
+    su.z = tz;
+    su.radius = radius;
+    su.damage = damage;
+    su.columnDone = false;
+    su.onCameraKick = ctx.onCameraKick;
+    su.onScreenFlash = ctx.onScreenFlash;
+    su.onHitStop = ctx.onHitStop;
+    this.vfx.fireSunHover(tx, tz, charge);
+    this.castHits = 0;
+  }
+
+  /** Fire 3 — Fire Ring: flat spinning fire disc projectile that hits along its path and shatters. */
+  private fireRing(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.fire.move;
+    const px = ctx.playerPos.x;
+    const pz = ctx.playerPos.z;
+    const gy = walkHeight(px, pz);
+    const dir = this.tmpDir;
+    ctx.camera.getWorldDirection(dir);
+    dir.y = 0;
+    if (dir.lengthSq() < 1e-4) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw));
+    dir.normalize();
+    const speed = spec.speed ?? 24;
+    const range = spec.range ?? 18;
+    const r = this.ring;
+    r.active = true;
+    r.x = px + dir.x * 1.2;
+    r.z = pz + dir.z * 1.2;
+    r.y = gy + 1.0;
+    r.dx = dir.x;
+    r.dz = dir.z;
+    r.speed = speed;
+    r.travelled = 0;
+    r.range = range;
+    r.radius = spec.radius ?? 1.25;
+    r.damage = spec.damage * ctx.damageMul;
+    r.trailT = 0;
+    r.hitIds.length = 0;
+    r.onCameraKick = ctx.onCameraKick;
+    r.onScreenFlash = ctx.onScreenFlash;
+    this.vfx.fireRingLaunch(r.x, r.y, r.z, dir.x, dir.z, speed, range / speed + 0.15);
+    this.castHits = 0;
+  }
+
+  // ------------------------------------------------------------------ delayed attack updates
+
+  private updateAttacks(dt: number, camera: THREE.PerspectiveCamera, playerPos: THREE.Vector3): void {
+    // charging flourish in the hand (hold C while wind/fire is active)
+    if (this.holdActive && this.holdT >= 0.12) {
+      const id = this.state.active;
+      if (id === 'wind' || id === 'fire') {
+        this.holdEmit -= dt;
+        if (this.holdEmit <= 0) {
+          this.holdEmit = 0.08;
+          const charge = clamp(this.holdT / 1.15, 0, 1);
+          const hand = this.handWorld(camera, this.tmpA);
+          if (id === 'wind') this.vfx.windOrbCharge(hand.x, hand.y, hand.z, charge);
+          else this.vfx.fireChargeOrb(hand.x, hand.y, hand.z, charge);
+        }
+      }
+    } else {
+      this.holdEmit = 0;
     }
 
-    this.coneLaser(ctx, 'fire', range, hits);
-    const gx = px - Math.sin(ctx.yaw) * range * 0.5;
-    const gz = pz - Math.cos(ctx.yaw) * range * 0.5;
-    this.vfx.shockwave('fire', gx, gz, 5.0, true);
-    this.vfx.groundGlyph('fire', gx, gz, 3.2, 1.4);
-    if (hits > 0) this.audio.elementImpact('fire');
+    if (this.orb.active) {
+      const o = this.orb;
+      if (dt > 0) {
+        const speed = Math.hypot(o.vx, o.vy, o.vz);
+        const move = speed * dt;
+        this.tmpA.set(o.x, o.y, o.z);
+        this.tmpB.set(o.dx, o.dy, o.dz);
+        const wall = raycastCity(this.tmpA, this.tmpB, move + 0.25);
+        o.x += o.vx * dt;
+        o.y += o.vy * dt;
+        o.z += o.vz * dt;
+        o.dist += move;
+        let hit = false;
+        for (const e of this.enemies.enemies) {
+          if (e.state !== 'active') continue;
+          const gyE = walkHeight(e.pos.x, e.pos.z);
+          const dx = e.pos.x - o.x;
+          const dy = gyE + e.hitBaseY + e.bodyY - o.y;
+          const dz = e.pos.z - o.z;
+          const rr = o.radius * 0.55 + e.radius;
+          if (dx * dx + dy * dy + dz * dz < rr * rr) {
+            hit = true;
+            break;
+          }
+        }
+        o.trailT -= dt;
+        if (o.trailT <= 0) {
+          o.trailT = 0.03;
+          this.vfx.windOrbTrail(o.x, o.y, o.z, o.dx, o.dy, o.dz);
+        }
+        if (wall || hit || o.dist >= o.range) this.detonateOrb(playerPos);
+      }
+    }
+
+    if (this.sun.active) {
+      const su = this.sun;
+      su.t += dt;
+      if (!su.columnDone && su.t >= ORB_HOVER) {
+        su.columnDone = true;
+        this.vfx.fireColumn(su.x, su.z);
+        this.audio.elementImpact('fire');
+      }
+      if (su.t >= ORB_BLAST) {
+        su.active = false;
+        this.hits.length = 0;
+        this.enemies.queryRadius(su.x, su.z, su.radius, this.hits, { fromX: playerPos.x, fromZ: playerPos.z });
+        let hits = 0;
+        for (let i = 0; i < this.hits.length; i++) {
+          const e = this.hits[i]!;
+          const outcome = this.enemies.hitElement(e, su.damage, 'fire', 'heavy');
+          if (outcome.hit) {
+            hits++;
+            this.enemies.knockback(e, e.pos.x - su.x, e.pos.z - su.z, 8);
+            this.comboBurst(outcome, e.pos.x, walkHeight(e.pos.x, e.pos.z) + 1, e.pos.z);
+          }
+        }
+        this.hits.length = 0;
+        this.castHits = hits;
+        this.vfx.fireExplosion(su.x, su.z, su.radius);
+        su.onCameraKick?.(0.5);
+        su.onScreenFlash?.('fire', 0.72);
+        if (hits > 0) su.onHitStop?.(0.08);
+        this.audio.elementImpact('fire');
+      }
+    }
+
+    if (this.ring.active) {
+      const r = this.ring;
+      if (dt > 0) {
+        const stepDist = r.speed * dt;
+        r.y = walkHeight(r.x, r.z) + 1.0;
+        this.tmpA.set(r.x, r.y, r.z);
+        this.tmpB.set(r.dx, 0, r.dz);
+        const wall = raycastCity(this.tmpA, this.tmpB, stepDist + 0.3);
+        r.x += r.dx * stepDist;
+        r.z += r.dz * stepDist;
+        r.travelled += stepDist;
+        for (const e of this.enemies.enemies) {
+          if (e.state !== 'active') continue;
+          if (r.hitIds.includes(e.id)) continue;
+          const dx = e.pos.x - r.x;
+          const dz = e.pos.z - r.z;
+          const rr = r.radius + e.radius;
+          if (dx * dx + dz * dz > rr * rr) continue;
+          const outcome = this.enemies.hitElement(e, r.damage, 'fire', 'move');
+          r.hitIds.push(e.id);
+          if (outcome.hit) {
+            this.castHits++;
+            this.enemies.knockback(e, dx, dz, 5);
+            const gyE = walkHeight(e.pos.x, e.pos.z);
+            this.tmpC.set(e.pos.x, gyE + e.hitBaseY + e.bodyY, e.pos.z);
+            this.vfx.impact('fire', this.tmpC, { heavy: false, radius: 1.1 });
+            this.comboBurst(outcome, e.pos.x, gyE + 1, e.pos.z);
+          }
+        }
+        r.trailT -= dt;
+        if (r.trailT <= 0) {
+          r.trailT = 0.025;
+          this.vfx.fireRingTrail(r.x, r.y, r.z, r.dx, r.dz);
+        }
+        if (wall || r.travelled >= r.range) {
+          r.active = false;
+          this.vfx.fireRingShatter(r.x, r.z);
+          r.onCameraKick?.(0.18);
+          if (this.castHits > 0) this.audio.elementImpact('fire');
+        }
+      }
+    }
+  }
+
+  private detonateOrb(playerPos: THREE.Vector3): void {
+    const o = this.orb;
+    o.active = false;
+    const r = o.radius;
+    this.hits.length = 0;
+    this.enemies.queryRadius(o.x, o.z, r, this.hits, { fromX: playerPos.x, fromZ: playerPos.z });
+    let hits = 0;
+    for (let i = 0; i < this.hits.length; i++) {
+      const e = this.hits[i]!;
+      const outcome = this.enemies.hitElement(e, o.damage, 'wind', 'heavy');
+      if (outcome.hit) {
+        hits++;
+        this.enemies.knockback(e, e.pos.x - o.x, e.pos.z - o.z, 12);
+        this.comboBurst(outcome, e.pos.x, walkHeight(e.pos.x, e.pos.z) + 1, e.pos.z);
+      }
+    }
+    this.hits.length = 0;
+    this.castHits = hits;
+    const gy = walkHeight(o.x, o.z);
+    this.vfx.windDome(o.x, Math.max(o.y, gy + 0.6), o.z, r);
+    o.onCameraKick?.(0.42);
+    o.onScreenFlash?.('wind', 0.6);
+    if (hits > 0) o.onHitStop?.(0.07);
+    this.audio.elementImpact('wind');
   }
 
   private handWorld(camera: THREE.PerspectiveCamera, out: THREE.Vector3): THREE.Vector3 {
@@ -819,53 +1234,6 @@ export class Powers {
     const hand = this.handWorld(ctx.camera, this.tmpA);
     this.vfx.beam(element, hand, end, { heavy: true, width: 1.4 });
     if (hits === 0) this.vfx.impact(element, end, { heavy: true });
-  }
-
-  private windLaser(ctx: PowerCastContext): void {
-    const spec = ELEMENTS.wind.light;
-    const range = spec.range ?? 30;
-    const origin = ctx.camera.position;
-    const dir = ctx.camera.getWorldDirection(this.tmpDir);
-    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
-    const wall = raycastCity(origin, dir, range);
-    const wallT = wall ? wall.t : range;
-    const hit = this.enemies.raycast(origin, dir, wallT);
-    const end = this.tmpB;
-    if (hit) end.copy(hit.point);
-    else if (wall) end.set(wall.x, wall.y, wall.z);
-    else end.copy(origin).addScaledVector(dir, range);
-    if (hit) this.enemies.hitElement(hit.enemy, spec.damage * ctx.damageMul, 'wind', 'light');
-    this.castHits = hit ? 1 : 0;
-    const hand = this.handWorld(ctx.camera, this.tmpA);
-    this.vfx.beam('wind', hand, end, { heavy: false });
-    this.vfx.impact('wind', end, { heavy: false, radius: hit ? 0.85 : wall ? 0.7 : 0.45 });
-    if (hit || wall) this.audio.elementImpact('wind');
-  }
-
-  private fireLaser(ctx: PowerCastContext): void {
-    const spec = ELEMENTS.fire.light;
-    const range = spec.range ?? 40;
-    const origin = ctx.camera.position;
-    const dir = ctx.camera.getWorldDirection(this.tmpDir);
-    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
-    const wall = raycastCity(origin, dir, range);
-    const wallT = wall ? wall.t : range;
-    const hit = this.enemies.raycast(origin, dir, wallT);
-    const end = this.tmpB;
-    if (hit) end.copy(hit.point);
-    else if (wall) end.set(wall.x, wall.y, wall.z);
-    else end.copy(origin).addScaledVector(dir, range);
-    const pad = spec.radius ?? 0.35;
-    for (let i = 0; i < 4; i++) {
-      this.tmpC.copy(origin).lerp(end, i / 3);
-      this.ignitePatchesNear(this.tmpC.x, this.tmpC.y, this.tmpC.z, pad);
-    }
-    if (hit) this.enemies.hitElement(hit.enemy, spec.damage * ctx.damageMul, 'fire', 'light');
-    this.castHits = hit ? 1 : 0;
-    const hand = this.handWorld(ctx.camera, this.tmpA);
-    this.vfx.beam('fire', hand, end, { heavy: false });
-    this.vfx.impact('fire', end, { heavy: false, radius: hit ? 1.0 : wall ? 0.8 : 0.5 });
-    if (hit || wall) this.audio.elementImpact('fire');
   }
 
   private earthLaser(ctx: PowerCastContext): void {
