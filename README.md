@@ -31,6 +31,18 @@ generated in code. There are no servers, accounts, or external assets to downloa
 - **Wakizashi:** Fast 100° slash that hits up to 3 yōkai in front, headshots for double damage, and
   every third combo hit deals 1.5× damage with a wider arc. It cannot hit through walls and can
   damage every yōkai, including Shuten-oni. Overdrive speeds it up.
+- **Elemental powers:** Water, Wind, Fire, and Earth each have a light cast, heavy cast, and
+  movement power on one shared energy bar (max 100, refills after 1 s; each wakizashi hit restores
+  15). Only one element is active at a time; switch with `5`–`8` or `X` (1.5 s cooldown). Tap `C`
+  for light, hold `C` for 0.35 s then release for heavy, and press `V` for the movement power.
+  Powers work with any weapon and leave weapon/ammo unchanged. Water applies `wet`, Wind
+  `airborne`, Fire `burning`, and Earth `staggered`; combos include wet + Wind heavy freeze, wet +
+  Fire steam burst, wet + Earth mud, burning + Wind spread, frozen + Earth/wakizashi shatter, and
+  Fire igniting Earth terrain into molten ground. Freeze grants 6 s resistance after it ends;
+  Shuten-oni freezes for half duration and cannot be knocked back. Water starts unlocked; Wind,
+  Fire, and Earth unlock after clearing districts 1, 2, and 3 (all four in Endless Night).
+  Damage and fire-rate bonuses apply to powers, and power kills grant normal score, combo, and
+  ammo drops.
 - **Movement:** Sprint, jump, aim down sights, dash with brief invulnerability (`Q`), and shove (`F`).
 - **Score:** Kills, headshot bonuses, wave bonuses, and combo multipliers. Best score,
   along with sensitivity, volume, touch settings, and quality settings, is saved in `localStorage`.
@@ -62,6 +74,10 @@ generated in code. There are no servers, accounts, or external assets to downloa
 | `F` | Shove |
 | `U` | Open Ink Blessing draft (when charged) |
 | `1` `2` `3` `4` / wheel | Weapons (4 = Wakizashi) |
+| `5` `6` `7` `8` | Select Water, Wind, Fire, Earth |
+| `X` | Next unlocked element |
+| `C` | Light power (hold 0.35 s, release for heavy) |
+| `V` | Element movement power |
 | `M` | Mute |
 | `Esc` | Pause |
 
@@ -91,6 +107,9 @@ Touch devices automatically switch to touch mode; `Pause → Touch Controls` can
   they clear the thumb arc.
 - **Actions:** `JUMP`, `DASH`, `SHOVE`, `RLD` (cooldown/reload rings), contextual `UNSEAL`, and the
   top-right pause button. The `INK BLESSING` chip is tappable when charged.
+- **Powers:** `ELEMENT` cycles unlocked elements, `POWER` taps for light and holds for heavy, and
+  `MOVE` casts the movement power. The HUD shows the active element, energy bar, and
+  light/heavy/move cooldowns.
 - **Aim assist:** touch-only reticle friction near a live yōkai's body/head, off in mouse mode and
   switchable in pause. It never moves the camera by itself.
 - **Pause settings:** look sensitivity, ADS sensitivity, aim assist, aim mode (hold/toggle), left
@@ -122,7 +141,7 @@ HTTPS (GitHub Pages or a tunnel); LAN HTTP cannot validate those APIs.
 | `npm run dev` | Dev server at `http://127.0.0.1:5173` |
 | `npm run build` | Type-check (`tsc --noEmit`) and production build into `dist/` |
 | `npm run preview` | Preview the production build at `http://127.0.0.1:4173` |
-| `npm test` | Unit tests for ammo/reloads/drops/pickups, touch controls, mobile shell, quality profiles, terrain and paused audio (`node --test`, no extra deps) |
+| `npm test` | Unit tests for ammo/reloads/drops/pickups, elemental rules/combos, touch controls, mobile shell, quality profiles, terrain and paused audio (`node --test`, no extra deps) |
 
 `npm run build` is the type-check gate; `npm test` covers the mobile input/shell/audio contracts with
 DOM/AudioContext stubs.
@@ -147,9 +166,11 @@ src/
   assets/fonts/       Locally subset WOFF2 fonts (~155 KB total; no network requests)
   game/
     game.ts           Main loop, player, waves, HUD wiring, settings, perf governor
-    touch.ts          Multi-touch input engine (floating stick, look, fire, aim, slots)
-    constants.ts      Weapons, waves, districts, quality profiles/overlays, touch tuning
-    enemies.ts        Yōkai models/AI + merged draw groups and quality flags
+    touch.ts          Multi-touch input engine (floating stick, look, fire, aim, slots, powers)
+    constants.ts      Weapons, waves, districts, elements, quality profiles/overlays, touch tuning
+    elements.ts       Element tables, status/combos, energy and power cooldowns (pure logic)
+    powers.ts         Elemental casts, pooled projectiles/patches/pillar and hand view-model
+    enemies.ts        Yōkai models/AI, statuses + merged draw groups and quality flags
     weapon.ts         Gun + wakizashi view-models, shooting, reloads and slashes
     world.ts          Province layout, collision, shrine seals, culling/sky quality
     city.ts           Province dressing and streets

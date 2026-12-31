@@ -560,6 +560,247 @@ export const BTN_SCALE_KEY = 'neon-breach-btn-scale';
 export const BTN_OPACITY_KEY = 'neon-breach-btn-opacity';
 export const TOUCH_ONBOARDED_KEY = 'neon-breach-touch-onboarded';
 
+/** Save key for captured districts in the Elemental Duel mode. Do not reuse old save keys. */
+export const ELEMENTAL_PROGRESS_KEY = 'neon-breach-elemental-progress';
+
+/**
+ * Elemental duel tuning (plan.md sections 3-5). Starting values only; change them here
+ * after play tests and note why in the handoff log.
+ */
+export const DUEL = {
+  PLAYER: {
+    MAX_HP: 100,
+    MAX_ENERGY: 100,
+    ENERGY_REGEN: 12,
+    ENERGY_DELAY: 1,
+    MOVE_SPEED: 6,
+    GUARD_MOVE_MUL: 0.38,
+    JUMP_VELOCITY: 7.3,
+    GRAVITY: 22,
+    BODY_RADIUS: 0.42,
+    HEIGHT: 1.8,
+  },
+  BLADE: {
+    COMBO: [12, 12, 22] as const,
+    SWING: 0.42,
+    HIT_TIME: 0.14,
+    COMBO_WINDOW: 1.25,
+    RANGE: 2.6,
+    ARC_DEG: 100,
+    WIDE_ARC_DEG: 140,
+    POSTURE: [10, 10, 18] as const,
+  },
+  GUARD: {
+    ARC_DEG: 120,
+    REDUCTION: 0.8,
+    ENERGY_PER_DAMAGE: 1,
+    ENERGY_BASE: 2,
+    BREAK_STAGGER: 1,
+  },
+  PARRY: {
+    WINDOW: 0.18,
+    POSTURE: 35,
+    ENERGY_COST: 4,
+  },
+  DODGE: {
+    SPEED: DASH.SPEED,
+    TIME: DASH.TIME,
+    INVULN: DASH.INVULN,
+    COOLDOWN: 1.5,
+  },
+  POSTURE: {
+    KNEEL_TIME: 3,
+    KNEEL_DAMAGE_MUL: 2,
+    DECAY_DELAY: 2.5,
+    DECAY_RATE: 10,
+  },
+  HIT: {
+    STUN: 0.2,
+  },
+  CAST: {
+    TIME: 0.55,
+  },
+  STATUS: {
+    WET_TIME: 4,
+    BURN_TIME: 3,
+    BURN_DPS: 8,
+    FREEZE_TIME: 1.2,
+    SLOW_TIME: 2.5,
+    SLOW_FACTOR: 0.55,
+    STEAM_TIME: 2,
+    FIRE_GROW: 1.5,
+    FIRE_TIME: 2.5,
+    FIRE_WIND_TIME: 1.5,
+  },
+  POWERS: {
+    void: { element: 'void', name: 'VOID PULSE', move: 'PULSE', energy: 20, unlockDistrict: 0, damage: 6, push: 5 },
+    water: { element: 'water', name: 'WATER LASH', move: 'LASH', energy: 25, unlockDistrict: 1, damage: 18, push: 1 },
+    fire: { element: 'fire', name: 'FIRE BURST', move: 'BURST', energy: 35, unlockDistrict: 2, damage: 30, push: 2 },
+    wind: { element: 'wind', name: 'WIND GALE', move: 'GALE', energy: 25, unlockDistrict: 3, damage: 8, push: 9 },
+    earth: { element: 'earth', name: 'EARTH WALL', move: 'WALL', energy: 40, unlockDistrict: 4, damage: 0, push: 0, wallTime: 5 },
+  },
+  FAIR: {
+    MIN_WINDUP: 0.5,
+    HEAVY_MIN_WINDUP: 0.9,
+    LIGHT_MIN: 15,
+    LIGHT_MAX: 20,
+    HEAVY_MIN: 35,
+    HEAVY_MAX: 45,
+    REACTION_MIN: 0.25,
+    REACTION_MAX: 0.4,
+    AIM_ERROR: 0.12,
+  },
+  GROWTH: {
+    DAMAGE_PER_DISTRICT: 0.1,
+    PAUSE_PER_DISTRICT: 0.08,
+    PAUSE_FLOOR: 0.5,
+    PHASE_SPEEDUP: 0.1,
+  },
+} as const;
+
+// ------------------------------------------------------------------ elemental powers (plan.md)
+
+export type ElementId = 'water' | 'wind' | 'fire' | 'earth';
+export type PowerSlot = 'light' | 'heavy' | 'move';
+export type StatusId = 'wet' | 'airborne' | 'burning' | 'frozen' | 'mud' | 'staggered';
+
+export interface ElementPowerSpec {
+  name: string;
+  cost: number;
+  damage: number;
+  cooldown: number;
+  range?: number;
+  radius?: number;
+  arcDeg?: number;
+  speed?: number;
+  duration?: number;
+  freeze?: number;
+  heal?: number;
+  knockback?: number;
+  lift?: number;
+  gravity?: number;
+  patchTime?: number;
+  pillarHeight?: number;
+}
+
+export interface ElementSpec {
+  id: ElementId;
+  name: string;
+  key: string;
+  unlockDistrict: number;
+  color: number;
+  glow: [number, number, number];
+  status: StatusId;
+  statusTime: number;
+  light: ElementPowerSpec;
+  heavy: ElementPowerSpec;
+  move: ElementPowerSpec;
+}
+
+/** Shared energy bar tuning (plan.md 2.2). */
+export const ENERGY = {
+  MAX: 100,
+  REGEN: 8,
+  REGEN_DELAY: 1,
+  BLADE_RESTORE: 15,
+  SWITCH_COOLDOWN: 1.5,
+  HOLD_HEAVY: 0.35,
+} as const;
+
+export const ELEMENT_ORDER: ElementId[] = ['water', 'wind', 'fire', 'earth'];
+
+/** Element numbers: light / heavy / movement (plan.md 2.3). */
+export const ELEMENTS: Record<ElementId, ElementSpec> = {
+  water: {
+    id: 'water',
+    name: 'WATER',
+    key: '5',
+    unlockDistrict: 0,
+    color: 0x5cc8ff,
+    glow: [0.25, 1.4, 2.6],
+    status: 'wet',
+    statusTime: 5,
+    light: { name: 'WHIP', cost: 8, damage: 30, cooldown: 0.4, range: 7, arcDeg: 55 },
+    heavy: { name: 'FREEZE WAVE', cost: 35, damage: 40, cooldown: 6, range: 8, arcDeg: 80, freeze: 2, heal: 10 },
+    move: { name: 'ICE SLIDE', cost: 15, damage: 0, cooldown: 1.5, speed: 22, duration: 0.32 },
+  },
+  wind: {
+    id: 'wind',
+    name: 'WIND',
+    key: '6',
+    unlockDistrict: 1,
+    color: 0xb8f5c8,
+    glow: [0.5, 2.0, 1.1],
+    status: 'airborne',
+    statusTime: 1,
+    light: { name: 'AIR BLADE', cost: 6, damage: 22, cooldown: 0.25, range: 30, speed: 62, radius: 0.35 },
+    heavy: { name: 'GALE', cost: 30, damage: 35, cooldown: 5, range: 8, arcDeg: 100, knockback: 10 },
+    move: { name: 'GLIDE', cost: 15, damage: 0, cooldown: 2, duration: 2.5, lift: 7.5 },
+  },
+  fire: {
+    id: 'fire',
+    name: 'FIRE',
+    key: '7',
+    unlockDistrict: 2,
+    color: 0xff8c3a,
+    glow: [3.0, 0.85, 0.18],
+    status: 'burning',
+    statusTime: 4,
+    light: { name: 'BOLT', cost: 9, damage: 34, cooldown: 0.35, range: 40, speed: 72, radius: 0.35 },
+    heavy: { name: 'FIRE WAVE', cost: 40, damage: 90, cooldown: 7, range: 10, arcDeg: 90 },
+    move: { name: 'JET DASH', cost: 20, damage: 0, cooldown: 1.5, speed: 34, duration: 0.22 },
+  },
+  earth: {
+    id: 'earth',
+    name: 'EARTH',
+    key: '8',
+    unlockDistrict: 3,
+    color: 0xd9a441,
+    glow: [2.1, 1.25, 0.28],
+    status: 'staggered',
+    statusTime: 1.2,
+    light: { name: 'ROCK', cost: 12, damage: 55, cooldown: 0.8, range: 18, speed: 22, radius: 1.1, gravity: 18 },
+    heavy: { name: 'SPIKES', cost: 40, damage: 80, cooldown: 8, range: 20, radius: 3, patchTime: 5 },
+    move: { name: 'PILLAR', cost: 25, damage: 0, cooldown: 1.5, range: 3.2, duration: 5, radius: 0.85, pillarHeight: 2.4 },
+  },
+};
+
+/** Element status/combo numbers (plan.md 2.3, 2.4, 2.5). */
+export const ELEMENT_RULES = {
+  BURN_DPS: 8,
+  FREEZE_RESIST: 6,
+  BOSS_FREEZE_SCALE: 0.5,
+  STEAM_DAMAGE: 25,
+  MOLTEN_DPS: 12,
+  MOLTEN_TIME: 4,
+  MUD_SLOW: 0.5,
+  BURN_SPREAD_MUL: 1.5,
+  BURN_SPREAD_RADIUS: 4,
+  SHATTER_MUL: 1.5,
+  ICE_SLIDE_SPEED_MUL: 1,
+  GLIDE_FALL_SPEED: 1.6,
+} as const;
+
+export const COMBOS = {
+  wetWindHeavy: { source: 'wind', slot: 'heavy', result: 'freeze', removes: ['wet'], adds: ['frozen'], duration: 2.5 },
+  burningWind: {
+    source: 'wind',
+    slot: 'any',
+    result: 'burnSpread',
+    burnMul: ELEMENT_RULES.BURN_SPREAD_MUL,
+    spreadRadius: ELEMENT_RULES.BURN_SPREAD_RADIUS,
+  },
+  wetEarth: { source: 'earth', slot: 'any', result: 'mud', adds: ['mud'], duration: 4 },
+  wetFire: { source: 'fire', slot: 'any', result: 'steam', removes: ['wet'], bonus: ELEMENT_RULES.STEAM_DAMAGE },
+  earthPatchFire: { result: 'molten', dps: ELEMENT_RULES.MOLTEN_DPS, duration: ELEMENT_RULES.MOLTEN_TIME },
+  frozenShatter: {
+    sources: ['earth', 'blade'],
+    result: 'shatter',
+    removes: ['frozen'],
+    damageMul: ELEMENT_RULES.SHATTER_MUL,
+  },
+} as const;
+
 export const HDR = {
   cyan: [0.18, 1.9, 2.6] as [number, number, number],
   cyanSoft: [0.1, 0.85, 1.2] as [number, number, number],

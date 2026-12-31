@@ -1,4 +1,4 @@
-import type { WeaponId } from './constants';
+import type { ElementId, PowerSlot, WeaponId } from './constants';
 import type { EnemyKind } from './enemies';
 
 /** Decay time-constant (s) of the rough live-voice estimate used to trim layers under load. */
@@ -554,6 +554,144 @@ export class AudioEngine {
     this.tone('sine', crit ? 190 : 150, 62, 0.13, 0.22, 0, 0.003);
     if (crit) this.chime(1560, 0, 0.09, 0.3);
     else this.pluck(210, 0, 0.1, 0.1, 1.2);
+  }
+
+  /** Parry: bright steel clang with a short ring. */
+  duelParry(): void {
+    if (!this.ctx) return;
+    this.chime(1660, 0, 0.22, 0.6);
+    this.chime(2490, 0.012, 0.18, 0.4);
+    this.noise(0.08, 0.24, 'highpass', 3200, 1.4, 0, 0.002);
+  }
+
+  /** Guard absorbs a hit: dull wooden thud with a low metal ring. */
+  duelGuard(): void {
+    if (!this.ctx) return;
+    this.noise(0.12, 0.26, 'lowpass', 420, 0.9, 0, 0.002);
+    this.tone('triangle', 190, 110, 0.14, 0.16, 0, 0.003);
+  }
+
+  /** Heavy-attack warning: rising low horn so the player knows to dodge. */
+  duelHeavy(): void {
+    if (!this.ctx) return;
+    this.tone('sawtooth', 92, 150, 0.55, 0.16, 0, 0.08);
+    this.tone('sine', 60, 44, 0.5, 0.22, 0, 0.06);
+  }
+
+  /** Area warning: pulsing low drum while the ground mark fills. */
+  duelArea(): void {
+    if (!this.ctx) return;
+    this.tone('sine', 70, 52, 0.35, 0.2, 0, 0.02);
+    this.noise(0.3, 0.08, 'lowpass', 240, 0.8, 0, 0.05);
+  }
+
+  /** Element cast release: airy whoosh with a pitched shimmer. */
+  duelCast(): void {
+    if (!this.ctx) return;
+    this.noise(0.24, 0.2, 'bandpass', 1500, 1.2, 0, 0.01);
+    this.tone('triangle', 420, 820, 0.2, 0.1, 0, 0.01);
+  }
+
+  /** Posture break: hardwood crack. */
+  duelPosture(): void {
+    if (!this.ctx) return;
+    this.noise(0.09, 0.34, 'bandpass', 1300, 1.6, 0, 0.002);
+    this.noise(0.22, 0.22, 'lowpass', 500, 0.8, 0.02);
+    this.tone('triangle', 240, 70, 0.3, 0.22, 0, 0.004);
+  }
+
+  // ------------------------------------------------------------------ elements
+
+  /** Elemental power cast: distinct per element; heavy is lower/longer, move is quick. */
+  elementCast(element: ElementId, slot: PowerSlot): void {
+    if (!this.ctx || this.suspended) return;
+    const busy = this.isBusy();
+    const heavy = slot === 'heavy';
+    const move = slot === 'move';
+    const len = move ? 0.55 : heavy ? 1.6 : 1;
+    const gain = move ? 0.7 : heavy ? 1.35 : 0.9;
+    switch (element) {
+      case 'water':
+        if (move) {
+          // ice slide: bright hiss and quick rising shimmer
+          this.noise(0.16 * len, 0.16 * gain, 'highpass', 2600, 1.2, 0, 0.012);
+          this.tone('sine', 760, 1280, 0.15 * len, 0.08 * gain, 0, 0.008);
+        } else {
+          this.noise(0.18 * len, 0.2 * gain, 'bandpass', heavy ? 700 : 1300, 1.8, 0, 0.008);
+          this.tone('sine', heavy ? 340 : 640, heavy ? 110 : 250, 0.2 * len, 0.16 * gain, 0, 0.004);
+          if (!busy) this.noise(0.12 * len, 0.1 * gain, 'highpass', 3000, 1.0, 0.01, 0.006);
+        }
+        break;
+      case 'wind':
+        if (move) {
+          // glide: quick airy puff
+          this.noise(0.2 * len, 0.16 * gain, 'bandpass', 1800, 0.9, 0, 0.02);
+          this.tone('triangle', 520, 880, 0.16 * len, 0.07 * gain, 0, 0.012);
+        } else {
+          this.noise(0.24 * len, 0.2 * gain, 'bandpass', heavy ? 750 : 2000, 1.1, 0, heavy ? 0.03 : 0.012);
+          this.tone('triangle', heavy ? 260 : 720, heavy ? 85 : 1180, 0.22 * len, 0.1 * gain, 0, 0.012);
+          if (!busy) this.noise(0.14 * len, 0.08 * gain, 'highpass', 3600, 0.8, 0.015, 0.012);
+        }
+        break;
+      case 'fire':
+        if (move) {
+          // jet dash: short roaring burst
+          this.noise(0.24 * len, 0.24 * gain, 'bandpass', 1200, 0.8, 0, 0.01);
+          this.tone('sawtooth', 260, 110, 0.2 * len, 0.14 * gain, 0, 0.008);
+        } else {
+          this.noise(0.18 * len, 0.24 * gain, 'bandpass', heavy ? 620 : 1700, 0.9, 0, 0.006);
+          this.tone('sawtooth', heavy ? 170 : 360, heavy ? 45 : 130, 0.2 * len, 0.18 * gain, 0, 0.005);
+          if (!busy || heavy) {
+            this.noise(0.06, 0.14 * gain, 'highpass', 3600, 1.4, 0.01, 0.002);
+            this.noise(0.05, 0.12 * gain, 'highpass', 4400, 1.6, 0.07, 0.002);
+          }
+          if (heavy) this.taiko(0, 0.26, 52);
+        }
+        break;
+      case 'earth':
+        if (move) {
+          // pillar rise: short ascending rumble
+          this.tone('sine', 72, 145, 0.3 * len, 0.2 * gain, 0, 0.02);
+          this.noise(0.28 * len, 0.16 * gain, 'lowpass', 240, 0.9, 0, 0.02);
+          this.tone('triangle', 180, 320, 0.16 * len, 0.06 * gain, 0.04, 0.02);
+        } else {
+          this.noise(0.2 * len, 0.22 * gain, 'lowpass', heavy ? 180 : 320, 0.9, 0, 0.008);
+          this.tone('sine', heavy ? 105 : 170, heavy ? 34 : 62, 0.22 * len, 0.22 * gain, 0, 0.005);
+          if (heavy) {
+            this.tone('sine', 58, 30, 0.5, 0.18, 0.02, 0.02);
+            if (!busy) this.noise(0.08, 0.14, 'bandpass', 900, 1.5, 0.01, 0.002);
+          } else if (!busy) {
+            this.noise(0.05, 0.12, 'bandpass', 1100, 1.6, 0.01, 0.002);
+          }
+        }
+        break;
+    }
+  }
+
+  /** Short elemental hit/impact tick. */
+  elementImpact(element: ElementId): void {
+    if (!this.ctx || this.suspended) return;
+    const busy = this.isBusy();
+    switch (element) {
+      case 'water':
+        this.noise(0.11, 0.2, 'lowpass', 950, 0.8, 0, 0.003);
+        this.tone('sine', 320, 130, 0.1, 0.14, 0, 0.003);
+        break;
+      case 'wind':
+        this.noise(0.07, 0.2, 'bandpass', 2500, 1.6, 0, 0.002);
+        this.tone('triangle', 640, 280, 0.06, 0.09, 0, 0.002);
+        break;
+      case 'fire':
+        this.noise(0.12, 0.22, 'highpass', 2100, 0.9, 0, 0.002);
+        this.noise(0.1, 0.16, 'lowpass', 480, 0.8, 0, 0.003);
+        if (!busy) this.noise(0.04, 0.08, 'bandpass', 3800, 1.8, 0.04, 0.001);
+        break;
+      case 'earth':
+        this.noise(0.12, 0.22, 'lowpass', 360, 0.9, 0, 0.003);
+        this.tone('triangle', 180, 58, 0.11, 0.16, 0, 0.003);
+        if (!busy) this.noise(0.04, 0.08, 'bandpass', 1200, 1.6, 0.02, 0.001);
+        break;
+    }
   }
 
   /** Short two-note clink when reserve ammo is collected. */

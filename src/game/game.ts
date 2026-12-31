@@ -18,7 +18,10 @@ import {
   COMBO_WINDOW,
   DASH,
   DISTRICTS,
+  ELEMENT_RULES,
+  ELEMENTS,
   effectiveQuality,
+  ENERGY,
   FOV_KEY,
   getWave,
   INVERT_KEY,
@@ -48,16 +51,21 @@ import {
   type AmmoType,
   type BeaconState,
   type DistrictDef,
+  type ElementId,
   type QualityName,
   type QualitySettings,
   type TextureTier,
   type WeaponId,
 } from './constants';
 import { Effects } from './effects';
+import { restoreEnergy, unlockedElements } from './elements';
 import { EnemyManager, type Enemy, type EnemyKind } from './enemies';
 import { PICKUP_HEAL, PICKUP_LIFETIME, Pickups, type PickupKind } from './pickups';
+import { Powers, type PowerCastContext } from './powers';
 import { createGlowTexture } from './textures';
 import { TouchControls, type TouchAction } from './touch';
+import { DuelMode } from './duel/duel-mode';
+import { emptyCommand, type DuelCommand } from './duel/commands';
 import { clamp, damp, formatScore, formatTime, lerp, rand, randBell, yieldToMain } from './utils';
 import { Weapon } from './weapon';
 import { createWorld, type World } from './world';
@@ -205,6 +213,14 @@ function collectEls() {
     btnControls: $('btn-controls'),
     btnFullscreen: $('btn-fullscreen'),
     touchFireLeft: $('touch-fire-left'),
+    elementHud: $('element-hud'),
+    elementName: $('element-name'),
+    elementEnergyFill: $('element-energy-fill'),
+    elementCdLight: $('element-cd-light'),
+    elementCdHeavy: $('element-cd-heavy'),
+    elementCdMove: $('element-cd-move'),
+    touchElementName: $('touch-element-name'),
+    touchMoveName: $('touch-move-name'),
     btnStart: $('btn-start'),
     btnContinue: $('btn-continue'),
     btnResume: $('btn-resume'),
@@ -247,6 +263,10 @@ interface HudCache {
   dash: number;
   buff: string;
   dreadEdge: number;
+  element: string;
+  energy: number;
+  powerCds: string;
+  powerFlash: boolean;
 }
 
 /**
@@ -331,6 +351,15 @@ export class Game {
   // mobile / touch shell
   private shell!: MobileShell;
   private touchControls!: TouchControls;
+
+  // Elemental Duel arena (plan.md milestones 1-3, reached with ?arena=1)
+  private duel: DuelMode | null = null;
+  private duelActive = false;
+  private readonly duelArenaMode =
+    typeof location !== 'undefined' && new URLSearchParams(location.search).get('arena') === '1';
+  private readonly duelBrainDebug =
+    typeof location !== 'undefined' && new URLSearchParams(location.search).get('brain') === '1';
+  private readonly duelInput = { attack: false, guard: false, dodge: false, jump: false, lockOn: false };
   private touchModePref: 'auto' | 'on' | 'off' = 'auto';
   private touchSens = 1;
   private touchAdsSens: number = TOUCH.ADS_SENS_DEFAULT;
@@ -407,6 +436,17 @@ export class Game {
   private dashDirX = 0;
   private dashDirZ = 0;
   private invulnT = 0;
+  private powers!: Powers;
+  private keyPowerHeld = false;
+  private touchPowerHeld = false;
+  private powerHoldT = 0;
+  private powerReleasePending = false;
+  private powerMovePending = false;
+  private powerFlashT = 0;
+  private powerMoveT = 0;
+  private powerMoveVx = 0;
+  private powerMoveVz = 0;
+  private glideT = 0;
   private dashKick = 0;
   private overdriveT = 0;
   private slowT = 0;
@@ -569,6 +609,8 @@ export class Game {
         this.shakeAmt = Math.min(1.2, this.shakeAmt + amount);
       },
     });
+    this.powers = new Powers(this.scene, this.camera, this.enemies, this.effects, this.audio, this.glowTex);
+    this.powers.setVisible(false);
 
     // ---- 5. DOM references, pips, persisted settings, audio prefs
     await stage('INKING THE HUD');
@@ -605,6 +647,10 @@ export class Game {
       dash: -1,
       buff: '',
       dreadEdge: -1,
+      element: '',
+      energy: -1,
+      powerCds: '',
+      powerFlash: false,
     };
 
     await stage('READING THE LEDGER');
@@ -695,6 +741,13 @@ export class Game {
       onAimUp: () => this.onTouchAimUp(),
       onTap: (action) => this.onTouchTap(action),
       onWeapon: (id) => this.switchWeapon(id),
+      onElementCycle: () => this.cyclePowerElement(),
+      onPowerDown: () => this.beginPowerHold('touch'),
+      onPowerUp: () => this.endPowerHold('touch'),
+      onPowerCancel: () => this.cancelPowerHold(),
+      onElementMove: () => {
+        this.powerMovePending = true;
+      },
     });
     this.shell = new MobileShell({
       isTouchMode: () => this.touchMode,
@@ -720,7 +773,8 @@ export class Game {
     this.lastTime = performance.now();
     this.updateMenuCamera(0.016);
     this.shell.refresh();
-    this.maybeShowOnboarding();
+    if (this.duelArenaMode) this.startDuelArena();
+    else this.maybeShowOnboarding();
     const loop = (now: number) => {
       const raw = (now - this.lastTime) / 1000;
       this.lastTime = now;
@@ -1348,8 +1402,9 @@ export class Game {
       }
       if (e.code === 'Escape') {
         if (this.state === 'playing') {
-          if (this.freeMouse || this.touchMode) this.pauseGame();
-          else document.exitPointerLock();
+          if (this.freeMouse || this.touchMode || (this.duelActive && document.pointerLockElement !== this.canvas)) {
+            this.pauseGame();
+          } else document.exitPointerLock();
         }
         return;
       }
@@ -1368,6 +1423,24 @@ export class Game {
         return;
       }
       if (this.state !== 'playing') return;
+      if (this.duelActive) {
+        if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
+        this.keys.add(e.code);
+        if (e.code === 'Tab' && !e.repeat) this.duelInput.lockOn = true;
+        if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyQ') && !e.repeat) {
+          this.duelInput.dodge = true;
+        }
+        if (e.code === 'Space' && !e.repeat) this.duelInput.jump = true;
+        if (e.code === 'KeyR' && !e.repeat) {
+          this.duel?.resetFight();
+          this.showNotice('FIGHT RESET', false, 1.0);
+        }
+        if (e.code === 'KeyM' && !e.repeat) {
+          const muted = this.audio.toggleMute();
+          this.showNotice(muted ? 'AUDIO MUTED' : 'AUDIO ON', true, 1.2);
+        }
+        return;
+      }
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
       this.keys.add(e.code);
       if (e.code === 'Space' && !e.repeat) this.jumpBuffer = 0.13;
@@ -1376,6 +1449,13 @@ export class Game {
       if (e.code === 'Digit2' && !e.repeat) this.switchWeapon('breacher');
       if (e.code === 'Digit3' && !e.repeat) this.switchWeapon('rail');
       if (e.code === 'Digit4' && !e.repeat) this.switchWeapon('wakizashi');
+      if (e.code === 'Digit5' && !e.repeat) this.selectPowerElement('water');
+      if (e.code === 'Digit6' && !e.repeat) this.selectPowerElement('wind');
+      if (e.code === 'Digit7' && !e.repeat) this.selectPowerElement('fire');
+      if (e.code === 'Digit8' && !e.repeat) this.selectPowerElement('earth');
+      if (e.code === 'KeyX' && !e.repeat) this.cyclePowerElement();
+      if (e.code === 'KeyC' && !e.repeat) this.beginPowerHold('key');
+      if (e.code === 'KeyV' && !e.repeat) this.powerMovePending = true;
       if (e.code === 'KeyQ' && !e.repeat) this.tryDash();
       if (e.code === 'KeyE' && !e.repeat) this.tryActivateBeacon();
       if (e.code === 'KeyF' && !e.repeat) this.tryMelee();
@@ -1387,10 +1467,13 @@ export class Game {
     });
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
+      if (e.code === 'KeyC') this.endPowerHold('key');
     });
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.touchControls.reset();
+      this.resetDuelInput();
+      this.cancelPowerHold();
       this.firing = false;
       this.fireBuffer = 0;
       this.aiming = false;
@@ -1408,7 +1491,7 @@ export class Game {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (this.state !== 'playing' || !this.pointerActive() || this.touchMode || Math.abs(e.deltaY) < 1) return;
+        if (this.state !== 'playing' || this.duelActive || !this.pointerActive() || this.touchMode || Math.abs(e.deltaY) < 1) return;
         const idx = WEAPON_ORDER.indexOf(this.activeWeapon);
         const next = WEAPON_ORDER[(idx + (e.deltaY > 0 ? 1 : WEAPON_ORDER.length - 1)) % WEAPON_ORDER.length]!;
         this.switchWeapon(next);
@@ -1420,11 +1503,30 @@ export class Game {
       if (this.state !== 'playing' || !this.pointerActive() || this.touchMode) return;
       const mx = e.movementX || 0;
       const my = e.movementY || 0;
+      if (this.duelActive) {
+        const k = WEAPON.BASE_SENS * this.sens * 1.35;
+        this.duel?.followCam.look(mx * k, my * k);
+        return;
+      }
       this.applyLookDelta(mx, my, 1);
     });
 
     document.addEventListener('mousedown', (e) => {
       if (this.state !== 'playing') return;
+      if (this.duelActive) {
+        if (this.touchMode) return;
+        if (!this.pointerActive() && !this.freeMouse) {
+          this.requestLock();
+          return;
+        }
+        if (e.button === 0) {
+          this.duelInput.attack = true;
+          this.audio.unlock();
+        } else if (e.button === 2) {
+          this.duelInput.guard = true;
+        }
+        return;
+      }
       if (this.touchMode) {
         // Hybrid devices: a real mouse click on the arena returns to mouse controls.
         if (this.touchModePref === 'auto' && e.target === this.canvas) this.setInputMode(false);
@@ -1441,6 +1543,10 @@ export class Game {
     });
     document.addEventListener('mouseup', (e) => {
       if (this.touchMode) return;
+      if (this.duelActive) {
+        if (e.button === 2) this.duelInput.guard = false;
+        return;
+      }
       if (e.button === 0) {
         this.firing = false;
         this.fireBuffer = 0;
@@ -1460,12 +1566,18 @@ export class Game {
       this.shell.enterPlayShell();
       ui(fn)(e);
     };
-    el.btnStart.addEventListener('click', playUi(() => this.startRun(false)));
+    el.btnStart.addEventListener('click', playUi(() => {
+      if (this.duelArenaMode) this.startDuelArena();
+      else this.startRun(false);
+    }));
     el.btnContinue.addEventListener('click', playUi(() => this.startRun(false, true)));
     el.btnEndless.addEventListener('click', playUi(() => this.startRun(true)));
     el.btnResume.addEventListener('click', playUi(() => this.resumeFromUi()));
     el.btnUpgrade.addEventListener('click', ui(() => this.showUpgradeDraft()));
-    el.btnRestartPause.addEventListener('click', playUi(() => this.startRun(this.endless)));
+    el.btnRestartPause.addEventListener('click', playUi(() => {
+      if (this.duelActive) this.startDuelArena();
+      else this.startRun(this.endless);
+    }));
     el.btnQuit.addEventListener('click', ui(() => this.abortToTitle()));
     el.btnAgain.addEventListener('click', playUi(() => this.startRun(this.endless)));
     el.btnEndlessEnd.addEventListener('click', playUi(() => this.startRun(true)));
@@ -1489,10 +1601,129 @@ export class Game {
     });
   }
 
+  // ================================================================== elemental duel arena
+
+  private resetDuelInput(): void {
+    this.duelInput.attack = false;
+    this.duelInput.guard = false;
+    this.duelInput.dodge = false;
+    this.duelInput.jump = false;
+    this.duelInput.lockOn = false;
+  }
+
+  /** Enter the third-person duel test arena (`?arena=1`). */
+  private startDuelArena(): void {
+    this.powers?.reset(['water']);
+    this.powers?.setVisible(false);
+    this.cancelPowerHold();
+    if (!this.duel) {
+      this.duel = new DuelMode({
+        scene: this.scene,
+        camera: this.camera,
+        effects: this.effects,
+        audio: this.audio,
+        brainDebug: this.duelBrainDebug,
+        notice: (text, amber, duration) => this.showNotice(text, amber, duration),
+        banner: (kicker, title, sub, mode) => this.showBanner({ kicker, title, sub, mode: mode ?? '' }, 3.2),
+        onPlayerHurt: (amount) => {
+          this.dmgFlash = clamp(this.dmgFlash + clamp(amount / 40, 0.2, 1), 0, 1);
+          this.stats.damageTaken += amount;
+        },
+        shake: (amount) => {
+          if (this.shakeEnabled) this.shakeAmt = Math.min(1.2, this.shakeAmt + amount);
+        },
+      });
+    }
+    const el = this.el;
+    this.enemies.clear();
+    this.pickups.reset();
+    this.effects.clear();
+    for (const id of WEAPON_ORDER) {
+      this.arsenal[id].group.visible = false;
+      this.arsenal[id].reset();
+    }
+    this.keys.clear();
+    this.touchControls.reset();
+    this.touchControls.setEnabled(false);
+    this.touchControls.setUse(null);
+    this.firing = false;
+    this.aiming = false;
+    this.sprinting = false;
+    this.resetDuelInput();
+    this.duelActive = true;
+    this.endless = false;
+    this.runTime = 0;
+    this.stats = { score: 0, kills: 0, critKills: 0, shots: 0, hits: 0, bestCombo: 1, damageTaken: 0, time: 0 };
+    this.shakeAmt = 0;
+    this.dmgFlash = 0;
+    this.hitStopT = 0;
+    this.dread = 0.2;
+    el.killFeed.replaceChildren();
+    el.waveBanner.classList.remove('show', 'boss', 'clear');
+    el.notice.classList.remove('show');
+    el.bossBar.classList.remove('show');
+    el.pause.classList.add('hidden');
+    el.end.classList.add('hidden');
+    el.menu.classList.add('hidden');
+    el.draft.classList.add('hidden');
+    el.pause.setAttribute('aria-hidden', 'true');
+    el.end.setAttribute('aria-hidden', 'true');
+    el.menu.setAttribute('aria-hidden', 'true');
+    el.draft.setAttribute('aria-hidden', 'true');
+    el.body.dataset.state = 'playing';
+    el.body.dataset.low = 'false';
+    el.body.classList.add('duel-mode');
+    this.camera.fov = 58;
+    this.camera.updateProjectionMatrix();
+    this.state = 'playing';
+    this.duel.resetFight();
+    this.audio.unlock();
+    this.audio.startMusic();
+    this.audio.resume();
+    this.shell.refresh();
+    this.lastTime = performance.now();
+    this.showNotice('CLICK TO LOCK MOUSE · TAB TO LOCK-ON', false, 4.0);
+  }
+
+  private stopDuel(): void {
+    if (!this.duelActive) return;
+    this.duelActive = false;
+    this.duel?.dispose();
+    this.duel = null;
+    this.resetDuelInput();
+    this.shakeAmt = 0;
+    this.dmgFlash = 0;
+    this.el.body.classList.remove('duel-mode');
+    this.el.hud.classList.remove('hidden');
+  }
+
+  private buildDuelCommand(): DuelCommand {
+    const k = this.keys;
+    const moveX = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const moveZ = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    const inp = this.duelInput;
+    const cmd: DuelCommand = {
+      ...emptyCommand(),
+      moveX: clamp(moveX, -1, 1),
+      moveZ: clamp(moveZ, -1, 1),
+      attack: inp.attack,
+      guard: inp.guard,
+      dodge: inp.dodge,
+      jump: inp.jump,
+      lockOn: inp.lockOn,
+    };
+    inp.attack = false;
+    inp.dodge = false;
+    inp.jump = false;
+    inp.lockOn = false;
+    return cmd;
+  }
+
   // ================================================================== state changes
 
   startRun(endless = false, continueCampaign = false): void {
     const el = this.el;
+    this.stopDuel();
     this.endless = endless;
     this.audio.unlock();
     this.audio.startMusic();
@@ -1530,6 +1761,15 @@ export class Game {
         this.saveProgress();
       }
     }
+    const clearedDistricts = endless ? 4 : this.savedProgress.filter((i) => i >= 0 && i < 4).length;
+    this.powers.reset(unlockedElements(clearedDistricts, endless));
+    this.powers.setVisible(true);
+    this.cancelPowerHold();
+    this.powerFlashT = 0;
+    this.powerMoveT = 0;
+    this.powerMoveVx = 0;
+    this.powerMoveVz = 0;
+    this.glideT = 0;
 
     this.upgrades = {
       damage: 1,
@@ -1627,6 +1867,10 @@ export class Game {
       dash: -1,
       buff: '',
       dreadEdge: -1,
+      element: '',
+      energy: -1,
+      powerCds: '',
+      powerFlash: false,
     };
 
     el.killFeed.replaceChildren();
@@ -1667,6 +1911,8 @@ export class Game {
     if (this.state !== 'playing') return;
     this.state = 'paused';
     this.keys.clear();
+    this.cancelPowerHold();
+    this.powers.setVisible(false);
     this.touchControls.setEnabled(false);
     this.touchMoveX = 0;
     this.touchMoveY = 0;
@@ -1693,6 +1939,7 @@ export class Game {
     el.pause.setAttribute('aria-hidden', 'true');
     el.body.dataset.state = 'playing';
     this.touchControls.setEnabled(this.touchMode);
+    if (!this.duelActive) this.powers.setVisible(true);
     this.audio.resume();
     this.updateUpgradeOption();
     this.perfWindow = [];
@@ -1722,6 +1969,9 @@ export class Game {
 
   abortToTitle(): void {
     const el = this.el;
+    this.stopDuel();
+    this.cancelPowerHold();
+    this.powers.setVisible(false);
     this.dread = 0.18;
     this.heartT = 0;
     this.state = 'menu';
@@ -1794,6 +2044,8 @@ export class Game {
     this.state = 'over';
     this.stats.time = this.runTime;
     this.keys.clear();
+    this.cancelPowerHold();
+    this.powers.setVisible(false);
     this.touchControls.setEnabled(false);
     this.touchMoveX = 0;
     this.touchMoveY = 0;
@@ -2218,8 +2470,143 @@ export class Game {
     c.reloading = !w.reloading;
   }
 
+  // ================================================================== elemental powers
+
+  private selectPowerElement(id: ElementId): void {
+    if (this.state !== 'playing' || this.duelActive || !this.powers) return;
+    this.audio.unlock();
+    if (!this.powers.state.unlocked.includes(id)) {
+      this.audio.emptyClick();
+      this.showNotice(`${ELEMENTS[id].name} LOCKED`, false, 1.0);
+      return;
+    }
+    if (this.powers.selectElement(id, this.elapsed)) {
+      this.audio.uiClick();
+    } else if (this.powers.activeElement !== id) {
+      this.audio.emptyClick();
+    }
+  }
+
+  private cyclePowerElement(): void {
+    if (this.state !== 'playing' || this.duelActive || !this.powers) return;
+    this.audio.unlock();
+    const state = this.powers.state;
+    if (state.unlocked.length <= 1) {
+      if (state.unlocked.length === 1) this.audio.uiClick();
+      return;
+    }
+    if (this.powers.cycleElement(this.elapsed)) this.audio.uiClick();
+    else this.audio.emptyClick();
+  }
+
+  private beginPowerHold(source: 'key' | 'touch'): void {
+    if (this.state !== 'playing' || this.duelActive) return;
+    this.audio.unlock();
+    const wasHeld = this.keyPowerHeld || this.touchPowerHeld;
+    if (source === 'key') this.keyPowerHeld = true;
+    else this.touchPowerHeld = true;
+    if (!wasHeld) {
+      this.powerHoldT = 0;
+      this.powerReleasePending = false;
+    }
+  }
+
+  private endPowerHold(source: 'key' | 'touch'): void {
+    if (source === 'key') this.keyPowerHeld = false;
+    else this.touchPowerHeld = false;
+    if (this.keyPowerHeld || this.touchPowerHeld) return;
+    if (this.state === 'playing' && !this.duelActive) {
+      this.powerReleasePending = true;
+    } else {
+      this.powerHoldT = 0;
+      this.powerReleasePending = false;
+    }
+  }
+
+  private cancelPowerHold(): void {
+    this.keyPowerHeld = false;
+    this.touchPowerHeld = false;
+    this.powerHoldT = 0;
+    this.powerReleasePending = false;
+    this.powerMovePending = false;
+  }
+
+  private handlePowerFrame(gdt: number): void {
+    if (this.powerMovePending) {
+      this.powerMovePending = false;
+      this.castPowerSlot('move');
+    }
+    if (this.powerReleasePending) {
+      this.powerReleasePending = false;
+      const heavy = this.powerHoldT >= ENERGY.HOLD_HEAVY;
+      this.powerHoldT = 0;
+      this.castPowerSlot(heavy ? 'heavy' : 'light');
+    } else if (this.keyPowerHeld || this.touchPowerHeld) {
+      this.powerHoldT += gdt;
+    }
+  }
+
+  private buildPowerCastContext(): PowerCastContext {
+    const p = this.player;
+    const over = this.overdriveT > 0;
+    return {
+      now: this.elapsed,
+      camera: this.camera,
+      playerPos: p.pos,
+      yaw: p.yaw,
+      pitch: p.pitch,
+      onGround: p.onGround,
+      damageMul: (over ? OVERDRIVE.DAMAGE_MUL : 1) * this.upgrades.damage,
+      cooldownMul: (over ? OVERDRIVE.RATE_MUL : 1) * this.upgrades.fireRate,
+      onHeal: (amount) => {
+        this.player.hp = Math.min(this.maxHp, this.player.hp + amount);
+        this.showNotice(`+${amount} LIFE`, true, 1.2);
+      },
+      onSlide: (dirX, dirZ, speed, duration) => this.startPowerMove('slide', dirX, dirZ, speed, duration),
+      onJetDash: (dirX, dirZ, speed, duration) => this.startPowerMove('dash', dirX, dirZ, speed, duration),
+      onJump: (lift, duration) => this.startPowerGlide(lift, duration),
+    };
+  }
+
+  private castPowerSlot(slot: 'light' | 'heavy' | 'move'): void {
+    if (this.state !== 'playing' || this.duelActive || !this.powers) return;
+    const ctx = this.buildPowerCastContext();
+    if (slot === 'light') this.powers.pressLight(ctx);
+    else if (slot === 'heavy') this.powers.pressHeavy(ctx);
+    else this.powers.pressMove(ctx);
+  }
+
+  private startPowerMove(kind: 'slide' | 'dash', dirX: number, dirZ: number, speed: number, duration: number): void {
+    this.powerMoveT = duration;
+    this.powerMoveVx = dirX * speed;
+    this.powerMoveVz = dirZ * speed;
+    this.dashKick = Math.max(this.dashKick, kind === 'dash' ? 0.55 : 0.25);
+  }
+
+  private startPowerGlide(lift: number, duration: number): void {
+    const p = this.player;
+    p.vel.y = Math.max(p.vel.y, lift);
+    p.onGround = false;
+    p.pos.y = Math.max(p.pos.y, 0.01);
+    this.glideT = Math.max(this.glideT, duration);
+    this.audio.jump();
+  }
+
+  /** Refresh unlock list after a campaign district clears. */
+  private refreshPowerUnlocks(): void {
+    if (!this.powers) return;
+    const before = new Set(this.powers.state.unlocked);
+    const cleared = this.savedProgress.filter((i) => i >= 0 && i < 4).length;
+    const next = unlockedElements(cleared, this.endless);
+    this.powers.setUnlocked(next);
+    for (const id of next) {
+      if (!before.has(id)) this.showNotice(`${ELEMENTS[id].name} UNLOCKED`, true, 1.8);
+    }
+  }
+
   private tryDash(): void {
     if (this.state !== 'playing' || this.dashCd > 0) return;
+    this.powerMoveT = 0;
     const p = this.player;
     const { forward, strafe } = this.moveInput();
     const sin = Math.sin(p.yaw);
@@ -2349,6 +2736,7 @@ export class Game {
       this.shakeAmt = Math.min(1, this.shakeAmt + (res.hits > 0 ? 0.1 : 0.035));
     }
     if (res.hits > 0) {
+      restoreEnergy(this.powers.state, ENERGY.BLADE_RESTORE * res.hits);
       this.enemies.hearNoise(p.pos.x, p.pos.z, 12);
       this.audio.bladeHit(res.crits > 0);
       this.showHitmarker(res.crits > 0, res.kills > 0);
@@ -2503,6 +2891,10 @@ export class Game {
       this.dashT -= dt;
       p.vel.x = this.dashDirX * DASH.SPEED;
       p.vel.z = this.dashDirZ * DASH.SPEED;
+    } else if (this.powerMoveT > 0) {
+      this.powerMoveT = Math.max(0, this.powerMoveT - dt);
+      p.vel.x = this.powerMoveVx;
+      p.vel.z = this.powerMoveVz;
     } else {
       const accel = p.onGround ? 14 : 3.4;
       p.vel.x = damp(p.vel.x, wx * maxSpeed, accel, dt);
@@ -2521,18 +2913,25 @@ export class Game {
     // vertical
     if (!p.onGround) {
       p.vel.y -= PLAYER.GRAVITY * dt;
+      if (this.glideT > 0) {
+        this.glideT = Math.max(0, this.glideT - dt);
+        p.vel.y = Math.max(p.vel.y, -ELEMENT_RULES.GLIDE_FALL_SPEED);
+      }
       p.pos.y += p.vel.y * dt;
       if (p.pos.y <= 0) {
         const impact = -p.vel.y;
         p.pos.y = 0;
         p.vel.y = 0;
         p.onGround = true;
+        this.glideT = 0;
         if (impact > 3.5) {
           this.audio.land();
           this.landDip = clamp(impact * 0.014, 0, 0.2);
           if (impact > 9) this.shakeAmt = Math.min(1, this.shakeAmt + 0.18);
         }
       }
+    } else {
+      this.glideT = 0;
     }
 
     // horizontal + building / boundary collision
@@ -2750,6 +3149,7 @@ export class Game {
       if (!this.savedProgress.includes(district)) this.savedProgress.push(district);
       this.savedProgress.sort((a, b) => a - b);
       this.saveProgress();
+      this.refreshPowerUnlocks();
     } else if (last) {
       this.savedProgress = [];
       this.saveProgress();
@@ -3226,6 +3626,50 @@ export class Game {
       }
     }
 
+    // elemental power HUD: active element, energy bar, slot cooldowns
+    const pstate = this.powers.state;
+    const activeId = pstate.active ?? 'water';
+    const spec = ELEMENTS[activeId];
+    const elementKey = `${activeId}|${spec.name}`;
+    if (elementKey !== c.element) {
+      c.element = elementKey;
+      const hex = `#${spec.color.toString(16).padStart(6, '0')}`;
+      el.elementHud.style.setProperty('--element-color', hex);
+      el.elementName.textContent = spec.name;
+      el.touchElementName.textContent = spec.name;
+      el.touchMoveName.textContent = spec.move.name;
+    }
+    const energyPct = Math.round(clamp(pstate.energy / ENERGY.MAX, 0, 1) * 100);
+    if (energyPct !== c.energy) {
+      c.energy = energyPct;
+      el.elementEnergyFill.style.width = `${energyPct}%`;
+      el.elementHud.classList.toggle('low', energyPct <= 20);
+    }
+    const cdRead = (slot: 'light' | 'heavy' | 'move'): { remain: number; text: string } => {
+      const remain = this.powers.getCooldown(activeId, slot, this.elapsed);
+      return { remain, text: remain > 0 ? `${remain.toFixed(1)}s` : 'READY' };
+    };
+    const cdLight = cdRead('light');
+    const cdHeavy = cdRead('heavy');
+    const cdMove = cdRead('move');
+    const cdKey = `${cdLight.text}|${cdHeavy.text}|${cdMove.text}`;
+    if (cdKey !== c.powerCds) {
+      c.powerCds = cdKey;
+      el.elementCdLight.textContent = cdLight.text;
+      el.elementCdHeavy.textContent = cdHeavy.text;
+      el.elementCdMove.textContent = cdMove.text;
+      el.elementCdLight.classList.toggle('cooling', cdLight.remain > 0);
+      el.elementCdHeavy.classList.toggle('cooling', cdHeavy.remain > 0);
+      el.elementCdMove.classList.toggle('cooling', cdMove.remain > 0);
+    }
+    if (this.powers.consumeEnergyFlash()) this.powerFlashT = 0.35;
+    this.powerFlashT = Math.max(0, this.powerFlashT - dt);
+    const flashing = this.powerFlashT > 0;
+    if (flashing !== c.powerFlash) {
+      c.powerFlash = flashing;
+      el.elementHud.classList.toggle('flash', flashing);
+    }
+
     // damage vignette
     const dmgK = Math.round(clamp(this.dmgFlash, 0, 1) * 50) / 50;
     if (dmgK !== c.dmg) {
@@ -3536,6 +3980,33 @@ export class Game {
       }
       case 'playing': {
         this.runTime += dt;
+        if (this.duelActive && this.duel) {
+          this.duel.update(dt, this.buildDuelCommand());
+          this.effects.update(dt);
+          this.world.update(dt, this.elapsed, this.duel.playerPos(), 0);
+          this.dmgFlash = Math.max(0, this.dmgFlash - dt * 2.3);
+          this.el.damageVignette.style.opacity = String(clamp(this.dmgFlash, 0, 1) * 0.9);
+          this.shakeAmt = Math.max(0, this.shakeAmt - dt * 2.6);
+          if (this.shakeAmt > 0 && this.shakeEnabled) {
+            const sh = this.shakeAmt;
+            const t = this.elapsed;
+            this.camera.position.x += Math.sin(t * 67.3) * 0.05 * sh;
+            this.camera.position.y += Math.sin(t * 41.7) * 0.04 * sh;
+            this.camera.rotation.z += Math.sin(t * 59.7) * 0.012 * sh;
+            this.camera.updateMatrixWorld();
+          }
+          this.updatePerf(rawDt);
+          // Banner / notice timers (the FPS HUD path runs its own).
+          if (this.bannerT > 0) {
+            this.bannerT -= dt;
+            if (this.bannerT <= 0) this.el.waveBanner.classList.remove('show');
+          }
+          if (this.noticeT > 0) {
+            this.noticeT -= dt;
+            if (this.noticeT <= 0) this.el.notice.classList.remove('show');
+          }
+          break;
+        }
         const slowed = this.slowT > 0;
         if (slowed) this.slowT = Math.max(0, this.slowT - dt);
         let gdt = slowed ? dt * 0.35 : dt;
@@ -3546,6 +4017,7 @@ export class Game {
         this.fireBuffer = Math.max(0, this.fireBuffer - dt);
         this.updatePlayer(gdt);
         this.updateCamera(dt);
+        this.handlePowerFrame(gdt);
 
         const w = this.weapon;
         const def = w.def;
@@ -3586,6 +4058,7 @@ export class Game {
         }
 
         this.enemies.update(gdt, this.elapsed, this.player.pos, this.player.vel);
+        this.powers.update(gdt, this.camera, this.player.pos);
         this.pickups.update(gdt, this.elapsed, this.player.pos, (kind) => this.onPickup(kind), this.upgrades.magnet, (kind) => this.canCollectPickup(kind));
         this.updateSupplyPillar(gdt);
         this.updateWaves(gdt);
@@ -3703,6 +4176,16 @@ export class Game {
 
   debugSetHp(hp: number): void {
     this.player.hp = clamp(hp, 1, this.maxHp);
+  }
+
+  /** Select an element for testing; unlocks it if the current run has not yet. */
+  debugElement(id: ElementId): void {
+    if (!this.powers) return;
+    const unlocked = [...new Set([...this.powers.state.unlocked, id])];
+    this.powers.setUnlocked(unlocked);
+    this.powers.state.switchReadyAt = 0;
+    this.powers.selectElement(id, this.elapsed);
+    this.powers.state.energy = ENERGY.MAX;
   }
 
   debugSetAmmo(type: AmmoType, n: number): void {

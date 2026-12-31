@@ -16,6 +16,13 @@ export interface TouchHandlers {
   onAimUp(): void;
   onTap(action: TouchAction): void;
   onWeapon(id: WeaponId): void;
+  onElementCycle(): void;
+  onPowerDown(): void;
+  /** Real release (tap or hold end). */
+  onPowerUp(): void;
+  /** Pointercancel/lostcapture/disable/reset/blur while held: no cast. */
+  onPowerCancel(): void;
+  onElementMove(): void;
 }
 
 const isTouchPointer = (e: PointerEvent): boolean => e.pointerType === 'touch' || e.pointerType === 'pen';
@@ -33,9 +40,10 @@ function capture(el: Element | null, pointerId: number): void {
 
 interface TapRecord {
   btn: HTMLElement;
-  action: TouchAction;
+  action: TouchAction | null;
   requireShow: boolean;
   pointerId: number | null;
+  onPress: (() => void) | null;
 }
 
 interface WeaponSlot {
@@ -60,6 +68,9 @@ export class TouchControls {
   private readonly useBtn: HTMLElement | null;
   private readonly fireLeft: HTMLElement | null;
   private readonly fireRight: HTMLElement | null;
+  private readonly elementBtn: HTMLElement | null;
+  private readonly powerBtn: HTMLElement | null;
+  private readonly moveBtn: HTMLElement | null;
   private readonly taps: TapRecord[] = [];
   private readonly weaponSlots = new Map<WeaponId, WeaponSlot>();
   private readonly firePointers = new Map<number, HTMLElement>();
@@ -74,6 +85,7 @@ export class TouchControls {
   private stickRadius = 0;
   private aimPointerId: number | null = null;
   private aimLatched = false;
+  private powerPointerId: number | null = null;
   private melee = false;
 
   // Latched visuals and DOM write caches.
@@ -100,12 +112,16 @@ export class TouchControls {
     this.useBtn = byId('touch-use');
     this.fireLeft = byId('touch-fire-left');
     this.fireRight = byId('touch-fire-right');
+    this.elementBtn = byId('touch-element');
+    this.powerBtn = byId('touch-power');
+    this.moveBtn = byId('touch-move');
 
     this.bindLook();
     this.bindStick();
     this.bindFire();
     this.bindAim();
     this.bindTaps();
+    this.bindPower();
     this.bindWeapons();
     this.bindWindow();
   }
@@ -136,11 +152,18 @@ export class TouchControls {
     this.aimLatched = false;
     this.refreshAimClass();
 
+    const hadPower = this.powerPointerId !== null;
+    if (hadPower) {
+      this.powerPointerId = null;
+      this.powerBtn?.classList.remove('active');
+    }
+
     this.setSprintActive(false);
 
     this.handlers.onMove(0, 0);
     if (hadAim) this.handlers.onAimUp();
     if (hadFire) this.handlers.onFireRelease(0);
+    if (hadPower) this.handlers.onPowerCancel();
   }
 
   setAimActive(active: boolean): void {
@@ -338,9 +361,14 @@ export class TouchControls {
   }
 
   private bindTaps(): void {
-    const add = (btn: HTMLElement | null, action: TouchAction, requireShow: boolean): void => {
+    const add = (
+      btn: HTMLElement | null,
+      action: TouchAction | null,
+      requireShow: boolean,
+      onPress: (() => void) | null = null,
+    ): void => {
       if (!btn) return;
-      const tap: TapRecord = { btn, action, requireShow, pointerId: null };
+      const tap: TapRecord = { btn, action, requireShow, pointerId: null, onPress };
       this.taps.push(tap);
       btn.addEventListener(
         'pointerdown',
@@ -355,7 +383,8 @@ export class TouchControls {
           capture(btn, e.pointerId);
           tap.pointerId = e.pointerId;
           btn.classList.add('active');
-          this.handlers.onTap(action);
+          if (action) this.handlers.onTap(action);
+          else tap.onPress?.();
         },
         { passive: false },
       );
@@ -368,6 +397,29 @@ export class TouchControls {
     add(this.useBtn, 'use', true);
     add(byId('touch-pause'), 'pause', false);
     add(byId('upgrade-chip'), 'upgrade', true);
+    add(this.elementBtn, null, false, () => this.handlers.onElementCycle());
+    add(this.moveBtn, null, false, () => this.handlers.onElementMove());
+  }
+
+  private bindPower(): void {
+    const btn = this.powerBtn;
+    if (!btn) return;
+    btn.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!isTouchPointer(e)) return;
+        this.handlers.onTouchActivity();
+        if (!this.enabled) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.powerPointerId !== null) return;
+        capture(btn, e.pointerId);
+        this.powerPointerId = e.pointerId;
+        btn.classList.add('active');
+        this.handlers.onPowerDown();
+      },
+      { passive: false },
+    );
   }
 
   private bindWeapons(): void {
@@ -415,10 +467,11 @@ export class TouchControls {
       },
       { passive: false },
     );
-    const end = (e: PointerEvent): void => this.releasePointer(e.pointerId);
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
-    window.addEventListener('lostpointercapture', end);
+    const up = (e: PointerEvent): void => this.releasePointer(e.pointerId, false);
+    const cancel = (e: PointerEvent): void => this.releasePointer(e.pointerId, true);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('lostpointercapture', cancel);
     window.addEventListener('blur', () => this.reset());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.reset();
@@ -470,7 +523,7 @@ export class TouchControls {
     if (emit) this.handlers.onMove(0, 0);
   }
 
-  private releasePointer(id: number): void {
+  private releasePointer(id: number, cancelled: boolean): void {
     if (this.lookId === id) this.lookId = null;
     if (this.stickId === id) this.endStick(true);
     if (this.firePointers.has(id)) {
@@ -488,6 +541,12 @@ export class TouchControls {
       this.aimPointerId = null;
       this.refreshAimClass();
       this.handlers.onAimUp();
+    }
+    if (this.powerPointerId === id) {
+      this.powerPointerId = null;
+      this.powerBtn?.classList.remove('active');
+      if (cancelled) this.handlers.onPowerCancel();
+      else this.handlers.onPowerUp();
     }
   }
 }

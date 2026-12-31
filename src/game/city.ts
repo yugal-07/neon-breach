@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DISTRICTS, WORLD } from './constants';
 import { LANDMARK_OBSTACLES, HILLS } from './landmarks';
-import { terrainHeight } from './terrain';
+import { terrainHeight, walkHeight } from './terrain';
 import { clamp, makeRng, TAU } from './utils';
 
 export type BuildingStyle = 'tower' | 'office' | 'apartment' | 'industrial' | 'shop' | 'deco' | 'civic' | 'loft';
@@ -441,7 +441,34 @@ export function isInsideVillageField(x: number, z: number, margin = 0): boolean 
 
 /** Solid street furniture + village props: lamp poles, gate pillars, landmarks, pines/fences. */
 export const STATIC_OBSTACLES: CityObstacle[] = [...baseObstacles, ...villageLayout.extra];
-export const CITY_OBSTACLES: CityObstacle[] = STATIC_OBSTACLES;
+export const CITY_OBSTACLES: CityObstacle[] = [...STATIC_OBSTACLES];
+
+interface DynamicObstacle extends CityObstacle {
+  height: number;
+}
+
+const dynamicObstacles = new Map<number, DynamicObstacle>();
+let nextDynamicObstacleId = 1;
+let flowWalkable: Uint8Array | null = null;
+
+/** Runtime obstacle (Earth pillar): blocks collision/pathing/LOS/raycasts and rebuilds the flow field. */
+export function addDynamicObstacle(x: number, z: number, radius: number, height: number): number {
+  const id = nextDynamicObstacleId++;
+  const obstacle: DynamicObstacle = { x, z, r: Math.max(0, radius), height: Math.max(0, height) };
+  dynamicObstacles.set(id, obstacle);
+  CITY_OBSTACLES.push(obstacle);
+  flowWalkable = null;
+  return id;
+}
+
+export function removeDynamicObstacle(id: number): void {
+  const obstacle = dynamicObstacles.get(id);
+  if (!obstacle) return;
+  dynamicObstacles.delete(id);
+  const idx = CITY_OBSTACLES.indexOf(obstacle);
+  if (idx >= 0) CITY_OBSTACLES.splice(idx, 1);
+  flowWalkable = null;
+}
 
 /** True if a circle centered at (x,z) does not overlap any building, obstacle or leave the city. */
 export function isFree(x: number, z: number, radius: number): boolean {
@@ -546,7 +573,30 @@ export function pointBlocked(x: number, y: number, z: number): boolean {
     const gy = terrainHeight(b.x, b.z);
     if (y <= gy + b.h + 0.8 && x > b.x - b.w / 2 && x < b.x + b.w / 2 && z > b.z - b.d / 2 && z < b.z + b.d / 2) return true;
   }
+  for (const o of dynamicObstacles.values()) {
+    const dx = x - o.x;
+    const dz = z - o.z;
+    if (dx * dx + dz * dz <= o.r * o.r && y <= walkHeight(o.x, o.z) + o.height) return true;
+  }
   return false;
+}
+
+/** Parameter t in [0,1] of the first hit between segment A->B and a circle, or -1 if none. */
+function segmentCircleT(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, r: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const fx = ax - cx;
+  const fz = az - cz;
+  const a = dx * dx + dz * dz;
+  if (a < 1e-10) return fx * fx + fz * fz <= r * r ? 0 : -1;
+  const b = 2 * (fx * dx + fz * dz);
+  const c = fx * fx + fz * fz - r * r;
+  if (c <= 0) return 0;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return -1;
+  const t = (-b - Math.sqrt(disc)) / (2 * a);
+  if (t < 0 || t > 1) return -1;
+  return t;
 }
 
 /** 2D line of sight / obstacle check between two ground points. */
@@ -589,6 +639,9 @@ export function segmentBlocked(ax: number, az: number, bx: number, bz: number, m
       if (tmin > tmax) continue;
     }
     return true;
+  }
+  for (const o of dynamicObstacles.values()) {
+    if (segmentCircleT(ax, az, bx, bz, o.x, o.z, o.r + margin) >= 0) return true;
   }
   return false;
 }
@@ -666,6 +719,48 @@ function rayBox(
   return tmin > 0.001 ? tmin : 0.001;
 }
 
+/** Nearest positive hit distance of a ray against a finite vertical cylinder, or -1. */
+function rayCylinder(
+  origin: THREE.Vector3,
+  dir: THREE.Vector3,
+  cx: number,
+  cz: number,
+  r: number,
+  minY: number,
+  maxY: number,
+): number {
+  let best = -1;
+  const ox = origin.x - cx;
+  const oz = origin.z - cz;
+  const a = dir.x * dir.x + dir.z * dir.z;
+  const c = ox * ox + oz * oz - r * r;
+  if (c <= 0 && origin.y >= minY && origin.y <= maxY) return 0.001;
+  if (a > 1e-10) {
+    const b = 2 * (ox * dir.x + oz * dir.z);
+    const disc = b * b - 4 * a * c;
+    if (disc >= 0) {
+      const sq = Math.sqrt(disc);
+      for (let k = 0; k < 2; k++) {
+        const t = k === 0 ? (-b - sq) / (2 * a) : (-b + sq) / (2 * a);
+        if (t <= 0.001 || (best >= 0 && t >= best)) continue;
+        const y = origin.y + dir.y * t;
+        if (y >= minY && y <= maxY) best = t;
+      }
+    }
+  }
+  if (Math.abs(dir.y) > 1e-8) {
+    for (let cap = 0; cap < 2; cap++) {
+      const y = cap === 0 ? minY : maxY;
+      const t = (y - origin.y) / dir.y;
+      if (t <= 0.001 || (best >= 0 && t >= best)) continue;
+      const px = origin.x + dir.x * t - cx;
+      const pz = origin.z + dir.z * t - cz;
+      if (px * px + pz * pz <= r * r) best = t;
+    }
+  }
+  return best;
+}
+
 /** Hitscan ray against the terrain and all buildings. */
 export function raycastCity(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): CityRayHit | null {
   let bestT = maxDist;
@@ -705,6 +800,14 @@ export function raycastCity(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: 
       kind = 'building';
     }
   }
+  for (const o of dynamicObstacles.values()) {
+    const gy = walkHeight(o.x, o.z);
+    const t = rayCylinder(origin, dir, o.x, o.z, o.r, gy, gy + o.height);
+    if (t > 0 && t < bestT) {
+      bestT = t;
+      kind = 'building';
+    }
+  }
   if (!kind) return null;
   return { t: bestT, kind, x: origin.x + dir.x * bestT, y: origin.y + dir.y * bestT, z: origin.z + dir.z * bestT };
 }
@@ -720,7 +823,9 @@ export function segmentSteer(ax: number, az: number, bx: number, bz: number): { 
   const dirX = dx / len;
   const dirZ = dz / len;
   let bestT = Infinity;
-  let hit: CityBuilding | null = null;
+  let hitX = 0;
+  let hitZ = 0;
+  let hit = false;
   for (const b of BUILDINGS) {
     const minX = b.x - b.w / 2 - 0.35;
     const maxX = b.x + b.w / 2 + 0.35;
@@ -758,11 +863,22 @@ export function segmentSteer(ax: number, az: number, bx: number, bz: number): { 
     }
     if (tmin < bestT) {
       bestT = tmin;
-      hit = b;
+      hitX = b.x;
+      hitZ = b.z;
+      hit = true;
+    }
+  }
+  for (const o of dynamicObstacles.values()) {
+    const t = segmentCircleT(ax, az, bx, bz, o.x, o.z, o.r + 0.35);
+    if (t >= 0 && t < bestT) {
+      bestT = t;
+      hitX = o.x;
+      hitZ = o.z;
+      hit = true;
     }
   }
   if (!hit) return { blocked: false, nx: dirX, nz: dirZ };
-  const cross = dx * (hit.z - az) - dz * (hit.x - ax);
+  const cross = dx * (hitZ - az) - dz * (hitX - ax);
   const side = cross > 0 ? -1 : 1;
   let sx = -dirZ * side * 0.9 + dirX * 0.1;
   let sz = dirX * side * 0.9 + dirZ * 0.1;
@@ -776,7 +892,6 @@ export function segmentSteer(ax: number, az: number, bx: number, bz: number): { 
 
 const FLOW_CELL = 4;
 const FLOW_GRID = Math.ceil((WORLD.HALF * 2) / FLOW_CELL);
-let flowWalkable: Uint8Array | null = null;
 const flowDist = new Int16Array(FLOW_GRID * FLOW_GRID);
 const flowQueue = new Int32Array(FLOW_GRID * FLOW_GRID);
 

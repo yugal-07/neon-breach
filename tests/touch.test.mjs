@@ -27,6 +27,9 @@ function createHarness() {
     'touch-shove',
     'touch-pause',
     'upgrade-chip',
+    'touch-element',
+    'touch-power',
+    'touch-move',
   ]) {
     els[id] = doc.createElement('div', { id });
   }
@@ -56,6 +59,11 @@ function createHarness() {
     aimUp: 0,
     taps: [],
     weapons: [],
+    elementCycles: 0,
+    powerDown: 0,
+    powerUp: 0,
+    powerCancel: 0,
+    elementMoves: 0,
   };
   let onActivity = () => {
     log.activity++;
@@ -78,6 +86,21 @@ function createHarness() {
     },
     onTap: (action) => log.taps.push(action),
     onWeapon: (id) => log.weapons.push(id),
+    onElementCycle: () => {
+      log.elementCycles++;
+    },
+    onPowerDown: () => {
+      log.powerDown++;
+    },
+    onPowerUp: () => {
+      log.powerUp++;
+    },
+    onPowerCancel: () => {
+      log.powerCancel++;
+    },
+    onElementMove: () => {
+      log.elementMoves++;
+    },
   };
 
   const controls = new TouchControls(canvas, handlers);
@@ -368,4 +391,120 @@ test('onTouchActivity fires while disabled; re-enabling synchronously promotes t
   h.up(33);
   assert.ok(!els['touch-fire-left'].classList.contains('active'));
   assert.equal(log.fireReleases.at(-1), 0);
+});
+
+test('element cycle and element move buttons tap once and clear active on release', () => {
+  const h = createHarness();
+  const { controls, els, log } = h;
+  controls.setEnabled(true);
+
+  h.down(els['touch-element'], 40);
+  assert.equal(log.elementCycles, 1);
+  assert.ok(els['touch-element'].classList.contains('active'));
+  h.up(40);
+  assert.ok(!els['touch-element'].classList.contains('active'));
+
+  h.down(els['touch-move'], 41);
+  assert.equal(log.elementMoves, 1);
+  assert.ok(els['touch-move'].classList.contains('active'));
+  h.up(41);
+  assert.ok(!els['touch-move'].classList.contains('active'));
+
+  // Disabled: no callbacks, but activity still fires.
+  controls.setEnabled(false);
+  const beforeActivity = log.activity;
+  h.down(els['touch-element'], 42);
+  h.down(els['touch-move'], 43);
+  assert.equal(log.activity, beforeActivity + 2);
+  assert.equal(log.elementCycles, 1);
+  assert.equal(log.elementMoves, 1);
+  h.up(42);
+  h.up(43);
+});
+
+test('power button: down/up, cancel, reset, disable and missing double-fire', () => {
+  const h = createHarness();
+  const { controls, win, els, log } = h;
+  controls.setEnabled(true);
+
+  h.down(els['touch-power'], 50);
+  assert.equal(log.powerDown, 1);
+  assert.equal(log.powerUp, 0);
+  assert.ok(els['touch-power'].classList.contains('active'));
+  h.up(50);
+  assert.equal(log.powerUp, 1);
+  assert.equal(log.powerCancel, 0);
+  assert.ok(!els['touch-power'].classList.contains('active'));
+
+  // A late lostpointercapture after pointerup must not fire up or cancel again.
+  win.dispatchEvent(pointerEvent('lostpointercapture', { pointerId: 50 }));
+  assert.equal(log.powerUp, 1);
+  assert.equal(log.powerCancel, 0);
+
+  // pointercancel while held cancels instead of casting.
+  h.down(els['touch-power'], 51);
+  assert.equal(log.powerDown, 2);
+  win.dispatchEvent(pointerEvent('pointercancel', { pointerId: 51 }));
+  assert.equal(log.powerUp, 1);
+  assert.equal(log.powerCancel, 1);
+  assert.ok(!els['touch-power'].classList.contains('active'));
+
+  // reset() while held cancels.
+  h.down(els['touch-power'], 52);
+  controls.reset();
+  assert.equal(log.powerUp, 1);
+  assert.equal(log.powerCancel, 2);
+  assert.ok(!els['touch-power'].classList.contains('active'));
+
+  // Disabling while held cancels.
+  h.down(els['touch-power'], 53);
+  controls.setEnabled(false);
+  assert.equal(log.powerUp, 1);
+  assert.equal(log.powerCancel, 3);
+  h.up(53);
+  assert.equal(log.powerUp, 1);
+  assert.equal(log.powerCancel, 3);
+
+  // Disabled presses do not start a hold.
+  h.down(els['touch-power'], 54);
+  assert.equal(log.powerDown, 4);
+  h.up(54);
+  assert.equal(log.powerUp, 1);
+});
+
+test('power hold coexists with look, stick, fire and element pointers', () => {
+  const h = createHarness();
+  const { controls, els, canvas, log } = h;
+  controls.setEnabled(true);
+
+  h.down(els['touch-power'], 60);
+  h.down(els['touch-fire-right'], 61);
+  h.down(els['touch-stick-zone'], 62, 100, 300);
+  h.down(canvas, 63, 300, 200);
+  h.down(els['touch-element'], 64);
+
+  assert.equal(log.powerDown, 1);
+  assert.equal(log.firePress, 1);
+  assert.equal(log.elementCycles, 1);
+
+  h.move(62, 100, 260);
+  assert.ok(h.log.moves.at(-1)[1] > 0.5);
+  h.move(63, 320, 210);
+  assert.deepEqual(log.looks.at(-1), [20, 10]);
+
+  h.up(61);
+  assert.equal(log.fireReleases.at(-1), 0);
+  h.up(64);
+  assert.ok(!els['touch-element'].classList.contains('active'));
+  assert.ok(els['touch-power'].classList.contains('active'));
+  assert.equal(log.powerUp, 0);
+
+  h.up(60);
+  assert.equal(log.powerUp, 1);
+  assert.equal(log.powerCancel, 0);
+  assert.ok(!els['touch-power'].classList.contains('active'));
+
+  h.up(62);
+  h.up(63);
+  assert.deepEqual(log.moves.at(-1), [0, 0]);
 });

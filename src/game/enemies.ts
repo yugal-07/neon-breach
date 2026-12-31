@@ -4,6 +4,21 @@ import type { AudioEngine } from './audio';
 import { pointBlocked, resolveCircle, sampleFlow, segmentBlocked, segmentSteer, spawnPointAround, updateFlowField } from './city';
 import { addInkOutline, createCelBatchMaterial, createCelMaterial, createOutlineMaterial, createWashMaterial } from './cel';
 import { ARENA, WAKIZASHI, WORLD, type QualitySettings } from './constants';
+import {
+  applyHit,
+  COMBOS,
+  createStatuses,
+  ELEMENT_RULES,
+  ELEMENTS,
+  isFrozen,
+  isStaggered,
+  statusMoveFactor,
+  tick,
+  type ElementId,
+  type PowerSlot,
+  type StatusId,
+  type Statuses,
+} from './elements';
 import { walkHeight } from './terrain';
 import type { Effects } from './effects';
 import { applyHorrorDetails as applyHorrorPass } from './horror';
@@ -11,7 +26,18 @@ import { createBloodTexture, createYokaiTextures } from './textures';
 import { clamp, damp, easeOutCubic, rand, randBell, raySphere, TAU } from './utils';
 
 export type EnemyKind = 'shambler' | 'crawler' | 'spitter' | 'bloater' | 'screamer' | 'brute';
-export type DamageSource = 'gun' | 'blade' | 'shove';
+export type DamageSource = 'gun' | 'blade' | 'shove' | ElementId;
+
+export interface ElementHitOutcome {
+  hit: boolean;
+  damage: number;
+  killed: boolean;
+  damageMul: number;
+  bonus: number;
+  added: StatusId[];
+  removed: StatusId[];
+  spread: boolean;
+}
 
 /** Per-enemy animated horror props (boundary groups; merged rigid bits stay in shared batches). */
 interface HorrorRig {
@@ -152,6 +178,9 @@ export interface Enemy {
   dmgMul: number;
   enraged: boolean;
   stunnedTimer: number;
+  statuses: Statuses;
+  statusSprite?: THREE.Sprite;
+  burnFxT: number;
   moanT: number;
   phase2: boolean;
   dashCd: number;
@@ -268,6 +297,8 @@ export class EnemyManager {
   private readonly geo: Record<string, THREE.BufferGeometry>;
   private readonly projGeo: THREE.BufferGeometry;
   private readonly projSpriteProto: THREE.SpriteMaterial;
+  private readonly statusMats: Record<StatusId, THREE.SpriteMaterial>;
+  private readonly emberColor = new THREE.Color(1.0, 0.4, 0.08);
   private readonly bloodTex: THREE.Texture;
   private readonly bloodGeo: THREE.BufferGeometry;
   private readonly bloodMatProto: THREE.MeshBasicMaterial;
@@ -469,6 +500,16 @@ export class EnemyManager {
     // projectile pool
     this.projGeo = new THREE.IcosahedronGeometry(1, 1);
     this.projSpriteProto = new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false });
+    const statusMat = (color: number): THREE.SpriteMaterial =>
+      new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(color), transparent: true, opacity: 0.82, depthWrite: false });
+    this.statusMats = {
+      frozen: statusMat(0xaad8ff),
+      burning: statusMat(0xff8c3a),
+      mud: statusMat(0x8a5a36),
+      wet: statusMat(0x5cc8ff),
+      staggered: statusMat(0xd9a441),
+      airborne: statusMat(0xb8f5c8),
+    };
     for (let i = 0; i < MAX_PROJECTILES; i++) {
       const mat = new THREE.MeshBasicMaterial({});
       const mesh = new THREE.Mesh(this.projGeo, mat);
@@ -713,6 +754,7 @@ export class EnemyManager {
     }
     this.projGeo.dispose();
     this.projSpriteProto.dispose();
+    for (const m of Object.values(this.statusMats)) m.dispose();
     this.bloodTex.dispose();
     this.bloodGeo.dispose();
     this.bloodMatProto.dispose();
@@ -760,6 +802,10 @@ export class EnemyManager {
     const chargeSprite = new THREE.Sprite(chargeMat);
     chargeSprite.visible = false;
     group.add(chargeSprite);
+
+    const statusSprite = new THREE.Sprite(this.statusMats.frozen);
+    statusSprite.visible = false;
+    group.add(statusSprite);
 
     // Seeded per-spawn variation: one signature flaw, tilt and side (no Math.random in builders).
     const phase = rand(0, TAU);
@@ -818,6 +864,9 @@ export class EnemyManager {
       dmgMul,
       enraged: false,
       stunnedTimer: 0,
+      statuses: createStatuses(),
+      statusSprite,
+      burnFxT: 0,
       moanT: rand(1.8, 6.5),
       phase2: false,
       dashCd: 0,
@@ -2798,36 +2847,169 @@ export class EnemyManager {
     }
   }
 
-  damage(e: Enemy, amount: number, crit: boolean, source: DamageSource = 'gun'): boolean {
+  damage(e: Enemy, amount: number, crit: boolean, source: DamageSource = 'gun', silent = false): boolean {
     if (e.state === 'dying' || e.state === 'spawning') return false;
     // Bloater fungal plates absorb body shots; crits (headshots) bypass the armor.
     if (e.kind === 'bloater' && !crit) amount *= 0.4;
     e.hp -= amount;
-    e.flash = 1;
-    // red blood spray on every hit (and a sickly puff for the bloater)
-    const hitY = e.hitBaseY + walkHeight(e.pos.x, e.pos.z) + (crit ? e.critY : e.bodyY);
-    this.effects.burst(this.tmpA.set(e.pos.x, hitY, e.pos.z), this.bloodColor, crit ? 14 : 8, {
-      speed: crit ? 4.2 : 3.0,
-      up: 0.45,
-      life: 0.5,
-      size: 0.095,
-      gravity: 12,
-      drag: 2.4,
-      radius: 0.12,
-    });
-    if (e.kind === 'bloater') {
-      // small sickly spore puff on every hit (visual only)
-      this.effects.explode(this.tmpA.set(e.pos.x, walkHeight(e.pos.x, e.pos.z) + 1.05 * e.modelScale, e.pos.z), 0.24, this.sporeColor, false);
-    }
-    // small knockback from the hit
-    if (e.kind !== 'brute') {
-      e.vel.x *= 0.86;
-      e.vel.z *= 0.86;
+    if (!silent) {
+      e.flash = 1;
+      // red blood spray on every hit (and a sickly puff for the bloater)
+      const hitY = e.hitBaseY + walkHeight(e.pos.x, e.pos.z) + (crit ? e.critY : e.bodyY);
+      this.effects.burst(this.tmpA.set(e.pos.x, hitY, e.pos.z), this.bloodColor, crit ? 14 : 8, {
+        speed: crit ? 4.2 : 3.0,
+        up: 0.45,
+        life: 0.5,
+        size: 0.095,
+        gravity: 12,
+        drag: 2.4,
+        radius: 0.12,
+      });
+      if (e.kind === 'bloater') {
+        // small sickly spore puff on every hit (visual only)
+        this.effects.explode(this.tmpA.set(e.pos.x, walkHeight(e.pos.x, e.pos.z) + 1.05 * e.modelScale, e.pos.z), 0.24, this.sporeColor, false);
+      }
+      // small knockback from the hit
+      if (e.kind !== 'brute') {
+        e.vel.x *= 0.86;
+        e.vel.z *= 0.86;
+      }
     }
     if (e.hp <= 0) {
       this.kill(e, crit, source);
     }
     return true;
+  }
+
+  /** Apply one elemental power hit: statuses/combo bonus, damage, and burning-wind spread. */
+  hitElement(
+    e: Enemy,
+    amount: number,
+    element: ElementId,
+    slot: PowerSlot,
+    opts: { crit?: boolean; silent?: boolean } = {},
+  ): ElementHitOutcome {
+    const wasBurning = e.statuses.burning > 0;
+    const result = applyHit(e.statuses, element, slot, { boss: e.kind === 'brute' });
+    const total = (amount + result.bonus) * result.damageMul;
+    const hit = this.damage(e, total, opts.crit ?? false, element, opts.silent ?? false);
+    const spread = element === 'wind' && wasBurning;
+    if (spread) {
+      const radius = COMBOS.burningWind.spreadRadius;
+      for (const o of this.enemies) {
+        if (o === e || o.state !== 'active') continue;
+        if (Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) > radius) continue;
+        o.statuses.wet = 0;
+        o.statuses.burning = ELEMENTS.fire.statusTime;
+        o.statuses.burnDps = ELEMENT_RULES.BURN_DPS * COMBOS.burningWind.burnMul;
+        o.statuses.burnAcc = 0;
+      }
+      const gy = walkHeight(e.pos.x, e.pos.z);
+      this.effects.burst(this.tmpA.set(e.pos.x, gy + 1.0, e.pos.z), this.emberColor, 10, {
+        speed: 3.2,
+        up: 0.6,
+        life: 0.45,
+        size: 0.08,
+        gravity: -1.5,
+        drag: 2,
+        radius: 0.4,
+      });
+      this.effects.ring(this.tmpB.set(e.pos.x, gy + 0.08, e.pos.z), this.emberColor, {
+        from: 0.3,
+        to: radius,
+        life: 0.35,
+        strength: 0.8,
+      });
+    }
+    return {
+      hit,
+      damage: total,
+      killed: e.state === 'dying',
+      damageMul: result.damageMul,
+      bonus: result.bonus,
+      added: result.added,
+      removed: result.removed,
+      spread,
+    };
+  }
+
+  /** Active enemies inside a forward horizontal cone, respecting wall/pillar cover. */
+  queryCone(px: number, pz: number, yaw: number, range: number, arcDeg: number, out: Enemy[]): Enemy[] {
+    out.length = 0;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const cosArc = Math.cos((arcDeg * Math.PI) / 360);
+    for (const e of this.enemies) {
+      if (e.state !== 'active') continue;
+      const dx = e.pos.x - px;
+      const dz = e.pos.z - pz;
+      const d = Math.hypot(dx, dz);
+      if (d > range + e.radius) continue;
+      if (d > 0.001) {
+        const dot = (dx * fx + dz * fz) / d;
+        if (dot < cosArc) continue;
+      }
+      if (segmentBlocked(px, pz, e.pos.x, e.pos.z, 0.2)) continue;
+      out.push(e);
+    }
+    return out;
+  }
+
+  /** Active enemies within a 2D radius, optionally requiring clear line of sight from a point. */
+  queryRadius(x: number, z: number, radius: number, out: Enemy[], opts?: { fromX?: number; fromZ?: number }): Enemy[] {
+    out.length = 0;
+    const fromX = opts?.fromX;
+    const fromZ = opts?.fromZ;
+    const hasFrom = fromX !== undefined && fromZ !== undefined;
+    for (const e of this.enemies) {
+      if (e.state !== 'active') continue;
+      const dx = e.pos.x - x;
+      const dz = e.pos.z - z;
+      const rr = radius + e.radius;
+      if (dx * dx + dz * dz > rr * rr) continue;
+      if (hasFrom && segmentBlocked(fromX, fromZ, e.pos.x, e.pos.z, 0.2)) continue;
+      out.push(e);
+    }
+    return out;
+  }
+
+  /** Impulse knockback away from a point/direction. Shuten-oni is immovable. */
+  knockback(e: Enemy, dx: number, dz: number, force: number): void {
+    if (e.state !== 'active' || e.kind === 'brute') return;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6 || force <= 0) return;
+    e.vel.x += (dx / len) * force;
+    e.vel.z += (dz / len) * force;
+  }
+
+  private updateStatusVisual(e: Enemy, elapsed: number): void {
+    const sprite = e.statusSprite;
+    if (!sprite) return;
+    const s = e.statuses;
+    const st: StatusId | null =
+      s.frozen > 0
+        ? 'frozen'
+        : s.burning > 0
+          ? 'burning'
+          : s.mud > 0
+            ? 'mud'
+            : s.wet > 0
+              ? 'wet'
+              : s.staggered > 0
+                ? 'staggered'
+                : s.airborne > 0
+                  ? 'airborne'
+                  : null;
+    if (!st || e.state !== 'active') {
+      if (sprite.visible) sprite.visible = false;
+      return;
+    }
+    sprite.visible = true;
+    const mat = this.statusMats[st];
+    if (sprite.material !== mat) sprite.material = mat;
+    sprite.position.set(0, e.bodyY + e.bodyR + 0.45 * e.modelScale, 0);
+    const pulse = 1 + Math.sin(elapsed * (st === 'burning' ? 9 : 5) + e.phase) * 0.12;
+    sprite.scale.setScalar((e.kind === 'brute' ? 2.1 : 1.15) * pulse * Math.max(0.85, e.modelScale));
   }
 
   /** Player melee shove: wide arc in front, light damage, knockback and stagger. */
@@ -2918,7 +3100,8 @@ export class EnemyManager {
         e.pos.z + Math.cos(e.yaw) * e.critFwd,
       );
       const crit = raySphere(origin, look, critPoint, e.critR) > 0;
-      const dmg = baseDamage * (crit ? 2 : 1);
+      const shatter = applyHit(e.statuses, 'blade', 'melee', { boss: e.kind === 'brute' });
+      const dmg = baseDamage * (crit ? 2 : 1) * shatter.damageMul;
       if (!this.damage(e, dmg, crit, 'blade')) continue;
       hits++;
       if (crit) crits++;
@@ -2973,6 +3156,7 @@ export class EnemyManager {
     e.stareT = 0;
     e.telegraph = 0;
     e.chargeSprite.visible = false;
+    if (e.statusSprite) e.statusSprite.visible = false;
     // topple: most fall face-forward, headshots kick them onto their back
     e.fallDir = crit ? -1 : 1;
     if (!crit && Math.random() < 0.3) e.fallDir = -1;
@@ -3105,6 +3289,7 @@ export class EnemyManager {
 
       // ------------------------------------------------------------ dying
       if (e.state === 'dying') {
+        if (e.statusSprite?.visible) e.statusSprite.visible = false;
         const gyD = walkHeight(e.pos.x, e.pos.z);
         e.dyingT += dt;
         if (e.kind === 'bloater' && e.horror?.bellyGlow) {
@@ -3170,6 +3355,7 @@ export class EnemyManager {
 
       // ------------------------------------------------------------ spawning
       if (e.state === 'spawning') {
+        if (e.statusSprite?.visible) e.statusSprite.visible = false;
         e.stateT += dt;
         const t = clamp(e.stateT / 0.72, 0, 1);
         const k = easeOutCubic(t);
@@ -3188,6 +3374,30 @@ export class EnemyManager {
       }
 
       // ------------------------------------------------------------ active
+      // Elemental statuses tick even while frozen/staggered; burn ticks deal silent damage.
+      const burnDamage = tick(e.statuses, dt);
+      if (burnDamage > 0) {
+        this.damage(e, burnDamage, false, 'fire', true);
+        if (e.state !== 'active') {
+          this.updateStatusVisual(e, elapsed);
+          continue;
+        }
+      }
+      if (e.statuses.burning > 0) {
+        e.burnFxT -= dt;
+        if (e.burnFxT <= 0) {
+          e.burnFxT = 0.2;
+          const gyB = walkHeight(e.pos.x, e.pos.z);
+          this.effects.burst(
+            this.tmpA.set(e.pos.x + rand(-0.2, 0.2) * e.radius, gyB + e.bodyY + rand(-0.3, 0.4) * e.bodyR, e.pos.z + rand(-0.2, 0.2) * e.radius),
+            this.emberColor,
+            3,
+            { speed: 1.4, up: 0.7, life: 0.35, size: 0.06, gravity: -1.5, drag: 1.5, radius: 0.08 },
+          );
+        }
+      }
+      this.updateStatusVisual(e, elapsed);
+
       const dx = px - e.pos.x;
       const dz = pz - e.pos.z;
       const dist = Math.hypot(dx, dz) || 0.0001;
@@ -3229,7 +3439,8 @@ export class EnemyManager {
         }
       }
 
-      const speedMul = e.speedMul * (e.enraged ? 1.35 : 1) * (e.phase2 ? 1.15 : 1);
+      const speedMul =
+        e.speedMul * (e.enraged ? 1.35 : 1) * (e.phase2 ? 1.15 : 1) * statusMoveFactor(e.statuses);
       const blindWalker = e.kind === 'spitter' || e.kind === 'screamer';
       const sightRange = blindWalker ? 0 : e.kind === 'brute' ? 32 : e.kind === 'bloater' ? 20 : e.kind === 'crawler' ? 22 : 28;
       const seesPlayer = !blindWalker && dist < sightRange && !segmentBlocked(e.pos.x, e.pos.z, px, pz);
@@ -3293,6 +3504,27 @@ export class EnemyManager {
       if (e.strafeT <= 0) {
         e.strafeT = rand(1.6, 3.4);
         e.strafeDir = Math.random() < 0.5 ? -1 : 1;
+      }
+
+      // frozen / staggered: stop movement and attacks (frozen interrupts even a brute slam).
+      if (isFrozen(e.statuses) || isStaggered(e.statuses)) {
+        e.vel.x = damp(e.vel.x, 0, 6, dt);
+        e.vel.z = damp(e.vel.z, 0, 6, dt);
+        e.pos.x += e.vel.x * dt;
+        e.pos.z += e.vel.z * dt;
+        resolveCircle(e.pos, e.radius);
+        e.group.position.set(e.pos.x, walkHeight(e.pos.x, e.pos.z), e.pos.z);
+        e.group.rotation.y = e.yaw;
+        e.telegraph = 0;
+        e.chargeT = 0;
+        e.slamT = 0;
+        e.lungeT = 0;
+        e.grabT = 0;
+        e.stareT = 0;
+        e.dashWindT = 0;
+        e.dashT = 0;
+        if (e.chargeSprite.visible) e.chargeSprite.visible = false;
+        continue;
       }
 
       // staggered by the player's shove: slide back and skip AI until recovered.
@@ -3554,7 +3786,7 @@ export class EnemyManager {
       }
       const dashing = heavy && e.dashT > 0;
       if (dashing) {
-        const dashSpeed = 16 * Math.max(0.85, e.speedMul) * (e.enraged ? 1.15 : 1);
+        const dashSpeed = 16 * Math.max(0.85, e.speedMul) * (e.enraged ? 1.15 : 1) * statusMoveFactor(e.statuses);
         vx = e.dashDirX * dashSpeed;
         vz = e.dashDirZ * dashSpeed;
       }

@@ -47,6 +47,19 @@
               <div class="obj-row"><b id="objective-name">VERMILION BRIDGE</b><span id="objective-dist"></span></div>
               <div class="obj-sub" id="objective-sub">REACH SHRINE SEAL</div>
             </div>
+            <div id="element-hud" class="element-hud" aria-label="Element powers">
+              <div class="element-head">
+                <span class="element-dot" aria-hidden="true"></span>
+                <span id="element-name">WATER</span>
+                <span class="element-keys">X CYCLE · 5–8</span>
+              </div>
+              <div id="element-energy-track" class="element-energy-track"><div id="element-energy-fill"></div></div>
+              <div class="element-cds">
+                <span class="element-cd"><i>LIGHT</i><b id="element-cd-light">READY</b></span>
+                <span class="element-cd"><i>HEAVY</i><b id="element-cd-heavy">READY</b></span>
+                <span class="element-cd"><i>MOVE</i><b id="element-cd-move">READY</b></span>
+              </div>
+            </div>
           </div>
 
           <div class="hud-center">
@@ -133,6 +146,15 @@
         <button id="touch-reload" class="touch-btn touch-action touch-reload" type="button" aria-label="Reload">RLD</button>
         <button id="touch-aim" class="touch-btn touch-action touch-aim" type="button" aria-label="Aim">AIM</button>
         <button id="touch-fire-right" class="touch-btn touch-fire touch-fire-right" type="button" aria-label="Fire">FIRE</button>
+
+        <button id="touch-element" class="touch-btn touch-element" type="button" aria-label="Cycle element">
+          <span class="te-caption">ELEM</span>
+          <span id="touch-element-name">WATER</span>
+        </button>
+        <button id="touch-power" class="touch-btn touch-power" type="button" aria-label="Power: tap light, hold heavy">POWER</button>
+        <button id="touch-move" class="touch-btn touch-move" type="button" aria-label="Element move">
+          <span id="touch-move-name">MOVE</span>
+        </button>
 
         <div class="touch-weapons" role="group" aria-label="Weapons">
           <button id="touch-weapon-pulse" class="touch-btn touch-weapon" type="button" data-weapon="pulse" aria-pressed="true">
@@ -245,6 +267,10 @@
             <span><kbd>E</kbd> UNSEAL</span>
             <span><kbd>F</kbd> SHOVE</span>
             <span><kbd>1 2 3 4</kbd> WEAPONS</span>
+            <span><kbd>5-8</kbd> ELEMENTS</span>
+            <span><kbd>X</kbd> CYCLE ELEMENT</span>
+            <span><kbd>C</kbd> LIGHT / HOLD HEAVY</span>
+            <span><kbd>V</kbd> ELEMENT MOVE</span>
             <span><kbd>ESC</kbd> PAUSE</span>
           </div>
           <div class="control-strip touch-strip">
@@ -253,6 +279,7 @@
             <span>FIRE L / FIRE R</span>
             <span>AIM · JUMP · DASH · SHOVE · RELOAD</span>
             <span>1-2-3-4 WEAPONS</span>
+            <span>ELEM CYCLE · POWER TAP/HOLD · MOVE</span>
             <span>TAP UNSEAL ON PROMPT</span>
           </div>
         </footer>
@@ -357,7 +384,7 @@
           </div>
 
           <div class="pause-foot">
-            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> UNSEAL</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> BLESSING</span><span><kbd>1-4</kbd> WEAPONS</span><span><kbd>M</kbd> MUTE</span></div>
+            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> UNSEAL</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> BLESSING</span><span><kbd>1-4</kbd> WEAPONS</span><span><kbd>5-8</kbd> ELEMENTS</span><span><kbd>X</kbd> CYCLE</span><span><kbd>C</kbd> LIGHT / HOLD HEAVY</span><span><kbd>V</kbd> ELEMENT MOVE</span><span><kbd>M</kbd> MUTE</span></div>
             <div class="pause-foot-actions">
               <button id="btn-fullscreen" class="text-btn">FULLSCREEN</button>
               <button id="btn-controls" class="text-btn">CONTROLS</button>
@@ -391,6 +418,7 @@
             <div class="onboard-item"><b>LOOK</b><span>Drag anywhere on the open screen.</span></div>
             <div class="onboard-item"><b>FIGHT</b><span>FIRE R for right thumb, FIRE L for index finger. Hold AIM or set it to TOGGLE in pause.</span></div>
             <div class="onboard-item"><b>SWITCH</b><span>Tap 1 · 2 · 3 · 4 to switch weapons directly. The blade needs no ammo. Tap UNSEAL when it appears.</span></div>
+            <div class="onboard-item"><b>POWERS</b><span>ELEMENT cycles unlocked elements. Tap POWER for a light cast, hold and release for heavy. MOVE fires the element movement power.</span></div>
           </div>
           <p class="onboard-note">Aim assist is tuned for touch and can be switched off in pause. All controls are in PAUSE → CONTROLS.</p>
           <p class="onboard-ios hidden" id="onboard-ios">iPhone tip: Share → Add to Home Screen opens the game in true landscape fullscreen.</p>
@@ -429,6 +457,44 @@
           </div>
         </div>
       </section>
+
+      <!-- ============================== DUEL HUD (Elemental Duel arena) ============================== -->
+      <div id="duel-hud" class="duel-hud hidden" aria-hidden="true">
+        <div id="duel-lock" class="duel-lock hidden">LOCK: OFF</div>
+        <div id="duel-brain" class="duel-brain hidden"></div>
+
+        <div id="duel-foe" class="duel-foe">
+          <div class="duel-foe-head">
+            <span class="duel-kicker">MASTER</span>
+            <span id="duel-foe-name">TIDE KEEPER</span>
+            <span id="duel-foe-phase">PHASE 1</span>
+            <span id="duel-foe-hp">100%</span>
+          </div>
+          <div class="duel-bar duel-foe-hp"><div id="duel-foe-hp-fill"></div></div>
+          <div class="duel-bar duel-foe-posture"><div id="duel-foe-posture-fill"></div></div>
+          <div id="duel-foe-tag" class="duel-foe-tag"></div>
+        </div>
+
+        <div class="duel-player">
+          <div class="duel-player-head">
+            <span class="duel-kicker">HEALTH</span>
+            <span id="duel-php">100</span>
+            <span id="duel-guard-state" class="duel-guard-state">READY</span>
+          </div>
+          <div class="duel-bar duel-php"><div id="duel-php-fill"></div></div>
+          <div class="duel-sub-row">
+            <span>ENERGY</span>
+            <div class="duel-bar duel-energy"><div id="duel-energy-fill"></div></div>
+            <span id="duel-energy-val">100</span>
+          </div>
+          <div class="duel-sub-row">
+            <span>POSTURE</span>
+            <div class="duel-bar duel-posture"><div id="duel-posture-fill"></div></div>
+          </div>
+        </div>
+
+        <div id="duel-hint" class="duel-hint"></div>
+      </div>
 
       <div id="boot" class="boot"><span class="boot-mark"></span><span id="boot-label">LOADING</span></div>
     </div>
