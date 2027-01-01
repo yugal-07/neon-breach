@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createCelBatchMaterial, createOutlineMaterial } from '../../cel';
-import { ELEMENTS, type ElementId, type QualitySettings, type WeaponId } from '../../constants';
+import { ELEMENTS, PLAYER, type ElementId, type QualitySettings, type WeaponId } from '../../constants';
 import { clamp, damp, lerp } from '../../utils';
 import type { AvatarUpdate } from '../../avatar';
 
@@ -1246,9 +1246,16 @@ export class MoveV1Avatar {
     this.blendGait(runW, sprintW);
     const g = this.gait;
 
-    // ---------------- phase advance (frozen in air; steady-state rate is exact so cycle timing is deterministic)
-    const omega = lerp(g.omega, GAIT_STRAFE.omega, strafeW);
+    // ---------------- phase advance (frozen in air; stride-derived cadence removes stance slide)
+    let omega = lerp(g.omega, GAIT_STRAFE.omega, strafeW);
     if (st.onGround && moveOn > 0.01) {
+      const actual = speed * PLAYER.WALK_SPEED;
+      const baseFwd = (g.strideF + g.strideB) * (1 - 0.22 * backW) * (omega / (TAU * g.stance));
+      const strafeScale = 0.85 + 0.25 * clamp(strafeMag, 0, 1.4);
+      const baseStrafe =
+        (GAIT_STRAFE.strideF + GAIT_STRAFE.strideB) * strafeScale * (GAIT_STRAFE.omega / (TAU * GAIT_STRAFE.stance));
+      const implied = lerp(baseFwd, baseStrafe, strafeW);
+      omega *= clamp(actual / Math.max(0.05, implied), 1, 1.35);
       this.phase += step * omega;
       if (this.phase >= TAU) this.phase -= TAU;
     }

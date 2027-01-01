@@ -855,6 +855,7 @@ export class LookV1 {
     for (const id of ['pulse', 'breacher', 'rail', 'wakizashi'] as WeaponId[]) {
       const mesh = this.makeMesh(this.weaponBucket(id), true, 0.82);
       mesh.position.set(0.01, -0.305, -0.03);
+      if (id === 'wakizashi') mesh.rotation.y = Math.PI / 2;
       mesh.visible = false;
       this.foreR.add(mesh);
       this.weapons[id] = mesh;
@@ -2106,6 +2107,12 @@ export class LookV1 {
     this.glowBase.setRGB(g[0], g[1], g[2]);
     this.castT = Math.max(this.castT, duration);
     this.clothKick = Math.min(1.2, this.clothKick + 0.45);
+  }
+
+  /** Keep the halftone cell size constant in screen fraction across resolutions. */
+  setViewport(heightPx: number): void {
+    const size = clamp((5.5 * heightPx) / 720, 3, 12);
+    (this.batchMat.uniforms.uDotSize as { value: number }).value = size;
   }
 
   /** Apply quality tier rules: ink outlines, shadows and halftone detail follow the profile. */

@@ -1281,6 +1281,7 @@ export class Game {
     }
     this.effects.setViewport(this.bufferH, this.camera.fov);
     this.anime.setSize(this.bufferW, this.bufferH);
+    this.avatar?.setViewport(this.bufferH);
   }
 
   private onResize(): void {

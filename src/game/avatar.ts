@@ -20,7 +20,7 @@ export interface AvatarUpdate {
   strafe?: number;
 }
 
-const POSE_KEYS = ['body', 'legL', 'shinL', 'legR', 'shinR'] as const;
+const POSE_KEYS = ['body', 'spine', 'head', 'legL', 'shinL', 'legR', 'shinR'] as const;
 const ARM_KEYS = ['armL', 'foreL', 'armR', 'foreR'] as const;
 
 /**
@@ -81,6 +81,10 @@ export class Avatar {
     this.move.setQuality(q);
     this.gun.setQuality(q);
     this.blade.setQuality(q);
+  }
+
+  setViewport(heightPx: number): void {
+    this.look.setViewport(heightPx);
   }
 
   kick(strength = 1): void {
