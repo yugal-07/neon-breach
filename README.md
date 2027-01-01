@@ -35,21 +35,27 @@ generated in code. There are no servers, accounts, or external assets to downloa
   `V` power on one shared energy bar (max 100, refills after 1 s; each wakizashi hit restores 15).
   Only one element is active at a time; switch with `5`–`8` or `X` (1.5 s cooldown). Tap `C` for
   light, hold `C` for 0.35 s (longer charges Wind/Fire heavy) then release for heavy.
-  - **Water:** `WATER CRESCENT` (light) — a clean crescent water slash sweeping across the front;
-    `SWIRLING ORB` (heavy) — hold to gather a churning water sphere, release to launch it and burst in
-    a foamy splash (freezes/heals like the old heavy); `TIDAL WAVE` (`V`) — a wide rolling wave wall
-    that surges down the lane, hits everything it passes and crashes.
-  - **Wind:** `CYCLONE` (light) — coiling wind-up then a wide spinning ground vortex sweep that
-    pushes nearby yōkai; `VORTEX ORB` (heavy) — hold to charge an orb in the hand, release to launch
-    it and detonate in a wind-dome blast; `GALE CANNON` (`V`) — a spiralling ring tunnel that pierces
-    downrange, drags debris and bursts at the first wall.
-  - **Fire:** `FLAME WHIP` (light) — overhead arcing fire plume slash; `HOVERING SUN` (heavy) — marks
-    the aim point with a hovering sun, drops a fire column and detonates in a big AoE; `FIRE RING`
-    (`V`) — a flat spinning fire disc projectile that hits along its path and shatters.
-  - **Earth:** `ROCK RING` (light) — stomp cracks the ground, orbiting boulders gather around you and
-    blast outward; `BOULDER LAUNCH` (heavy) — hold to gather boulders, release to hurl a rock clump
-    that bursts on impact; `EARTH SPIKE` (`V`) — a jagged spike erupts under the aim point and rocks
-    blast outward in a dust wave, leaving a short-lived earth patch.
+  - **Water — Frozen Moment** (`WATER CRESCENT` / `SWIRLING ORB` / `TIDAL WAVE`): light is
+    **Frost Fang** — a crescent that freezes mid-flight then shatters; heavy is **Glacier Lotus** —
+    a crystal lotus blooms whorl-by-whorl and shatters in unison; `V` is **Stillwater Requiem** —
+    the floor becomes a stopped water-clock with ice tendrils and four lotuses that shatter together.
+  - **Wind — Vacuum Ink** (`CYCLONE` / `VORTEX ORB` / `GALE CANNON`): light is **Air Bite** — a
+    refraction pinch that snaps with a negative impact cut and ink burst; heavy is **Collapse Well** —
+    a vacuum well collapses and bursts; `V` is **Vacuum Collapse** — a 19 m vacuum column tears
+    downrange and bursts.
+  - **Fire — Phoenix Dive** (`FLAME WHIP` / `HOVERING SUN` / `FIRE RING`): light is **Talon Cinder** —
+    three fire-talon rakes arc out; heavy is **Sunrise Barrage** — a hovering sun sigil fires
+    sun-feather volleys; `V` is **Phoenix Dive** — a volumetric fire phoenix dives in slow motion
+    into a posterised impact and Rebirth Nova.
+  - **Earth — Crustbreaker** (`ROCK RING` / `BOULDER LAUNCH` / `EARTH SPIKE`): light is **Stone
+    Knuckle** — a pair of colossal basalt fists pistons up around you; heavy is **Titan Piston
+    March** — four fists march out along the aim line; `V` is **Titan's Crown** — eight stone
+    fingers and a central fist burst through the ground.
+
+  Each kit returns post hints (flash/tint, zoom blur, chroma, frost, heat, radial smear, impact
+  posterise, speed lines) that fold into the single `AnimePass` display pass; wind's refraction and
+  negative-cut frames run through the same renderer without a second tonemap. Counts (petals, shards,
+  ribbons, debris, fire raymarch steps) scale with `QualitySettings.vfx` (2 desktop / 1 / 0 phone).
 
   Powers work with any weapon, leave weapon/ammo unchanged and drive flash frames, slash arcs,
   shockwave rings and element ground glyphs. Water applies `wet`, Wind `airborne`, Fire `burning`,

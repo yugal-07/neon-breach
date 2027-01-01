@@ -297,6 +297,7 @@ export class Game {
   private bladeArc = WAKIZASHI.ARC_DEG as number;
   private bladeDmg = 0;
   private hitStopT = 0;
+  private readonly fxFocus = new THREE.Vector3();
   private enemies!: EnemyManager;
   private pickups!: Pickups;
   private readonly audio = new AudioEngine();
@@ -4312,7 +4313,35 @@ export class Game {
       this.el.crosshair.classList.toggle('scoped', scoped);
     }
 
-    this.anime.render(this.scene, this.camera, this.elapsed, this.dread);
+    const kp = this.state === 'playing' ? this.powers?.kitPost : null;
+    if (kp) {
+      if (kp.shake > 0.002 && this.shakeEnabled) this.shakeAmt = Math.min(1.2, Math.max(this.shakeAmt, kp.shake * 0.55));
+      if (kp.fovKick > 0.002) this.recoilPitch = Math.min(0.05, Math.max(this.recoilPitch, kp.fovKick * 0.05));
+      let fu = 0.5;
+      let fv = 0.5;
+      let has = false;
+      if (kp.focusValid) {
+        this.fxFocus.set(kp.focusX, kp.focusY, kp.focusZ).project(this.camera);
+        if (this.fxFocus.z > -1 && this.fxFocus.z < 1) {
+          fu = this.fxFocus.x * 0.5 + 0.5;
+          fv = this.fxFocus.y * 0.5 + 0.5;
+          has = true;
+        }
+      }
+      this.anime.setFx({
+        flash: kp.flash, tintR: kp.tintR, tintG: kp.tintG, tintB: kp.tintB,
+        zoomBlur: kp.zoomBlur, chroma: kp.chroma, desat: kp.desat, speedLines: kp.speedLines,
+        frost: kp.frost, heat: kp.heat, heatX: kp.heatX, heatY: kp.heatY, radial: kp.radial,
+        impact: kp.impact, bloom: kp.bloom, focusU: fu, focusV: fv, hasFocus: has,
+      });
+    } else {
+      this.anime.setFx(null);
+    }
+    if (kp && this.powers?.kits.windWantsPass && this.quality.post !== 'direct') {
+      this.powers.kits.renderWind(this.renderer, this.scene, this.camera);
+    } else {
+      this.anime.render(this.scene, this.camera, this.elapsed, this.dread);
+    }
 
     if (this.perfEnabled) {
       this.perfHudTimer += rawDt;
