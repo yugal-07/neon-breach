@@ -114,6 +114,8 @@ interface OrbAttack {
   damage: number;
   charge: number;
   trailT: number;
+  element: ElementId;
+  onHeal?: (amount: number) => void;
   onCameraKick?: (amount: number) => void;
   onScreenFlash?: (element: ElementId, strength: number) => void;
   onHitStop?: (seconds: number) => void;
@@ -148,6 +150,37 @@ interface RingAttack {
   hitIds: number[];
   onCameraKick?: (amount: number) => void;
   onScreenFlash?: (element: ElementId, strength: number) => void;
+}
+
+interface WaveAttack {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  dx: number;
+  dz: number;
+  speed: number;
+  travelled: number;
+  range: number;
+  radius: number;
+  damage: number;
+  trailT: number;
+  hitIds: number[];
+  onCameraKick?: (amount: number) => void;
+  onScreenFlash?: (element: ElementId, strength: number) => void;
+}
+
+interface EarthRingAttack {
+  active: boolean;
+  t: number;
+  x: number;
+  z: number;
+  radius: number;
+  damage: number;
+  knockback: number;
+  onCameraKick?: (amount: number) => void;
+  onScreenFlash?: (element: ElementId, strength: number) => void;
+  onHitStop?: (seconds: number) => void;
 }
 
 /**
@@ -207,8 +240,6 @@ export class Powers {
   private poseOrbY = 0.058;
 
   private energyFlash = false;
-  private aimX = 0;
-  private aimZ = 0;
   private vfxTier = 2;
   private castHits = 0;
 
@@ -218,10 +249,10 @@ export class Powers {
   private readonly ghostHist: THREE.Vector3[] = [];
   private smearT = 0;
 
-  // wind / fire signature attack state (one projectile/entity at a time, reused)
+  // signature attack state (one projectile/entity per element at a time, reused)
   private readonly orb: OrbAttack = {
     active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dx: 0, dy: 0, dz: -1,
-    dist: 0, range: 16, radius: 2.6, damage: 0, charge: 0, trailT: 0,
+    dist: 0, range: 16, radius: 2.6, damage: 0, charge: 0, trailT: 0, element: 'wind',
   };
   private readonly sun: SunAttack = {
     active: false, t: 0, x: 0, z: 0, radius: 4.2, damage: 0, columnDone: false,
@@ -230,9 +261,17 @@ export class Powers {
     active: false, x: 0, y: 0, z: 0, dx: 0, dz: -1, speed: 24, travelled: 0, range: 18,
     radius: 1.25, damage: 0, trailT: 0, hitIds: [],
   };
+  private readonly wave: WaveAttack = {
+    active: false, x: 0, y: 0, z: 0, dx: 0, dz: -1, speed: 20, travelled: 0, range: 16,
+    radius: 3, damage: 0, trailT: 0, hitIds: [],
+  };
+  private readonly earthRing: EarthRingAttack = {
+    active: false, t: 0, x: 0, z: 0, radius: 3.6, damage: 0, knockback: 7,
+  };
   private holdActive = false;
   private holdT = 0;
   private holdEmit = 0;
+  private holdPhase = 0;
 
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
   private readonly ownedMats: THREE.Material[] = [];
@@ -418,12 +457,17 @@ export class Powers {
     this.castT = 0;
     this.castKind = null;
     this.orb.active = false;
+    this.orb.onHeal = undefined;
     this.sun.active = false;
     this.ring.active = false;
     this.ring.hitIds.length = 0;
+    this.wave.active = false;
+    this.wave.hitIds.length = 0;
+    this.earthRing.active = false;
     this.holdActive = false;
     this.holdT = 0;
     this.holdEmit = 0;
+    this.holdPhase = 0;
     this.handTime = 0;
     this.handRoot.scale.setScalar(1);
     this.orbMesh.scale.setScalar(1);
@@ -543,21 +587,6 @@ export class Powers {
       return false;
     }
     if (!canCast(this.state, id, slot, ctx.now)) return this.deny(id, slot);
-    const spec = ELEMENTS[id][slot];
-
-    if (id === 'earth' && slot === 'move') {
-      this.flatForward(ctx, this.tmpDir);
-      const range = spec.range ?? 3.2;
-      const tx = ctx.playerPos.x + this.tmpDir.x * range;
-      const tz = ctx.playerPos.z + this.tmpDir.z * range;
-      if (this.pillarBlocked(ctx, tx, tz, spec.radius ?? 0.85)) {
-        this.audio.emptyClick();
-        return false;
-      }
-      this.aimX = tx;
-      this.aimZ = tz;
-    }
-
     if (!castPower(this.state, id, slot, ctx.now, ctx.cooldownMul)) return this.deny(id, slot);
     this.audio.elementCast(id, slot);
     this.startCastAnim(slot);
@@ -573,10 +602,9 @@ export class Powers {
     const hand = this.handWorld(ctx.camera, this.tmpC);
     this.vfx.castPulse(id, hand, heavy);
     if (slot === 'move') {
-      const attackMove = id === 'wind' || id === 'fire';
-      ctx.onCameraKick?.(attackMove ? 0.28 : 0.12);
-      ctx.onScreenFlash?.(id, attackMove ? 0.36 : 0.22);
-      if (attackMove && this.castHits > 0) ctx.onHitStop?.(0.04);
+      ctx.onCameraKick?.(0.28);
+      ctx.onScreenFlash?.(id, 0.36);
+      if (this.castHits > 0) ctx.onHitStop?.(0.04);
       return;
     }
     if (heavy) {
@@ -615,15 +643,16 @@ export class Powers {
 
   private executeCast(id: ElementId, slot: PowerSlot, ctx: PowerCastContext): void {
     if (slot === 'move') {
-      if (id === 'wind') this.windGaleCannon(ctx);
+      if (id === 'water') this.waterTidalWave(ctx);
+      else if (id === 'wind') this.windGaleCannon(ctx);
       else if (id === 'fire') this.fireRing(ctx);
-      else this.castMove(id, ctx);
+      else this.earthSpike(ctx);
       return;
     }
     switch (id) {
       case 'water':
-        if (slot === 'light') this.waterWhip(ctx);
-        else this.waterFreezeWave(ctx);
+        if (slot === 'light') this.waterCrescent(ctx);
+        else this.waterSwirlOrb(ctx);
         break;
       case 'wind':
         if (slot === 'light') this.windCyclone(ctx);
@@ -634,194 +663,119 @@ export class Powers {
         else this.fireHoveringSun(ctx);
         break;
       case 'earth':
-        if (slot === 'light') this.earthLaser(ctx);
-        else this.earthSpikes(ctx);
+        if (slot === 'light') this.earthRockRing(ctx);
+        else this.earthBoulderLaunch(ctx);
         break;
     }
   }
 
-  private castMove(id: ElementId, ctx: PowerCastContext): void {
-    const spec = ELEMENTS[id].move;
-    const px = ctx.playerPos.x;
-    const pz = ctx.playerPos.z;
-    const gy = walkHeight(px, pz);
-    this.flatForward(ctx, this.tmpDir);
-    if (id === 'water') {
-      ctx.onSlide(this.tmpDir.x, this.tmpDir.z, spec.speed ?? 22, spec.duration ?? 0.32);
-      this.tmpA.set(px, gy + 0.08, pz);
-      this.tmpB.set(px + this.tmpDir.x * 1.4, gy + 0.25, pz + this.tmpDir.z * 1.4);
-      this.effects.ring(this.tmpA, this.fxColor.water, { from: 0.35, to: 2.2, life: 0.32, strength: 1.1 });
-      this.effects.burst(this.tmpB, this.fxColor.water, 18, {
-        speed: 5.5,
-        up: 0.25,
-        life: 0.42,
-        size: 0.13,
-        gravity: 4,
-        drag: 2.6,
-        radius: 0.3,
-      });
-      this.vfx.trail('water', this.tmpA, this.tmpB, { heavy: false });
-      this.vfx.shockwave('water', px, pz, 2.6, true);
-      this.vfx.groundGlyph('water', px, pz, 2.0, 1.2);
-    } else if (id === 'wind') {
-      ctx.onJump(spec.lift ?? 7.5, spec.duration ?? 2.5);
-      this.tmpA.set(px, gy + 0.12, pz);
-      this.tmpB.set(px, gy + 0.35, pz);
-      this.effects.ring(this.tmpA, this.fxColor.wind, { from: 0.3, to: 2.4, life: 0.36, strength: 1.15 });
-      this.effects.burst(this.tmpB, this.fxColor.wind, 20, {
-        speed: 5.5,
-        up: 1.1,
-        life: 0.5,
-        size: 0.13,
-        gravity: -1.5,
-        drag: 2.2,
-        radius: 0.35,
-      });
-      this.vfx.shockwave('wind', px, pz, 2.8, true);
-      this.vfx.groundGlyph('wind', px, pz, 2.1, 1.2);
-    } else if (id === 'fire') {
-      ctx.onJetDash(this.tmpDir.x, this.tmpDir.z, spec.speed ?? 34, spec.duration ?? 0.22);
-      this.tmpA.set(px, gy + 0.35, pz);
-      this.tmpB.set(-this.tmpDir.x, 0.25, -this.tmpDir.z);
-      this.effects.ring(this.tmpA, this.fxColor.fire, { from: 0.3, to: 2.2, life: 0.3, strength: 1.15 });
-      this.effects.burst(this.tmpA, this.fxColor.fire, 24, {
-        speed: 8,
-        up: 0.3,
-        life: 0.42,
-        size: 0.15,
-        gravity: -2,
-        drag: 2.4,
-        dir: this.tmpB,
-        cone: 0.7,
-        radius: 0.3,
-      });
-      this.tmpC.set(px + this.tmpDir.x * 1.6, gy + 0.35, pz + this.tmpDir.z * 1.6);
-      this.vfx.trail('fire', this.tmpA, this.tmpC, { heavy: false });
-      this.vfx.shockwave('fire', px, pz, 3.0, true);
-      this.vfx.groundGlyph('fire', px, pz, 2.2, 1.25);
-    } else {
-      const radius = spec.radius ?? 0.85;
-      const height = spec.pillarHeight ?? 2.4;
-      this.clearPillar();
-      const obstacle = addDynamicObstacle(this.aimX, this.aimZ, radius, height);
-      const gyP = walkHeight(this.aimX, this.aimZ);
-      this.pillarMesh.position.set(this.aimX, gyP + height / 2, this.aimZ);
-      this.pillarMesh.scale.set(radius, height, radius);
-      this.pillarMesh.visible = true;
-      this.pillarActive = true;
-      this.pillarObstacle = obstacle;
-      this.pillarT = spec.duration ?? 5;
-      this.tmpA.set(this.aimX, gyP + 0.08, this.aimZ);
-      this.effects.ring(this.tmpA, this.fxColor.earth, {
-        from: radius * 0.4,
-        to: radius * 2.2,
-        life: 0.4,
-        strength: 1.25,
-      });
-      this.effects.burst(this.tmpA, this.fxColor.earth, 18, {
-        speed: 4.2,
-        up: 0.75,
-        life: 0.5,
-        size: 0.13,
-        gravity: 10,
-        drag: 2.5,
-        radius: radius * 0.55,
-      });
-      this.vfx.shockwave('earth', this.aimX, this.aimZ, radius * 2.4, true);
-      this.vfx.groundGlyph('earth', this.aimX, this.aimZ, radius * 2.0, 1.6);
-    }
-  }
-
-  private pillarBlocked(ctx: PowerCastContext, tx: number, tz: number, radius: number): boolean {
-    if (!isFree(tx, tz, radius)) return true;
-    const px = ctx.playerPos.x;
-    const pz = ctx.playerPos.z;
-    const pr = radius + 0.5;
-    const pdx = tx - px;
-    const pdz = tz - pz;
-    if (pdx * pdx + pdz * pdz <= pr * pr) return true;
-    for (const e of this.enemies.enemies) {
-      if (e.state !== 'active') continue;
-      const dx = e.pos.x - tx;
-      const dz = e.pos.z - tz;
-      const rr = radius + e.radius + 0.35;
-      if (dx * dx + dz * dz <= rr * rr) return true;
-    }
-    return false;
-  }
-
   // ------------------------------------------------------------------ element casts
 
-  private waterWhip(ctx: PowerCastContext): void {
+  // ------------------------------------------------------------------ water attacks (reference set)
+
+  /** Water 1 — Water Crescent: clean crescent water slash sweeping across the caster's front. */
+  private waterCrescent(ctx: PowerCastContext): void {
     const spec = ELEMENTS.water.light;
     const px = ctx.playerPos.x;
     const pz = ctx.playerPos.z;
-    const range = spec.range ?? 7;
-    this.hits.length = 0;
-    this.enemies.queryCone(px, pz, ctx.yaw, range, spec.arcDeg ?? 55, this.hits);
-
-    let nearest: Enemy | null = null;
-    let nearestD = Infinity;
-    for (let i = 0; i < this.hits.length; i++) {
-      const e = this.hits[i]!;
-      const dx = e.pos.x - px;
-      const dz = e.pos.z - pz;
-      const d = dx * dx + dz * dz;
-      if (d < nearestD) {
-        nearestD = d;
-        nearest = e;
-      }
-      this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'water', 'light');
-      const gy = walkHeight(e.pos.x, e.pos.z);
-      this.tmpC.set(e.pos.x, gy + e.hitBaseY + e.bodyY, e.pos.z);
-      this.vfx.impact('water', this.tmpC, { heavy: false, radius: 0.85 });
-    }
-    const hitCount = this.hits.length;
-    this.castHits = hitCount;
-    this.hits.length = 0;
-
-    // Hand-to-target whip streak (lower-left of view), clamped by city geometry.
-    ctx.camera.getWorldDirection(this.tmpDir);
-    const wall = raycastCity(ctx.camera.position, this.tmpDir, range);
-    const end = this.tmpB.copy(ctx.camera.position).addScaledVector(this.tmpDir, wall ? wall.t : range);
-    if (nearest) {
-      const gy = walkHeight(nearest.pos.x, nearest.pos.z);
-      end.set(nearest.pos.x, gy + nearest.hitBaseY + nearest.bodyY, nearest.pos.z);
-    }
-    const hand = this.handWorld(ctx.camera, this.tmpA);
-    this.vfx.beam('water', hand, end, { heavy: false, width: 0.9 });
-    if (hitCount === 0) this.vfx.impact('water', end, { heavy: false, radius: 0.6 });
-    if (hitCount > 0) this.audio.elementImpact('water');
-  }
-
-  private waterFreezeWave(ctx: PowerCastContext): void {
-    const spec = ELEMENTS.water.heavy;
-    const px = ctx.playerPos.x;
-    const pz = ctx.playerPos.z;
-    const range = spec.range ?? 8;
+    const gy = walkHeight(px, pz);
+    const range = spec.range ?? 7.5;
+    const dx = -Math.sin(ctx.yaw);
+    const dz = -Math.cos(ctx.yaw);
     this.hits.length = 0;
     this.enemies.queryCone(px, pz, ctx.yaw, range, spec.arcDeg ?? 80, this.hits);
     let hits = 0;
     for (let i = 0; i < this.hits.length; i++) {
       const e = this.hits[i]!;
-      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'water', 'heavy');
+      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'water', 'light');
       if (outcome.hit) {
         hits++;
-        const gy = walkHeight(e.pos.x, e.pos.z);
-        this.tmpC.set(e.pos.x, gy + e.hitBaseY + e.bodyY, e.pos.z);
-        this.vfx.impact('water', this.tmpC, { heavy: true });
-        this.comboBurst(outcome, e.pos.x, gy + 1, e.pos.z);
+        this.enemies.knockback(e, e.pos.x - px, e.pos.z - pz, 3.5);
+        const gyE = walkHeight(e.pos.x, e.pos.z);
+        this.tmpC.set(e.pos.x, gyE + e.hitBaseY + e.bodyY, e.pos.z);
+        this.vfx.impact('water', this.tmpC, { heavy: false, radius: 0.95 });
+        this.comboBurst(outcome, e.pos.x, gyE + 1, e.pos.z);
       }
     }
     this.hits.length = 0;
     this.castHits = hits;
-    if (hits > 0) ctx.onHeal(spec.heal ?? ELEMENTS.water.heavy.heal ?? 10);
-    this.coneLaser(ctx, 'water', range, hits);
-    const gx = px - Math.sin(ctx.yaw) * range * 0.5;
-    const gz = pz - Math.cos(ctx.yaw) * range * 0.5;
-    this.vfx.shockwave('water', gx, gz, 4.6, true);
-    this.vfx.groundGlyph('water', gx, gz, 3.0, 1.35);
+    this.vfx.waterCrescent(px, gy, pz, dx, dz, range);
     if (hits > 0) this.audio.elementImpact('water');
+  }
+
+  /** Water 2 — Swirling Orb: held charge sphere launches forward and bursts in a foamy splash. */
+  private waterSwirlOrb(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.water.heavy;
+    const hold = clamp(ctx.holdT ?? 0.35, 0.35, 1.35);
+    const charge = clamp((hold - 0.35) / 1.0, 0, 1);
+    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
+    const hand = this.handWorld(ctx.camera, this.tmpA);
+    const ox = hand.x + dir.x * 0.35;
+    const oy = hand.y + dir.y * 0.35;
+    const oz = hand.z + dir.z * 0.35;
+    const range = spec.range ?? 16;
+    const speed = spec.speed ?? 24;
+    const radius = (spec.radius ?? 2.5) + charge * 0.7;
+    const damage = spec.damage * ctx.damageMul * (0.85 + 0.35 * charge);
+    const o = this.orb;
+    o.active = true;
+    o.element = 'water';
+    o.onHeal = ctx.onHeal;
+    o.x = ox;
+    o.y = oy;
+    o.z = oz;
+    o.dx = dir.x;
+    o.dy = dir.y;
+    o.dz = dir.z;
+    o.vx = dir.x * speed;
+    o.vy = dir.y * speed;
+    o.vz = dir.z * speed;
+    o.dist = 0;
+    o.range = range;
+    o.radius = radius;
+    o.damage = damage;
+    o.charge = charge;
+    o.trailT = 0;
+    o.onCameraKick = ctx.onCameraKick;
+    o.onScreenFlash = ctx.onScreenFlash;
+    o.onHitStop = ctx.onHitStop;
+    this.vfx.waterOrbLaunch(ox, oy, oz, dir.x, dir.y, dir.z, speed, range / speed + 0.12, charge);
+    this.castHits = 0;
+  }
+
+  /** Water 3 — Tidal Wave: wide rolling wave wall that surges down the lane and crashes. */
+  private waterTidalWave(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.water.move;
+    const px = ctx.playerPos.x;
+    const pz = ctx.playerPos.z;
+    const gy = walkHeight(px, pz);
+    const dir = this.tmpDir;
+    ctx.camera.getWorldDirection(dir);
+    dir.y = 0;
+    if (dir.lengthSq() < 1e-4) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw));
+    dir.normalize();
+    const speed = spec.speed ?? 20;
+    const range = spec.range ?? 16;
+    const radius = spec.radius ?? 3;
+    const w = this.wave;
+    w.active = true;
+    w.x = px + dir.x * 1.4;
+    w.z = pz + dir.z * 1.4;
+    w.y = gy + 1.0;
+    w.dx = dir.x;
+    w.dz = dir.z;
+    w.speed = speed;
+    w.travelled = 0;
+    w.range = range;
+    w.radius = radius;
+    w.damage = spec.damage * ctx.damageMul;
+    w.trailT = 0;
+    w.hitIds.length = 0;
+    w.onCameraKick = ctx.onCameraKick;
+    w.onScreenFlash = ctx.onScreenFlash;
+    this.vfx.tidalWaveLaunch(px, gy, pz, dir.x, dir.z, speed, range / speed + 0.25, radius);
+    this.castHits = 0;
   }
 
   // ------------------------------------------------------------------ wind attacks (reference set)
@@ -871,6 +825,8 @@ export class Powers {
     const damage = spec.damage * ctx.damageMul * (0.85 + 0.35 * charge);
     const o = this.orb;
     o.active = true;
+    o.element = 'wind';
+    o.onHeal = undefined;
     o.x = ox;
     o.y = oy;
     o.z = oz;
@@ -1067,20 +1023,146 @@ export class Powers {
     this.castHits = 0;
   }
 
+  // ------------------------------------------------------------------ earth attacks (reference set)
+
+  /** Earth 1 — Rock Ring: stomp gathers orbiting boulders, then blasts them outward. */
+  private earthRockRing(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.earth.light;
+    const px = ctx.playerPos.x;
+    const pz = ctx.playerPos.z;
+    const gy = walkHeight(px, pz);
+    const radius = spec.range ?? 3.6;
+    const er = this.earthRing;
+    er.active = true;
+    er.t = 0;
+    er.x = px;
+    er.z = pz;
+    er.radius = radius;
+    er.damage = spec.damage * ctx.damageMul;
+    er.knockback = spec.knockback ?? 7;
+    er.onCameraKick = ctx.onCameraKick;
+    er.onScreenFlash = ctx.onScreenFlash;
+    er.onHitStop = ctx.onHitStop;
+    this.vfx.earthRockRing(px, gy, pz, radius, 7);
+    this.castHits = 0;
+  }
+
+  /** Earth 2 — Boulder Launch: held boulder clump launches forward and explodes on impact. */
+  private earthBoulderLaunch(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.earth.heavy;
+    const hold = clamp(ctx.holdT ?? 0.35, 0.35, 1.35);
+    const charge = clamp((hold - 0.35) / 1.0, 0, 1);
+    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
+    const hand = this.handWorld(ctx.camera, this.tmpA);
+    const ox = hand.x + dir.x * 0.35;
+    const oy = hand.y + dir.y * 0.35;
+    const oz = hand.z + dir.z * 0.35;
+    const range = spec.range ?? 20;
+    const speed = spec.speed ?? 27;
+    const radius = (spec.radius ?? 2.4) + charge * 0.6;
+    const damage = spec.damage * ctx.damageMul * (0.85 + 0.35 * charge);
+    const o = this.orb;
+    o.active = true;
+    o.element = 'earth';
+    o.onHeal = undefined;
+    o.x = ox;
+    o.y = oy;
+    o.z = oz;
+    o.dx = dir.x;
+    o.dy = dir.y;
+    o.dz = dir.z;
+    o.vx = dir.x * speed;
+    o.vy = dir.y * speed;
+    o.vz = dir.z * speed;
+    o.dist = 0;
+    o.range = range;
+    o.radius = radius;
+    o.damage = damage;
+    o.charge = charge;
+    o.trailT = 0;
+    o.onCameraKick = ctx.onCameraKick;
+    o.onScreenFlash = ctx.onScreenFlash;
+    o.onHitStop = ctx.onHitStop;
+    this.vfx.earthBoulderLaunch(ox, oy, oz, dir.x, dir.y, dir.z, speed, range / speed + 0.12);
+    this.castHits = 0;
+  }
+
+  /** Earth 3 — Earth Spike: jagged pillar erupts under the target, rocks blast outward. */
+  private earthSpike(ctx: PowerCastContext): void {
+    const spec = ELEMENTS.earth.move;
+    const px = ctx.playerPos.x;
+    const pz = ctx.playerPos.z;
+    const range = spec.range ?? 18;
+    const radius = spec.radius ?? 2.6;
+    const camera = ctx.camera;
+    camera.getWorldDirection(this.tmpDir);
+    const wall = raycastCity(camera.position, this.tmpDir, range);
+    let tx: number;
+    let tz: number;
+    if (wall) {
+      tx = wall.x;
+      tz = wall.z;
+    } else {
+      this.flatForward(ctx, this.tmpDir);
+      tx = px + this.tmpDir.x * range;
+      tz = pz + this.tmpDir.z * range;
+    }
+    const dx = tx - px;
+    const dz = tz - pz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > range) {
+      tx = px + (dx / dist) * range;
+      tz = pz + (dz / dist) * range;
+    }
+    const lim = WORLD.HALF - 0.5;
+    tx = clamp(tx, -lim, lim);
+    tz = clamp(tz, -lim, lim);
+
+    this.hits.length = 0;
+    this.enemies.queryRadius(tx, tz, radius, this.hits, { fromX: px, fromZ: pz });
+    let hits = 0;
+    for (let i = 0; i < this.hits.length; i++) {
+      const e = this.hits[i]!;
+      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'earth', 'move');
+      if (outcome.hit) {
+        hits++;
+        this.enemies.knockback(e, e.pos.x - tx, e.pos.z - tz, 8);
+        const gyE = walkHeight(e.pos.x, e.pos.z);
+        this.tmpC.set(e.pos.x, gyE + e.hitBaseY + e.bodyY, e.pos.z);
+        this.vfx.impact('earth', this.tmpC, { heavy: true, radius: 1.0 });
+        this.comboBurst(outcome, e.pos.x, gyE + 1, e.pos.z);
+      }
+    }
+    this.hits.length = 0;
+    this.castHits = hits;
+
+    const gy = walkHeight(tx, tz);
+    this.vfx.earthSpikeErupt(tx, tz, radius);
+    this.placePatch(tx, tz, gy, radius * 0.9, 3.0);
+    if (hits > 0) this.audio.elementImpact('earth');
+  }
+
   // ------------------------------------------------------------------ delayed attack updates
 
   private updateAttacks(dt: number, camera: THREE.PerspectiveCamera, playerPos: THREE.Vector3): void {
-    // charging flourish in the hand (hold C while wind/fire is active)
+    // charging flourish while holding the cast button (all four elements charge their heavy)
     if (this.holdActive && this.holdT >= 0.12) {
       const id = this.state.active;
-      if (id === 'wind' || id === 'fire') {
+      if (id) {
         this.holdEmit -= dt;
         if (this.holdEmit <= 0) {
           this.holdEmit = 0.08;
           const charge = clamp(this.holdT / 1.15, 0, 1);
-          const hand = this.handWorld(camera, this.tmpA);
-          if (id === 'wind') this.vfx.windOrbCharge(hand.x, hand.y, hand.z, charge);
-          else this.vfx.fireChargeOrb(hand.x, hand.y, hand.z, charge);
+          if (id === 'earth') {
+            this.holdPhase += 0.65;
+            this.vfx.earthBoulderCharge(playerPos.x, playerPos.y + 0.95, playerPos.z, charge, this.holdPhase);
+          } else {
+            const hand = this.handWorld(camera, this.tmpA);
+            if (id === 'wind') this.vfx.windOrbCharge(hand.x, hand.y, hand.z, charge);
+            else if (id === 'fire') this.vfx.fireChargeOrb(hand.x, hand.y, hand.z, charge);
+            else this.vfx.waterOrbCharge(hand.x, hand.y, hand.z, charge);
+          }
         }
       }
     } else {
@@ -1115,7 +1197,9 @@ export class Powers {
         o.trailT -= dt;
         if (o.trailT <= 0) {
           o.trailT = 0.03;
-          this.vfx.windOrbTrail(o.x, o.y, o.z, o.dx, o.dy, o.dz);
+          if (o.element === 'water') this.vfx.waterOrbTrail(o.x, o.y, o.z, o.dx, o.dy, o.dz);
+          else if (o.element === 'earth') this.vfx.earthBoulderTrail(o.x, o.y, o.z, o.dx, o.dy, o.dz);
+          else this.vfx.windOrbTrail(o.x, o.y, o.z, o.dx, o.dy, o.dz);
         }
         if (wall || hit || o.dist >= o.range) this.detonateOrb(playerPos);
       }
@@ -1195,6 +1279,81 @@ export class Powers {
         }
       }
     }
+
+    if (this.wave.active) {
+      const w = this.wave;
+      if (dt > 0) {
+        const stepDist = w.speed * dt;
+        w.y = walkHeight(w.x, w.z) + 1.0;
+        this.tmpA.set(w.x, w.y, w.z);
+        this.tmpB.set(w.dx, 0, w.dz);
+        const wall = raycastCity(this.tmpA, this.tmpB, stepDist + 0.45);
+        w.x += w.dx * stepDist;
+        w.z += w.dz * stepDist;
+        w.travelled += stepDist;
+        for (const e of this.enemies.enemies) {
+          if (e.state !== 'active') continue;
+          if (w.hitIds.includes(e.id)) continue;
+          const dx = e.pos.x - w.x;
+          const dz = e.pos.z - w.z;
+          const rr = w.radius + e.radius;
+          if (dx * dx + dz * dz > rr * rr) continue;
+          const outcome = this.enemies.hitElement(e, w.damage, 'water', 'move');
+          w.hitIds.push(e.id);
+          if (outcome.hit) {
+            this.castHits++;
+            this.enemies.knockback(e, w.dx, w.dz, 7);
+            const gyE = walkHeight(e.pos.x, e.pos.z);
+            this.tmpC.set(e.pos.x, gyE + e.hitBaseY + e.bodyY, e.pos.z);
+            this.vfx.impact('water', this.tmpC, { heavy: false, radius: 1.2 });
+            this.comboBurst(outcome, e.pos.x, gyE + 1, e.pos.z);
+          }
+        }
+        w.trailT -= dt;
+        if (w.trailT <= 0) {
+          w.trailT = 0.035;
+          this.vfx.tidalWaveTrail(w.x, w.y, w.z, w.dx, w.dz, w.radius);
+        }
+        if (wall || w.travelled >= w.range) {
+          w.active = false;
+          this.vfx.tidalWaveCrash(w.x, w.z, w.radius);
+          w.onCameraKick?.(0.2);
+          w.onScreenFlash?.('water', 0.22);
+          if (this.castHits > 0) this.audio.elementImpact('water');
+        }
+      }
+    }
+
+    if (this.earthRing.active) {
+      const er = this.earthRing;
+      er.t += dt;
+      if (er.t >= 0.42) {
+        er.active = false;
+        this.hits.length = 0;
+        this.enemies.queryRadius(er.x, er.z, er.radius, this.hits, { fromX: er.x, fromZ: er.z });
+        let hits = 0;
+        for (let i = 0; i < this.hits.length; i++) {
+          const e = this.hits[i]!;
+          const outcome = this.enemies.hitElement(e, er.damage, 'earth', 'light');
+          if (outcome.hit) {
+            hits++;
+            this.enemies.knockback(e, e.pos.x - er.x, e.pos.z - er.z, er.knockback);
+            const gyE = walkHeight(e.pos.x, e.pos.z);
+            this.tmpC.set(e.pos.x, gyE + e.hitBaseY + e.bodyY, e.pos.z);
+            this.vfx.impact('earth', this.tmpC, { heavy: false, radius: 1.0 });
+            this.comboBurst(outcome, e.pos.x, gyE + 1, e.pos.z);
+          }
+        }
+        this.hits.length = 0;
+        this.castHits = hits;
+        const gyR = walkHeight(er.x, er.z);
+        this.vfx.earthRockBurst(er.x, gyR, er.z, er.radius);
+        er.onCameraKick?.(0.28);
+        er.onScreenFlash?.('earth', 0.42);
+        if (hits > 0) er.onHitStop?.(0.05);
+        this.audio.elementImpact('earth');
+      }
+    }
   }
 
   private detonateOrb(playerPos: THREE.Vector3): void {
@@ -1206,124 +1365,38 @@ export class Powers {
     let hits = 0;
     for (let i = 0; i < this.hits.length; i++) {
       const e = this.hits[i]!;
-      const outcome = this.enemies.hitElement(e, o.damage, 'wind', 'heavy');
+      const outcome = this.enemies.hitElement(e, o.damage, o.element, 'heavy');
       if (outcome.hit) {
         hits++;
-        this.enemies.knockback(e, e.pos.x - o.x, e.pos.z - o.z, 12);
+        this.enemies.knockback(e, e.pos.x - o.x, e.pos.z - o.z, o.element === 'earth' ? 10 : 12);
         this.comboBurst(outcome, e.pos.x, walkHeight(e.pos.x, e.pos.z) + 1, e.pos.z);
       }
     }
     this.hits.length = 0;
     this.castHits = hits;
-    const gy = walkHeight(o.x, o.z);
-    this.vfx.windDome(o.x, Math.max(o.y, gy + 0.6), o.z, r);
-    o.onCameraKick?.(0.42);
-    o.onScreenFlash?.('wind', 0.6);
-    if (hits > 0) o.onHitStop?.(0.07);
-    this.audio.elementImpact('wind');
+    if (o.element === 'water') {
+      this.vfx.waterSplash(o.x, o.z, r);
+      if (hits > 0) o.onHeal?.(ELEMENTS.water.heavy.heal ?? 10);
+      o.onCameraKick?.(0.4);
+      o.onScreenFlash?.('water', 0.52);
+      if (hits > 0) o.onHitStop?.(0.06);
+    } else if (o.element === 'earth') {
+      this.vfx.earthBoulderBurst(o.x, o.z, r);
+      o.onCameraKick?.(0.46);
+      o.onScreenFlash?.('earth', 0.6);
+      if (hits > 0) o.onHitStop?.(0.08);
+    } else {
+      const gy = walkHeight(o.x, o.z);
+      this.vfx.windDome(o.x, Math.max(o.y, gy + 0.6), o.z, r);
+      o.onCameraKick?.(0.42);
+      o.onScreenFlash?.('wind', 0.6);
+      if (hits > 0) o.onHitStop?.(0.07);
+    }
+    this.audio.elementImpact(o.element);
   }
 
   private handWorld(camera: THREE.PerspectiveCamera, out: THREE.Vector3): THREE.Vector3 {
     return out.set(-0.28, -0.24, -0.45).applyQuaternion(camera.quaternion).add(camera.position);
-  }
-
-  private coneLaser(ctx: PowerCastContext, element: ElementId, range: number, hits: number): void {
-    ctx.camera.getWorldDirection(this.tmpDir);
-    const wall = raycastCity(ctx.camera.position, this.tmpDir, range * 0.85);
-    const end = this.tmpB.copy(ctx.camera.position).addScaledVector(this.tmpDir, wall ? wall.t : range * 0.85);
-    const hand = this.handWorld(ctx.camera, this.tmpA);
-    this.vfx.beam(element, hand, end, { heavy: true, width: 1.4 });
-    if (hits === 0) this.vfx.impact(element, end, { heavy: true });
-  }
-
-  private earthLaser(ctx: PowerCastContext): void {
-    const spec = ELEMENTS.earth.light;
-    const range = spec.range ?? 18;
-    const radius = spec.radius ?? 1.1;
-    const origin = ctx.camera.position;
-    const dir = ctx.camera.getWorldDirection(this.tmpDir);
-    if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
-    const wall = raycastCity(origin, dir, range);
-    const wallT = wall ? wall.t : range;
-    const hit = this.enemies.raycast(origin, dir, wallT);
-    const end = this.tmpB;
-    if (hit) end.copy(hit.point);
-    else if (wall) end.set(wall.x, wall.y, wall.z);
-    else {
-      end.copy(origin).addScaledVector(dir, range);
-      const lim = WORLD.HALF - 0.5;
-      end.x = clamp(end.x, -lim, lim);
-      end.z = clamp(end.z, -lim, lim);
-      end.y = walkHeight(end.x, end.z) + 0.08;
-    }
-
-    this.hits.length = 0;
-    this.enemies.queryRadius(end.x, end.z, radius, this.hits, { fromX: ctx.playerPos.x, fromZ: ctx.playerPos.z });
-    for (let i = 0; i < this.hits.length; i++) {
-      const e = this.hits[i]!;
-      this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'earth', 'light');
-    }
-    this.castHits = this.hits.length;
-    this.hits.length = 0;
-
-    const hand = this.handWorld(ctx.camera, this.tmpA);
-    this.vfx.beam('earth', hand, end, { heavy: false });
-    this.vfx.impact('earth', end, { heavy: true, radius });
-    this.vfx.shockwave('earth', end.x, end.z, radius * 2.4, true);
-    this.audio.elementImpact('earth');
-  }
-
-  private earthSpikes(ctx: PowerCastContext): void {
-    const spec = ELEMENTS.earth.heavy;
-    const px = ctx.playerPos.x;
-    const pz = ctx.playerPos.z;
-    const range = spec.range ?? 20;
-    const camera = ctx.camera;
-    camera.getWorldDirection(this.tmpDir);
-    const hit = raycastCity(camera.position, this.tmpDir, range);
-    let tx: number;
-    let tz: number;
-    if (hit) {
-      tx = hit.x;
-      tz = hit.z;
-    } else {
-      this.flatForward(ctx, this.tmpDir);
-      tx = px + this.tmpDir.x * range;
-      tz = pz + this.tmpDir.z * range;
-    }
-    const dx = tx - px;
-    const dz = tz - pz;
-    const dist = Math.hypot(dx, dz);
-    if (dist > range) {
-      tx = px + (dx / dist) * range;
-      tz = pz + (dz / dist) * range;
-    }
-    const lim = WORLD.HALF - 0.5;
-    tx = clamp(tx, -lim, lim);
-    tz = clamp(tz, -lim, lim);
-
-    this.hits.length = 0;
-    this.enemies.queryRadius(tx, tz, spec.radius ?? 3, this.hits, { fromX: px, fromZ: pz });
-    for (let i = 0; i < this.hits.length; i++) {
-      const e = this.hits[i]!;
-      const outcome = this.enemies.hitElement(e, spec.damage * ctx.damageMul, 'earth', 'heavy');
-      const gyE = walkHeight(e.pos.x, e.pos.z);
-      this.comboBurst(outcome, e.pos.x, gyE + 1, e.pos.z);
-    }
-    this.castHits = this.hits.length;
-    this.hits.length = 0;
-
-    const gy = walkHeight(tx, tz);
-    const center = this.tmpA.set(tx, gy + 0.1, tz);
-    const hand = this.handWorld(camera, this.tmpC);
-    const target = this.tmpD.set(tx, gy + 0.3, tz);
-    this.vfx.beam('earth', hand, target, { heavy: true, width: 1.4 });
-    this.vfx.impact('earth', center, { heavy: true, radius: 1.8 });
-    this.vfx.shockwave('earth', tx, tz, (spec.radius ?? 3) * 2.1, true);
-    this.vfx.groundGlyph('earth', tx, tz, (spec.radius ?? 3) * 1.15, 1.9);
-    this.audio.elementImpact('earth');
-
-    this.placePatch(tx, tz, gy, spec.radius ?? 3, spec.patchTime ?? 5);
   }
 
   // ------------------------------------------------------------------ Earth patches + molten

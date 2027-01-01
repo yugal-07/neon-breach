@@ -35,7 +35,10 @@ generated in code. There are no servers, accounts, or external assets to downloa
   `V` power on one shared energy bar (max 100, refills after 1 s; each wakizashi hit restores 15).
   Only one element is active at a time; switch with `5`–`8` or `X` (1.5 s cooldown). Tap `C` for
   light, hold `C` for 0.35 s (longer charges Wind/Fire heavy) then release for heavy.
-  - **Water:** `Whip` (light), `Freeze Wave` (heavy), `Ice Slide` (`V`, movement).
+  - **Water:** `WATER CRESCENT` (light) — a clean crescent water slash sweeping across the front;
+    `SWIRLING ORB` (heavy) — hold to gather a churning water sphere, release to launch it and burst in
+    a foamy splash (freezes/heals like the old heavy); `TIDAL WAVE` (`V`) — a wide rolling wave wall
+    that surges down the lane, hits everything it passes and crashes.
   - **Wind:** `CYCLONE` (light) — coiling wind-up then a wide spinning ground vortex sweep that
     pushes nearby yōkai; `VORTEX ORB` (heavy) — hold to charge an orb in the hand, release to launch
     it and detonate in a wind-dome blast; `GALE CANNON` (`V`) — a spiralling ring tunnel that pierces
@@ -43,7 +46,10 @@ generated in code. There are no servers, accounts, or external assets to downloa
   - **Fire:** `FLAME WHIP` (light) — overhead arcing fire plume slash; `HOVERING SUN` (heavy) — marks
     the aim point with a hovering sun, drops a fire column and detonates in a big AoE; `FIRE RING`
     (`V`) — a flat spinning fire disc projectile that hits along its path and shatters.
-  - **Earth:** `Rock` (light), `Spikes` (heavy), `Pillar` (`V`, cover).
+  - **Earth:** `ROCK RING` (light) — stomp cracks the ground, orbiting boulders gather around you and
+    blast outward; `BOULDER LAUNCH` (heavy) — hold to gather boulders, release to hurl a rock clump
+    that bursts on impact; `EARTH SPIKE` (`V`) — a jagged spike erupts under the aim point and rocks
+    blast outward in a dust wave, leaving a short-lived earth patch.
 
   Powers work with any weapon, leave weapon/ammo unchanged and drive flash frames, slash arcs,
   shockwave rings and element ground glyphs. Water applies `wet`, Wind `airborne`, Fire `burning`,

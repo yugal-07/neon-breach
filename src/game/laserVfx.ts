@@ -50,6 +50,8 @@ const EARTH_DUST: RGB = [0.62, 0.47, 0.27];
 const WIND_RIBBON: RGB = [0.82, 1.9, 2.15];
 const WIND_HOT: RGB = [2.2, 3.0, 3.2];
 const FIRE_RIBBON: RGB = [3.1, 0.95, 0.2];
+const WATER_RIBBON: RGB = [0.85, 1.9, 2.6];
+const WATER_HOT: RGB = [2.2, 3.0, 3.5];
 const LEAF_COLORS: RGB[] = [
   [0.6, 0.42, 0.14],
   [0.78, 0.6, 0.22],
@@ -1114,6 +1116,9 @@ class RibbonLayer {
     alpha: number,
     arc = 0,
     curl = 0,
+    vx = 0,
+    vy = 0,
+    vz = 0,
   ): void {
     let slot: RibbonSlot | null = null;
     for (let i = 0; i < this.cap; i++) {
@@ -1134,9 +1139,9 @@ class RibbonLayer {
     slot.x = x;
     slot.y = y;
     slot.z = z;
-    slot.vx = 0;
-    slot.vy = 0;
-    slot.vz = 0;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
     // normalize axis; build side/up basis for tunnel, loop and whip modes
     let al = Math.hypot(ax, ay, az);
     if (al < 1e-5) {
@@ -1227,7 +1232,7 @@ class RibbonLayer {
       this._px = s.x + s.ax * l + s.sx * ca * rad + s.ux * sa * rad;
       this._py = s.y + s.ay * l + s.sy * ca * rad + s.uy * sa * rad;
       this._pz = s.z + s.az * l + s.sz * ca * rad + s.uz * sa * rad;
-    } else {
+    } else if (s.mode === 4) {
       // whip arc: starts at anchor, arches up, sweeps down to the target
       const l = u * s.len;
       const raise = Math.sin(u * Math.PI) * s.arc;
@@ -1235,6 +1240,22 @@ class RibbonLayer {
       this._px = s.x + s.ax * l + s.ux * raise + s.sx * curl;
       this._py = s.y + s.ay * l + s.uy * raise + s.sy * curl;
       this._pz = s.z + s.az * l + s.uz * raise + s.sz * curl;
+    } else if (s.mode === 5) {
+      // crescent arc swept at a fixed radius around the facing axis, tips curling back
+      const th = (u - 0.5) * s.turns;
+      const f = Math.cos(th) * s.len;
+      const lat = Math.sin(th) * s.len;
+      this._px = s.x + s.ax * f + s.sx * lat;
+      this._py = s.y + s.ay * f + s.uy * lat + Math.sin(u * Math.PI) * s.curl;
+      this._pz = s.z + s.az * f + s.sz * lat;
+    } else {
+      // tidal crest: wide curved wave wall, taller and bulging forward in the middle
+      const lat = (u - 0.5) * 2 * s.r0;
+      const arch = 0.4 + 0.6 * Math.cos((u - 0.5) * Math.PI);
+      const forward = s.arc * arch;
+      this._px = s.x + s.sx * lat + s.ax * forward;
+      this._py = s.y + s.r1 * arch;
+      this._pz = s.z + s.sz * lat + s.az * forward;
     }
   }
 
@@ -1317,7 +1338,9 @@ class RibbonLayer {
           wy /= wl;
           wz /= wl;
         }
-        const taper = s.mode === 4 ? Math.sin(Math.min(1, u * 1.02) * Math.PI) * 0.8 + 0.2 : 0.68 + 0.32 * Math.sin(u * Math.PI);
+        const taper = s.mode === 4 || s.mode === 5
+          ? Math.sin(Math.min(1, u * 1.02) * Math.PI) * 0.8 + 0.2
+          : 0.68 + 0.32 * Math.sin(u * Math.PI);
         const half = s.width * taper * 0.5;
         const va = base + j * 2;
         const vb = va + 1;
@@ -1414,6 +1437,15 @@ interface Rock {
   life: number;
   maxLife: number;
   grav: number;
+  /** 0 = ballistic, 1 = orbiting a center point (rock ring / hold charge). */
+  orb: number;
+  orcx: number;
+  orcy: number;
+  orcz: number;
+  orR: number;
+  orA: number;
+  orW: number;
+  orY: number;
 }
 
 interface Spike {
@@ -1594,6 +1626,14 @@ export class LaserVfx {
         life: 0,
         maxLife: 1,
         grav: 16,
+        orb: 0,
+        orcx: 0,
+        orcy: 0,
+        orcz: 0,
+        orR: 0,
+        orA: 0,
+        orW: 0,
+        orY: 0,
       });
     }
     this.rockMesh.instanceMatrix.needsUpdate = true;
@@ -2171,6 +2211,429 @@ export class LaserVfx {
     this.fxGroundRing('fire', x, z, 2.1, false);
   }
 
+  // ------------------------------------------------------------------ water & earth signature attacks
+
+  /** Water 1 — Water Crescent: clean crescent water slash sweeping across the caster's front. */
+  waterCrescent(px: number, gy: number, pz: number, dx: number, dz: number, range: number): void {
+    const r = Math.max(2.4, range * 0.82);
+    const sweep = 2.15;
+    const layers = this.vfxTier >= 1 ? 2 : 1;
+    for (let i = 0; i < layers; i++) {
+      this.ribbons.spawn(
+        5, px, gy + 0.9 + i * 0.12, pz, dx, 0, dz, r * (1 - i * 0.16), 0, 0, 1, sweep, 0, 0,
+        i === 0 ? 0.66 : 0.3, i === 0 ? 0.36 : 0.3, i * 0.05,
+        i === 0 ? WATER_RIBBON[0] : WATER_HOT[0],
+        i === 0 ? WATER_RIBBON[1] : WATER_HOT[1],
+        i === 0 ? WATER_RIBBON[2] : WATER_HOT[2],
+        i === 0 ? 0.95 : 0.9, 0, 1.35 - i * 0.35,
+      );
+    }
+    const sx = -dz;
+    const sz = dx;
+    const n = Math.max(1, Math.round((this.vfxTier >= 1 ? 15 : 8) * this.particleMul));
+    for (let i = 0; i < n; i++) {
+      const th = rand(-0.5, 0.5) * sweep;
+      const rr = r * rand(0.9, 1.04);
+      const cx = px + dx * Math.cos(th) * rr + sx * Math.sin(th) * rr;
+      const cz = pz + dz * Math.cos(th) * rr + sz * Math.sin(th) * rr;
+      const cy = gy + 0.95 + Math.sin((th / sweep + 0.5) * Math.PI) * 1.2 + rand(-0.15, 0.3);
+      if (i % 3 === 0) {
+        this.streaks.spawn(
+          cx, cy, cz,
+          dx * rand(1, 3) + sx * rand(-2, 2), rand(0.2, 1.4), dz * rand(1, 3) + sz * rand(-2, 2),
+          WATER_DROP[0], WATER_DROP[1], WATER_DROP[2],
+          rand(0.18, 0.34), 0.11, 0.03, 4, 1.4, rand(0, TAU), rand(-4, 4),
+        );
+      } else {
+        this.bubble.spawn(
+          cx, cy, cz,
+          dx * rand(0.6, 2) + sx * rand(-1, 1), rand(0.1, 1.1), dz * rand(0.6, 2) + sz * rand(-1, 1),
+          WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2],
+          rand(0.2, 0.38), 0.07, 0.13, -1.0, 1.6, 0, 0,
+        );
+      }
+    }
+    const nSpray = Math.max(1, Math.round((this.vfxTier >= 1 ? 7 : 3) * this.particleMul));
+    for (let i = 0; i < nSpray; i++) {
+      const th = rand(-0.45, 0.45) * sweep;
+      const rr = r * rand(0.88, 1);
+      this.smoke.spawn(
+        px + dx * Math.cos(th) * rr + sx * Math.sin(th) * rr,
+        gy + 0.9 + Math.sin((th / sweep + 0.5) * Math.PI) * 1.2,
+        pz + dz * Math.cos(th) * rr + sz * Math.sin(th) * rr,
+        randBell() * 0.8, rand(0.2, 0.9), randBell() * 0.8,
+        WATER_WHITE[0], WATER_WHITE[1], WATER_WHITE[2],
+        rand(0.24, 0.42), 0.16, 0.3, -0.4, 1.8, rand(0, TAU), rand(-2, 2),
+      );
+    }
+    this.fxSlash('water', px + dx * r * 0.72, gy + 1.15, pz + dz * r * 0.72, 1.3, Math.atan2(dx, dz), false);
+    this.fxGroundRing('water', px + dx * r * 0.62, pz + dz * r * 0.62, 2.3, false);
+    if (this.vfxTier >= 1) this.fxGlyph('water', px + dx * r * 0.62, pz + dz * r * 0.62, 1.7, 1.0);
+  }
+
+  /** Water orb charge: swirling sphere in the palm while holding heavy. */
+  waterOrbCharge(x: number, y: number, z: number, charge: number): void {
+    this.bill.spawn(
+      4, x, y, z, 0.3 + charge * 0.12, 0.55 + charge * 0.42, 0.14,
+      WATER_RIBBON[0], WATER_RIBBON[1], WATER_RIBBON[2], 0.9,
+      0, 0, Math.random(), 4, 0.5, 1.5,
+    );
+    const coils = this.vfxTier >= 1 ? 2 : 1;
+    for (let i = 0; i < coils; i++) {
+      this.ribbons.spawn(
+        0, x, y - 0.2, z, 0, 1, 0, 0.34, 0.26 + charge * 0.16, 0.34 + charge * 0.2,
+        0.8, 1.65, (i / coils) * TAU + rand(-0.2, 0.2), 15, 0.09, 0.24, 0,
+        WATER_RIBBON[0], WATER_RIBBON[1], WATER_RIBBON[2], 0.95,
+      );
+    }
+    this.bubble.spawn(
+      x + randBell() * 0.14, y + randBell() * 0.12, z + randBell() * 0.14,
+      randBell() * 0.3, rand(0.1, 0.6), randBell() * 0.3,
+      WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2],
+      rand(0.18, 0.3), 0.06, 0.1, -0.6, 1.6, 0, 0,
+    );
+  }
+
+  /** Swirling water orb launch (moving vortex sphere with a trailing swirl). */
+  waterOrbLaunch(x: number, y: number, z: number, dx: number, dy: number, dz: number, speed: number, life: number, charge: number): void {
+    const vx = dx * speed;
+    const vy = dy * speed;
+    const vz = dz * speed;
+    this.bill.spawn(
+      4, x, y, z, 0.5, 0.88 + charge * 0.46, life,
+      WATER_RIBBON[0], WATER_RIBBON[1], WATER_RIBBON[2], 0.95,
+      0, 0, Math.random(), 4, 0.2, 1.2, vx, vy, vz,
+    );
+    this.bill.spawn(
+      3, x, y, z, 0.55, 1.0 + charge * 0.42, life,
+      WATER_HOT[0], WATER_HOT[1], WATER_HOT[2], 0.8,
+      rand(0, TAU), 5, Math.random(), 4, 0.2, 1.2, vx, vy, vz,
+    );
+    const coils = this.vfxTier >= 1 ? 2 : 1;
+    for (let i = 0; i < coils; i++) {
+      this.ribbons.spawn(
+        2, x, y, z, dx, dy, dz, 1.6 + charge * 0.5, 0.4 + charge * 0.14, 0.26, 1, 1.65,
+        (i / coils) * TAU, 12, 0.17, life, 0,
+        WATER_RIBBON[0], WATER_RIBBON[1], WATER_RIBBON[2], 0.9,
+        0, 0, vx, vy, vz,
+      );
+    }
+  }
+
+  /** Trail while the swirling orb flies. */
+  waterOrbTrail(x: number, y: number, z: number, dx: number, dy: number, dz: number): void {
+    const back = -rand(1.2, 3.0);
+    this.bubble.spawn(
+      x + randBell() * 0.2, y + randBell() * 0.2, z + randBell() * 0.2,
+      dx * back + randBell() * 0.7, dy * back + randBell() * 0.6, dz * back + randBell() * 0.7,
+      WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2],
+      rand(0.22, 0.38), 0.1, 0.14, -0.6, 1.6, 0, 0,
+    );
+    if (this.vfxTier >= 1) {
+      this.smoke.spawn(
+        x + randBell() * 0.2, y + randBell() * 0.2, z + randBell() * 0.2,
+        dx * back * 0.5 + randBell() * 0.4, randBell() * 0.4, dz * back * 0.5 + randBell() * 0.4,
+        WATER_WHITE[0], WATER_WHITE[1], WATER_WHITE[2],
+        rand(0.24, 0.4), 0.16, 0.32, -0.4, 1.8, rand(0, TAU), rand(-2, 2),
+      );
+    }
+  }
+
+  /** Water orb detonation: foamy splash dome, falling droplets and a wide ripple ring. */
+  waterSplash(x: number, z: number, radius: number): void {
+    const gy = walkHeight(x, z);
+    this.fxA.set(x, gy + 0.55, z);
+    this.impact('water', this.fxA, { heavy: true, radius });
+    this.fxFlash('water', x, gy + 0.9, z, radius * 0.85, true);
+    if (this.vfxTier >= 1) {
+      this.bill.spawn(
+        5, x, gy + 0.1, z, radius * 0.4, radius * 1.75, 0.5,
+        WATER_RIBBON[0], WATER_RIBBON[1], WATER_RIBBON[2], 0.85,
+        0, 0, Math.random(), 4, 0.4, 1.4,
+      );
+      this.fxSlash('water', x, gy + 1.1, z, radius * 0.8, rand(0, TAU), true);
+      this.fxGroundRing('water', x, z, radius * 1.35, true);
+      this.fxGroundRing('water', x, z, radius * 0.8, false);
+      this.fxGlyph('water', x, z, radius * 0.9, 1.4);
+    }
+    const nFoam = Math.max(1, Math.round((this.vfxTier >= 2 ? 18 : this.vfxTier >= 1 ? 12 : 6) * this.particleMul));
+    for (let i = 0; i < nFoam; i++) {
+      this.spawnRadialBurst(
+        this.smoke, x, gy + 0.4, z, radius * 0.25, 1.5, 4.5, 0.5,
+        0.26, 0.6, 0.6, -1.6, 1.6, WATER_WHITE, rand(0.85, 1.15), 1,
+      );
+    }
+    const nBub = Math.max(1, Math.round(8 * this.particleMul));
+    for (let i = 0; i < nBub; i++) {
+      this.spawnRadialBurst(
+        this.bubble, x, gy + 0.35, z, radius * 0.25, 1.5, 4, 0.3,
+        0.08, 0.16, 0.45, -1.2, 1.8, WATER_CYAN, rand(0.85, 1.15), 1,
+      );
+    }
+    const nDrop = Math.max(1, Math.round((this.vfxTier >= 2 ? 22 : this.vfxTier >= 1 ? 14 : 7) * this.particleMul));
+    for (let i = 0; i < nDrop; i++) {
+      this.spawnRadialBurst(
+        this.streaks, x, gy + 0.5, z, radius * 0.2, 3.5, 9, 0.9,
+        0.12, 0.03, 0.45, 9, 1.2, i % 3 === 0 ? WATER_WHITE : WATER_DROP, rand(0.85, 1.2), 1,
+      );
+    }
+  }
+
+  /** Water 3 — Tidal Wave: a wide rolling wave wall that surges down the lane. */
+  tidalWaveLaunch(px: number, gy: number, pz: number, dx: number, dz: number, speed: number, life: number, width: number): void {
+    const vx = dx * speed;
+    const vz = dz * speed;
+    const crests = this.vfxTier >= 2 ? 3 : this.vfxTier >= 1 ? 2 : 1;
+    for (let i = 0; i < crests; i++) {
+      const lag = i * 0.55;
+      const h = 1.35 + i * 0.4;
+      this.ribbons.spawn(
+        6, px + dx * (1.6 - lag), gy + 0.08, pz + dz * (1.6 - lag), dx, 0, dz, 0,
+        width * (0.88 + i * 0.1), h, 1, 1, 0, 0, 0.72 - i * 0.12, life, i * 0.04,
+        WATER_RIBBON[0], WATER_RIBBON[1], WATER_RIBBON[2], i === 0 ? 0.9 : 0.72,
+        1.0 + i * 0.35, 0, vx, 0, vz,
+      );
+    }
+    this.ground.spawn(
+      0, px + dx * 1.6, gy + 0.1, pz + dz * 1.6, width * 0.72, width * 1.08, life,
+      WATER_RIBBON[0], WATER_RIBBON[1], WATER_RIBBON[2], 0.85,
+      rand(0, TAU), 3, Math.random(), 4, 0.85, 1.35, vx, 0, vz,
+    );
+    if (this.vfxTier >= 1) {
+      this.bill.spawn(
+        5, px + dx * 1.6, gy + 0.15, pz + dz * 1.6, width * 0.42, 2.6, life,
+        WATER_RIBBON[0], WATER_RIBBON[1], WATER_RIBBON[2], 0.75,
+        0, 0, Math.random(), 4, 0.4, 1.4, vx, 0, vz,
+      );
+    }
+  }
+
+  /** Foam, mist and droplets thrown off the advancing tidal crest. */
+  tidalWaveTrail(x: number, y: number, z: number, dx: number, dz: number, width: number): void {
+    const sx = -dz;
+    const sz = dx;
+    const n = Math.max(1, Math.round((this.vfxTier >= 1 ? 3 : 2) * this.particleMul));
+    for (let i = 0; i < n; i++) {
+      const lat = rand(-width, width) * 0.85;
+      const px = x + sx * lat + randBell() * 0.2;
+      const pz = z + sz * lat + randBell() * 0.2;
+      const py = y + rand(0.2, 1.3);
+      this.smoke.spawn(
+        px, py, pz,
+        -dx * rand(1, 3.2) + randBell() * 0.7, rand(0.4, 1.9), -dz * rand(1, 3.2) + randBell() * 0.7,
+        WATER_WHITE[0], WATER_WHITE[1], WATER_WHITE[2],
+        rand(0.26, 0.44), 0.18, 0.42, -0.9, 1.8, rand(0, TAU), rand(-2, 2),
+      );
+      if (i % 2 === 0) {
+        this.bubble.spawn(
+          px, py, pz,
+          -dx * rand(0.6, 2.2) + randBell() * 0.6, rand(0.3, 1.6), -dz * rand(0.6, 2.2) + randBell() * 0.6,
+          WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2],
+          rand(0.2, 0.36), 0.085, 0.15, -1.2, 1.6, 0, 0,
+        );
+      }
+      if (this.vfxTier >= 2) {
+        this.streaks.spawn(
+          px, py + 0.2, pz,
+          -dx * rand(2, 4) + sx * rand(-1.6, 1.6), rand(1, 3.4), -dz * rand(2, 4) + sz * rand(-1.6, 1.6),
+          WATER_DROP[0], WATER_DROP[1], WATER_DROP[2],
+          rand(0.18, 0.32), 0.1, 0.03, 8, 1.3, rand(0, TAU), rand(-4, 4),
+        );
+      }
+    }
+  }
+
+  /** Tidal wave crash at wall / end of range. */
+  tidalWaveCrash(x: number, z: number, radius: number): void {
+    this.waterSplash(x, z, radius);
+    const gy = walkHeight(x, z);
+    if (this.vfxTier >= 1) {
+      this.fxGroundRing('water', x, z, radius * 1.75, true);
+      this.fxGlyph('water', x, z, radius * 1.05, 1.5);
+      const n = Math.max(1, Math.round(12 * this.particleMul));
+      for (let i = 0; i < n; i++) {
+        this.spawnRadialBurst(
+          this.smoke, x, gy + 0.5, z, radius * 0.3, 2.5, 6.5, 0.7,
+          0.3, 0.7, 0.65, -1.4, 1.5, WATER_WHITE, rand(0.85, 1.15), 1,
+        );
+      }
+    }
+  }
+
+  /** Earth 1 — Rock Ring: stomp cracks the ground and a ring of boulders orbits the caster. */
+  earthRockRing(x: number, gy: number, z: number, radius: number, count: number): void {
+    this.fxGroundRing('earth', x, z, radius * 1.12, true);
+    if (this.vfxTier >= 1) this.fxGlyph('earth', x, z, radius * 0.85, 1.1);
+    this.fxA.set(x, gy + 0.12, z);
+    this.impact('earth', this.fxA, { heavy: false, radius: radius * 0.45 });
+    const nDust = Math.max(1, Math.round((this.vfxTier >= 1 ? 10 : 5) * this.particleMul));
+    for (let i = 0; i < nDust; i++) {
+      this.spawnRadialBurst(
+        this.smoke, x, gy + 0.2, z, radius * 0.3, 1.4, 4.4, 0.4,
+        0.22, 0.52, 0.55, 0.8, 1.8, i % 2 ? EARTH_DUST : EARTH_OCHRE, rand(0.8, 1.15), 1,
+      );
+    }
+    const n = Math.max(3, Math.round((this.vfxTier >= 2 ? count : this.vfxTier >= 1 ? count - 1 : 3) * Math.max(0.6, this.particleMul)));
+    for (let i = 0; i < n; i++) {
+      this.spawnOrbitRock(
+        x, gy, z, 1.85 + (i % 3) * 0.28, (i / n) * TAU + rand(-0.2, 0.2),
+        7.5 + (i % 2) * 1.6, 0.22 + (i % 3) * 0.04, 0.46, 0.9 + (i % 3) * 0.35,
+      );
+    }
+  }
+
+  /** Rock Ring burst: orbiting boulders blast outward with a dust cloud. */
+  earthRockBurst(x: number, gy: number, z: number, radius: number): void {
+    this.fxA.set(x, gy + 0.6, z);
+    this.impact('earth', this.fxA, { heavy: true, radius: radius * 0.55 });
+    this.fxFlash('earth', x, gy + 0.9, z, radius * 0.7, true);
+    if (this.vfxTier >= 1) {
+      this.fxSlash('earth', x, gy + 0.9, z, radius * 0.7, rand(0, TAU), true);
+      this.fxGroundRing('earth', x, z, radius * 1.35, true);
+      this.fxGlyph('earth', x, z, radius * 0.95, 1.5);
+    }
+    const nDust = Math.max(1, Math.round((this.vfxTier >= 2 ? 16 : this.vfxTier >= 1 ? 10 : 5) * this.particleMul));
+    for (let i = 0; i < nDust; i++) {
+      this.spawnRadialBurst(
+        this.smoke, x, gy + 0.35, z, radius * 0.3, 1.8, 6.0, 0.5,
+        0.26, 0.62, 0.7, 0.6, 1.7, i % 3 === 0 ? EARTH_OCHRE : EARTH_DUST, rand(0.8, 1.2), 1,
+      );
+    }
+    this.spawnRockBurst(
+      x, gy + 0.3, z, this.vfxTier >= 2 ? 18 : this.vfxTier >= 1 ? 12 : 5,
+      9.5, 7.2, 1.35 * Math.min(1.5, radius * 0.5),
+    );
+  }
+
+  /** Earth hold charge: boulders gathering into orbit around the caster. */
+  earthBoulderCharge(cx: number, cy: number, cz: number, charge: number, phase: number): void {
+    const n = this.vfxTier >= 1 ? 3 : 2;
+    for (let i = 0; i < n; i++) {
+      this.spawnOrbitRock(
+        cx, cy, cz, 1.7 + i * 0.2 + charge * 0.25, phase + (i / n) * TAU,
+        6.5 + charge * 3.5, 0.2 + i * 0.04 + charge * 0.06, 0.2, 1.0 + i * 0.12,
+      );
+    }
+    if (this.vfxTier >= 1) {
+      const a = rand(0, TAU);
+      this.smoke.spawn(
+        cx + Math.cos(a) * 0.9, cy - 0.2, cz + Math.sin(a) * 0.9,
+        Math.cos(a) * 0.6, 0.4, Math.sin(a) * 0.6,
+        EARTH_DUST[0], EARTH_DUST[1], EARTH_DUST[2],
+        rand(0.3, 0.46), 0.16, 0.34, 0.6, 1.6, rand(0, TAU), rand(-2, 2),
+      );
+    }
+  }
+
+  /** Earth 2 — Boulder Launch: a clump of boulders launches forward. */
+  earthBoulderLaunch(x: number, y: number, z: number, dx: number, dy: number, dz: number, speed: number, life: number): void {
+    const c = ELEMENT_VFX.earth;
+    const vx = dx * speed;
+    const vy = dy * speed;
+    const vz = dz * speed;
+    this.bill.spawn(
+      4, x, y, z, 0.6, 1.15, life, c.flash[0], c.flash[1], c.flash[2], 0.85,
+      0, 0, Math.random(), 4, 0.2, 1.2, vx, vy, vz,
+    );
+    this.bill.spawn(
+      3, x, y, z, 0.62, 1.1, life, c.accent[0], c.accent[1], c.accent[2], 0.55,
+      0, 4, Math.random(), 4, 0.2, 1.2, vx, vy, vz,
+    );
+    const rocks = this.vfxTier >= 1 ? 5 : 3;
+    for (let i = 0; i < rocks; i++) {
+      const a = (i / rocks) * TAU;
+      this.spawnRock(
+        x + Math.cos(a) * 0.2, y + Math.sin(a) * 0.2, z,
+        vx + Math.cos(a) * 0.7, vy + Math.sin(a) * 0.7, vz + randBell() * 0.5,
+        0.28 + (i === 0 ? 0.26 : i * 0.03), life, 0,
+      );
+    }
+  }
+
+  /** Dust and rock chips trailing the launched boulder. */
+  earthBoulderTrail(x: number, y: number, z: number, dx: number, dy: number, dz: number): void {
+    const back = -rand(1.2, 3.0);
+    this.smoke.spawn(
+      x + randBell() * 0.25, y + randBell() * 0.2, z + randBell() * 0.25,
+      dx * back + randBell() * 0.6, dy * back * 0.4 + 0.3 + randBell() * 0.4, dz * back + randBell() * 0.6,
+      EARTH_DUST[0], EARTH_DUST[1], EARTH_DUST[2],
+      rand(0.24, 0.42), 0.16, 0.36, 0.5, 1.8, rand(0, TAU), rand(-2, 2),
+    );
+    if (this.vfxTier >= 1) {
+      this.sparks.spawn(
+        x + randBell() * 0.2, y + randBell() * 0.2, z + randBell() * 0.2,
+        dx * back * 1.4 + randBell() * 0.8, rand(0.2, 1.2), dz * back * 1.4 + randBell() * 0.8,
+        EARTH_OCHRE[0], EARTH_OCHRE[1], EARTH_OCHRE[2],
+        rand(0.16, 0.3), 0.07, 0.016, 3, 1.6, 0, 0,
+      );
+      this.spawnRock(
+        x + randBell() * 0.15, y + randBell() * 0.15, z + randBell() * 0.15,
+        dx * back * 1.2 + randBell() * 0.8, rand(0.2, 1.0), dz * back * 1.2 + randBell() * 0.8,
+        rand(0.05, 0.09), 0.3, 9,
+      );
+    }
+  }
+
+  /** Boulder impact: heavy rock burst + wide dust wave. */
+  earthBoulderBurst(x: number, z: number, radius: number): void {
+    const gy = walkHeight(x, z);
+    this.earthRockBurst(x, gy, z, radius);
+    this.fxFlash('earth', x, gy + 1.3, z, radius * 0.95, true);
+    if (this.vfxTier >= 1) {
+      this.fxGroundRing('earth', x, z, radius * 1.8, true);
+      this.fxGlyph('earth', x, z, radius * 1.05, 1.7);
+      const n = Math.max(1, Math.round(8 * this.particleMul));
+      for (let i = 0; i < n; i++) {
+        this.spawnRadialBurst(
+          this.smoke, x, gy + 0.3, z, radius * 0.35, 2.5, 7, 0.6,
+          0.3, 0.7, 0.8, 0.5, 1.5, EARTH_DUST, rand(0.8, 1.15), 1,
+        );
+      }
+    }
+  }
+
+  /** Earth 3 — Earth Spike: jagged pillar erupts under the target and rocks blast outward. */
+  earthSpikeErupt(x: number, z: number, radius: number): void {
+    const gy = walkHeight(x, z);
+    const big = (this.vfxTier >= 1 ? 1.05 : 0.9) * radius;
+    this.spawnSpike(x, gy - 0.05, z, big * 0.9, 0.72, rand(0, TAU));
+    if (this.vfxTier >= 1) {
+      const n = this.vfxTier >= 2 ? 5 : 3;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * TAU + rand(-0.3, 0.3);
+        const rr = radius * rand(0.3, 0.55);
+        this.spawnSpike(x + Math.cos(a) * rr, gy - 0.08, z + Math.sin(a) * rr, big * rand(0.4, 0.6), 0.55 + i * 0.03, rand(0, TAU));
+      }
+    }
+    this.fxFlash('earth', x, gy + 0.7, z, radius * 0.75, true);
+    this.fxA.set(x, gy + 0.5, z);
+    this.impact('earth', this.fxA, { heavy: true, radius: radius * 0.7 });
+    this.fxSlash('earth', x, gy + 1.0, z, radius * 0.75, rand(0, TAU), true);
+    this.fxGroundRing('earth', x, z, radius * 1.45, true);
+    if (this.vfxTier >= 1) {
+      this.fxGroundRing('earth', x, z, radius * 0.9, false);
+      this.fxGlyph('earth', x, z, radius * 1.05, 1.8);
+    }
+    this.spawnRockBurst(
+      x, gy + 0.3, z, this.vfxTier >= 2 ? 16 : this.vfxTier >= 1 ? 10 : 5,
+      10, 7.5, 1.2 * Math.min(1.5, radius * 0.55),
+    );
+    const nDust = Math.max(1, Math.round((this.vfxTier >= 2 ? 18 : this.vfxTier >= 1 ? 11 : 6) * this.particleMul));
+    for (let i = 0; i < nDust; i++) {
+      this.spawnRadialBurst(
+        this.smoke, x, gy + 0.4, z, radius * 0.35, 2.2, 7.5, 0.7,
+        0.3, 0.72, 0.85, 0.4, 1.5, i % 3 === 0 ? EARTH_OCHRE : EARTH_DUST, rand(0.8, 1.2), 1,
+      );
+    }
+    const nSpark = this.vfxTier >= 1 ? Math.round(10 * this.particleMul) : 4;
+    for (let i = 0; i < nSpark; i++) {
+      this.spawnRadialBurst(
+        this.sparks, x, gy + 0.4, z, radius * 0.2, 4, 10, 0.5,
+        0.07, 0.02, 0.35, 6, 1.8, EARTH_OCHRE, rand(0.85, 1.2), 1,
+      );
+    }
+  }
+
   beam(element: ElementId, from: THREE.Vector3, to: THREE.Vector3, opts: LaserBeamOptions = {}): void {
     const heavy = opts.heavy ?? false;
     const st = BEAM_STYLE[element];
@@ -2576,12 +3039,21 @@ export class LaserVfx {
         continue;
       }
       rockAny = true;
-      r.vy -= r.grav * dt;
-      r.x += r.vx * dt;
-      r.y += r.vy * dt;
-      r.z += r.vz * dt;
-      r.rx += r.rvx * dt;
-      r.ry += r.rvy * dt;
+      if (r.orb === 1) {
+        r.orA += r.orW * dt;
+        r.x = r.orcx + Math.cos(r.orA) * r.orR;
+        r.z = r.orcz + Math.sin(r.orA) * r.orR;
+        r.y = r.orcy + r.orY + Math.sin(r.orA * 2.1) * 0.12;
+        r.rx += r.rvx * dt;
+        r.ry += r.rvy * dt;
+      } else {
+        r.vy -= r.grav * dt;
+        r.x += r.vx * dt;
+        r.y += r.vy * dt;
+        r.z += r.vz * dt;
+        r.rx += r.rvx * dt;
+        r.ry += r.rvy * dt;
+      }
       const fade = r.life < r.maxLife * 0.25 ? r.life / (r.maxLife * 0.25) : 1;
       const sc = r.size * fade;
       this.tmpPos.set(r.x, r.y, r.z);
@@ -2970,6 +3442,46 @@ export class LaserVfx {
     r.life = life;
     r.maxLife = life;
     r.grav = grav;
+    r.orb = 0;
+    this.rockDirty = true;
+  }
+
+  private spawnOrbitRock(
+    cx: number,
+    cy: number,
+    cz: number,
+    radius: number,
+    angle: number,
+    speed: number,
+    size: number,
+    life: number,
+    yOff: number,
+  ): void {
+    const r = this.rocks[this.rockCursor]!;
+    this.rockCursor = (this.rockCursor + 1) % MAX_ROCKS;
+    r.x = cx + Math.cos(angle) * radius;
+    r.y = cy + yOff;
+    r.z = cz + Math.sin(angle) * radius;
+    r.vx = 0;
+    r.vy = 0;
+    r.vz = 0;
+    r.rx = rand(0, TAU);
+    r.ry = rand(0, TAU);
+    r.rz = rand(0, TAU);
+    r.rvx = rand(-4, 4);
+    r.rvy = rand(-4, 4);
+    r.size = size;
+    r.life = life;
+    r.maxLife = life;
+    r.grav = 0;
+    r.orb = 1;
+    r.orcx = cx;
+    r.orcy = cy;
+    r.orcz = cz;
+    r.orR = radius;
+    r.orA = angle;
+    r.orW = speed;
+    r.orY = yOff;
     this.rockDirty = true;
   }
 

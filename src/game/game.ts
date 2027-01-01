@@ -4284,8 +4284,9 @@ export class Game {
     this.enemies.clear();
     const fx = -Math.sin(yaw);
     const fz = -Math.cos(yaw);
-    this.enemies.spawn('shambler', 99999, 0, 0, new THREE.Vector3(WORLD.SPAWN_X + fx * 5.5, 0, WORLD.SPAWN_Z + fz * 5.5));
-    this.enemies.spawn('shambler', 99999, 0, 0, new THREE.Vector3(WORLD.SPAWN_X + fx * 11, 0, WORLD.SPAWN_Z + fz * 11));
+    this.enemies.spawn('shambler', 99999, 0, 0, new THREE.Vector3(WORLD.SPAWN_X + fx * 3.0, 0, WORLD.SPAWN_Z + fz * 3.0));
+    this.enemies.spawn('shambler', 99999, 0, 0, new THREE.Vector3(WORLD.SPAWN_X + fx * 7.5, 0, WORLD.SPAWN_Z + fz * 7.5));
+    this.enemies.spawn('shambler', 99999, 0, 0, new THREE.Vector3(WORLD.SPAWN_X + fx * 12, 0, WORLD.SPAWN_Z + fz * 12));
     this.powers.state.energy = ENERGY.MAX;
     this.powers.state.switchReadyAt = 0;
     if (this.powers.activeElement !== id) this.powers.selectElement(id, this.elapsed);

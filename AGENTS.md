@@ -2,6 +2,11 @@
 
 Procedural Three.js FPS (Vite + TS, no backend/assets at runtime). `README.md` is the detailed gameplay/structure doc — don't duplicate it here.
 
+## Git & authorship
+
+- Do not open, create, or submit pull requests unless explicitly asked in that session; when asked, open them as the repository owner, never as a bot.
+- Commits must be authored and committed by the repository owner only. Never add a bot, AI agent, or `Co-authored-by` / other author trailer to any commit, contributor list, changelog, or PR body.
+
 ## Commands
 
 - `npm run dev` — dev server, `127.0.0.1:5173` (click **SET OUT**, needs pointer lock).
@@ -15,7 +20,7 @@ Procedural Three.js FPS (Vite + TS, no backend/assets at runtime). `README.md` i
 - `vite.config.ts`: production `base` is `/neon-breach/` (GitHub Pages subpath), dev is `/`. Relative URLs in `public/manifest.webmanifest` depend on this; don't hardcode absolute asset paths.
 - Deploy is automatic: push to `main` → `.github/workflows/pages.yml` (`npm ci && npm run build` → Pages). No manual deploy step; `dist/` is gitignored.
 - Boot is staged async (`src/main.ts` → `Game.init(step)` with yielded stages updating `#boot-label`). Changes to boot order/timing can trap the loader; font loading is capped at 1400ms by design.
-- Debug hooks: `?perf=1` overlay; `?vfx=1` auto-fires every element's light/heavy/move at stationary targets (includes all 3 wind + 3 fire attacks); `window.__NEON_BREACH__.perfReport()` returns FPS/frame-time/draw-call/triangle snapshot.
+- Debug hooks: `?perf=1` overlay; `?vfx=1` auto-fires every element's light/heavy/move at stationary targets (all 12 wind/fire/water/earth attacks); `window.__NEON_BREACH__.perfReport()` returns FPS/frame-time/draw-call/triangle snapshot.
 - Fullscreen/orientation-lock/PWA install only validate over HTTPS (LAN HTTP can't); iPhone Safari has no fullscreen API — see README touch section.
 - Quality profiles (Ultra/High/Turbo, `src/game/constants.ts`) gate geometry/textures/shadows/enemy caps per tier, desktop vs phone. `QualitySettings.vfx` (2/1/0) gates pooled elemental FX density (`LaserVfx.setQuality`): flash frames, slash arcs, crackle arcs and ground glyphs. Perf changes must check all tiers, not just desktop.
 - Persisted state is `localStorage` only (best score, settings, `neon-breach-quality`). No env vars, no server.
@@ -34,5 +39,5 @@ Procedural Three.js FPS (Vite + TS, no backend/assets at runtime). `README.md` i
 - `index.html` holds the HUD/menus/touch DOM (`#element-*`, `#touch-element/power/move`, etc.) that `game.ts`/`touch.ts` wire up — class/ID changes there break `collectEls()`, `updateHud()` and touch tests.
 - Everything procedural: world/enemies/textures/audio generated in `src/game/*`; no external assets to fetch, fonts are local subsets in `src/assets/fonts/`. `public/` only holds the PWA manifest and icons. `src/assets/vfx/laser/*.png` are local runtime textures extracted from the supplied Laser VFX pack and bundled by Vite; the raw `.unitypackage`/`.shadergraph` in `src/assets/vfx/` are source-only, not loaded at runtime.
 - `src/game/ammo.ts` is pure reserve/reload/drop logic with no DOM or Three.js imports — keep it testable under SSR; `weapon.ts` receives it via the `AmmoSource` interface.
-- `src/game/powers.ts` owns elemental casts, energy, patches/pillar, the left-hand view-model and the delayed Wind/Fire attack entities (vortex orb projectile, hovering sun, fire-ring projectile; state lives in `orb`/`sun`/`ring` fields and is advanced in `updateAttacks()`). Water/Earth use instant beams; Wind (`CYCLONE`/`VORTEX ORB`/`GALE CANNON`) and Fire (`FLAME WHIP`/`HOVERING SUN`/`FIRE RING`) have their own attack sets on light/heavy/`V`. `src/game/laserVfx.ts` owns the pooled laser streams/impacts using `src/assets/vfx/laser/*.png`, two batched quad-FX layers (`QuadFxLayer`: camera-facing flash/slash/arc/dome bursts and ground-aligned shockwave rings/glyphs that follow `walkHeight`) and one batched `RibbonLayer` (helix swirls, ground spirals, tunnel spirals, loop rings, whip arcs) — avoid per-cast mesh/material creation, and route wall checks through `city.ts` helpers. Per-element VFX palette/kind lives in `ELEMENT_VFX` (`constants.ts`).
+- `src/game/powers.ts` owns elemental casts, energy, patches/pillar, the left-hand view-model and the delayed attack entities (vortex/swirl orb or boulder projectile, hovering sun, fire-ring and tidal-wave projectiles, rock-ring burst; state lives in `orb`/`sun`/`ring`/`wave`/`earthRing` fields and is advanced in `updateAttacks()`). All four elements have their own light/heavy/`V` attack sets: Water (`WATER CRESCENT`/`SWIRLING ORB`/`TIDAL WAVE`), Wind (`CYCLONE`/`VORTEX ORB`/`GALE CANNON`), Fire (`FLAME WHIP`/`HOVERING SUN`/`FIRE RING`), Earth (`ROCK RING`/`BOULDER LAUNCH`/`EARTH SPIKE`). `src/game/laserVfx.ts` owns the pooled laser streams/impacts using `src/assets/vfx/laser/*.png`, two batched quad-FX layers (`QuadFxLayer`: camera-facing flash/slash/arc/dome bursts and ground-aligned shockwave rings/glyphs that follow `walkHeight`) and one batched `RibbonLayer` (helix swirls, ground spirals, tunnel spirals, loop rings, whip arcs, crescents, tidal crests) — avoid per-cast mesh/material creation, and route wall checks through `city.ts` helpers. Earth orbiting rocks reuse the instanced rock pool (`orb` flag on `Rock`). Per-element VFX palette/kind lives in `ELEMENT_VFX` (`constants.ts`).
 - `tests/elements.test.mjs` covers combo/freeze/energy/cooldown rules; `tests/touch.test.mjs` covers the power button tap/hold/cancel state machine.

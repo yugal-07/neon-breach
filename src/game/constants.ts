@@ -728,9 +728,9 @@ export const ELEMENTS: Record<ElementId, ElementSpec> = {
     glow: [0.25, 1.4, 2.6],
     status: 'wet',
     statusTime: 5,
-    light: { name: 'WHIP', cost: 8, damage: 30, cooldown: 0.4, range: 7, arcDeg: 55 },
-    heavy: { name: 'FREEZE WAVE', cost: 35, damage: 40, cooldown: 6, range: 8, arcDeg: 80, freeze: 2, heal: 10 },
-    move: { name: 'ICE SLIDE', cost: 15, damage: 0, cooldown: 1.5, speed: 22, duration: 0.32 },
+    light: { name: 'WATER CRESCENT', cost: 8, damage: 32, cooldown: 0.45, range: 7.5, arcDeg: 80 },
+    heavy: { name: 'SWIRLING ORB', cost: 35, damage: 55, cooldown: 5.5, range: 16, radius: 2.5, speed: 24, freeze: 2, heal: 10 },
+    move: { name: 'TIDAL WAVE', cost: 24, damage: 50, cooldown: 4, range: 16, radius: 3, speed: 20 },
   },
   wind: {
     id: 'wind',
@@ -767,9 +767,9 @@ export const ELEMENTS: Record<ElementId, ElementSpec> = {
     glow: [2.1, 1.25, 0.28],
     status: 'staggered',
     statusTime: 1.2,
-    light: { name: 'ROCK', cost: 12, damage: 55, cooldown: 0.8, range: 18, speed: 22, radius: 1.1, gravity: 18 },
-    heavy: { name: 'SPIKES', cost: 40, damage: 80, cooldown: 8, range: 20, radius: 3, patchTime: 5 },
-    move: { name: 'PILLAR', cost: 25, damage: 0, cooldown: 1.5, range: 3.2, duration: 5, radius: 0.85, pillarHeight: 2.4 },
+    light: { name: 'ROCK RING', cost: 14, damage: 36, cooldown: 1.9, range: 3.6, arcDeg: 360, knockback: 7 },
+    heavy: { name: 'BOULDER LAUNCH', cost: 36, damage: 72, cooldown: 6, range: 20, radius: 2.4, speed: 27 },
+    move: { name: 'EARTH SPIKE', cost: 24, damage: 60, cooldown: 4, range: 18, radius: 2.6 },
   },
 };
 

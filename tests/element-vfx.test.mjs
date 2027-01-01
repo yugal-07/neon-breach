@@ -126,7 +126,62 @@ test('wind and fire signature FX are pooled, batched and gated by quality tier',
   assert.equal(scene.children.length, 0);
 });
 
-test('element table exposes the six reference-named wind/fire attacks', async () => {
+test('water and earth signature FX are pooled, batched and gated by quality tier', () => {
+  const { scene, vfx } = makeVfx();
+  // Water: crescent ribbon, charge/launch/trail, splash, tidal wave crest/trail/crash.
+  vfx.waterCrescent(0, 0, 0, 0, -1, 7.5);
+  assert.ok(vfx.activeRibbons > 0, 'water crescent spawns a ribbon arc');
+  assert.ok(vfx.activeFx > 0, 'water crescent spawns slit/ring FX');
+  vfx.waterOrbCharge(0, 1.2, -1, 0.6);
+  vfx.waterOrbLaunch(0, 1.2, -1, 0, 0, -1, 24, 0.6, 0.6);
+  vfx.waterOrbTrail(0, 1.2, -4, 0, 0, -1);
+  vfx.waterSplash(0, -8, 2.5);
+  vfx.tidalWaveLaunch(0, 0, 0, 0, -1, 20, 0.9, 3);
+  vfx.tidalWaveTrail(0, 1, -5, 0, -1, 3);
+  vfx.tidalWaveCrash(0, -10, 3);
+  assert.ok(vfx.activeRibbons > 0, 'water tidal wave spawns crest ribbons');
+  assert.ok(vfx.activeFx > 0, 'water splash spawns flash/ring/glyph FX');
+  assert.ok(vfx.activeParticles > 0, 'water spray emits pooled particles');
+  vfx.update(0.05);
+  settle(vfx, 5);
+  assert.equal(vfx.activeRibbons, 0, 'water ribbons expire');
+  assert.equal(vfx.activeFx, 0, 'water billboard/ground FX expire');
+  assert.equal(vfx.activeParticles, 0, 'water particles expire');
+
+  // Earth: rock ring (orbit rocks), burst, boulder charge/launch/trail/burst, spike eruption.
+  vfx.earthRockRing(0, 0, 0, 3.6, 7);
+  assert.ok(vfx.activeParticles >= 3, 'rock ring spawns orbiting instanced rocks');
+  vfx.earthRockBurst(0, 0, 0, 3.6);
+  vfx.earthBoulderCharge(0, 1.0, 0, 0.5, 0.3);
+  vfx.earthBoulderLaunch(0, 1.2, -1, 0, 0, -1, 27, 0.6);
+  vfx.earthBoulderTrail(0, 1.2, -4, 0, 0, -1);
+  vfx.earthBoulderBurst(0, -8, 2.4);
+  vfx.earthSpikeErupt(0, -5, 2.6);
+  assert.ok(vfx.activeFx > 0, 'earth bursts spawn flash/ring/glyph FX');
+  assert.ok(vfx.activeParticles > 0, 'earth emits rocks/dust/spikes');
+  vfx.update(0.05);
+  settle(vfx, 5);
+  assert.equal(vfx.activeFx, 0, 'earth FX expire');
+  assert.equal(vfx.activeParticles, 0, 'earth rocks/dust/spikes expire');
+
+  // Phone turbo keeps only the core flashes/rings (fewer ribbons/particles than ultra).
+  const a = makeVfx();
+  a.vfx.setQuality(effectiveQuality('ultra', false));
+  a.vfx.waterCrescent(0, 0, 0, 0, -1, 7.5);
+  const fullR = a.vfx.activeRibbons;
+  a.vfx.dispose();
+  const b = makeVfx();
+  b.vfx.setQuality(effectiveQuality('turbo', true));
+  b.vfx.waterCrescent(0, 0, 0, 0, -1, 7.5);
+  const lowR = b.vfx.activeRibbons;
+  assert.ok(fullR > lowR, `ultra ribbons ${fullR} > phone turbo ribbons ${lowR}`);
+  b.vfx.dispose();
+
+  vfx.dispose();
+  assert.equal(scene.children.length, 0);
+});
+
+test('element table exposes the reference-named wind/fire/water/earth attacks', async () => {
   const { ELEMENTS } = await loadModule('/src/game/constants.ts');
   assert.equal(ELEMENTS.wind.light.name, 'CYCLONE');
   assert.equal(ELEMENTS.wind.heavy.name, 'VORTEX ORB');
@@ -134,4 +189,10 @@ test('element table exposes the six reference-named wind/fire attacks', async ()
   assert.equal(ELEMENTS.fire.light.name, 'FLAME WHIP');
   assert.equal(ELEMENTS.fire.heavy.name, 'HOVERING SUN');
   assert.equal(ELEMENTS.fire.move.name, 'FIRE RING');
+  assert.equal(ELEMENTS.water.light.name, 'WATER CRESCENT');
+  assert.equal(ELEMENTS.water.heavy.name, 'SWIRLING ORB');
+  assert.equal(ELEMENTS.water.move.name, 'TIDAL WAVE');
+  assert.equal(ELEMENTS.earth.light.name, 'ROCK RING');
+  assert.equal(ELEMENTS.earth.heavy.name, 'BOULDER LAUNCH');
+  assert.equal(ELEMENTS.earth.move.name, 'EARTH SPIKE');
 });
