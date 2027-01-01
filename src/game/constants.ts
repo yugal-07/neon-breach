@@ -567,6 +567,7 @@ export const LEFT_FIRE_KEY = 'neon-breach-left-fire';
 export const BTN_SCALE_KEY = 'neon-breach-btn-scale';
 export const BTN_OPACITY_KEY = 'neon-breach-btn-opacity';
 export const TOUCH_ONBOARDED_KEY = 'neon-breach-touch-onboarded';
+export const VIEW_MODE_KEY = 'neon-breach-view-mode';
 
 /** Save key for captured districts in the Elemental Duel mode. Do not reuse old save keys. */
 export const ELEMENTAL_PROGRESS_KEY = 'neon-breach-elemental-progress';

@@ -13,6 +13,8 @@ export interface WeaponPose {
   /** 0..1 horizontal movement amount, drives bob. */
   move: number;
   reloadMul?: number;
+  /** Third-person view: keep the first-person view-model hidden while it still animates. */
+  hidden?: boolean;
 }
 
 // Hip framing: enters from the lower-right corner instead of dominating the screen centre.
@@ -1050,7 +1052,7 @@ export class Weapon {
       }
       this.group.position.set(x, y, z);
       this.group.rotation.set(rx, ry, rz);
-      this.group.visible = true;
+      this.group.visible = !pose.hidden;
       return;
     }
     this.bloom = Math.max(0, this.bloom - dt * (this.def.id === 'pulse' ? 3.4 : 2.6));
@@ -1189,7 +1191,9 @@ export class Weapon {
 
     // The rail driver uses a full-screen scope overlay once aimed; tuck the viewmodel away.
     if (rail) {
-      this.group.visible = this.adsT < 0.55;
+      this.group.visible = !pose.hidden && this.adsT < 0.55;
+    } else if (pose.hidden) {
+      this.group.visible = false;
     }
   }
 

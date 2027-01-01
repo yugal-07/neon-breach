@@ -60,6 +60,14 @@ generated in code. There are no servers, accounts, or external assets to downloa
   and Endless). Damage and fire-rate bonuses apply to powers, and power kills grant normal score,
   combo, and ammo drops.
 - **Movement:** Sprint, jump, aim down sights, dash with brief invulnerability (`Q`), and shove (`F`).
+- **Third-person camera:** the campaign defaults to a chase/over-the-shoulder camera following a
+  procedural cel-shaded monk avatar (bald head with the blue arrow, red/orange tunic, yellow wrap
+  and baggy trousers, brown boots, staff slung across the back). Mouse orbits the shoulder camera,
+  WASD is camera-relative, and the crosshair stays the true aim line for shots and elemental casts.
+  Buildings, terrain and earth pillars pull the camera in; it eases back out. Press `T` (or
+  Pause → `CAMERA`) to flip between first and third person; the choice is saved. In third person
+  the first-person weapon and left-hand view-models are hidden and shots/casts originate from the
+  avatar's hand and chest instead.
 - **Score:** Kills, headshot bonuses, wave bonuses, and combo multipliers. Best score,
   along with sensitivity, volume, touch settings, and quality settings, is saved in `localStorage`.
 - **Pickups:** Medicine Charms restore health; Fury Charms boost damage and fire rate. Ammo pickups
@@ -94,6 +102,7 @@ generated in code. There are no servers, accounts, or external assets to downloa
 | `X` | Cycle element |
 | `C` | Light power (hold 0.35 s, release for heavy) |
 | `V` | Element movement power |
+| `T` | Toggle first / third person camera |
 | `M` | Mute |
 | `Esc` | Pause |
 
@@ -194,6 +203,8 @@ src/
     laserVfx.ts       Pooled element laser streams and impact animations (Three.js)
     enemies.ts        Yōkai models/AI, statuses + merged draw groups and quality flags
     weapon.ts         Gun + wakizashi view-models, shooting, reloads and slashes
+    avatar.ts         Procedural cel-shaded third-person monk avatar + procedural animation
+    thirdperson.ts    Chase/over-the-shoulder camera rig and pure walk/breath/arm pose math
     world.ts          Province layout, collision, shrine seals, culling/sky quality
     city.ts           Province dressing and streets
     buildings.ts      Procedural Japanese buildings and signage

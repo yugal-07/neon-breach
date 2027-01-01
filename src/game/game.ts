@@ -42,6 +42,7 @@ import {
   TOUCH_MODE_KEY,
   TOUCH_ONBOARDED_KEY,
   TOUCH_SENS_KEY,
+  VIEW_MODE_KEY,
   WAKIZASHI,
   WAVES,
   WEAPON,
@@ -57,12 +58,14 @@ import {
   type TextureTier,
   type WeaponId,
 } from './constants';
+import { Avatar } from './avatar';
 import { Effects } from './effects';
 import { restoreEnergy, unlockedElements } from './elements';
 import { EnemyManager, type Enemy, type EnemyKind } from './enemies';
 import { PICKUP_HEAL, PICKUP_LIFETIME, Pickups, type PickupKind } from './pickups';
 import { Powers, type PowerCastContext } from './powers';
 import { createGlowTexture } from './textures';
+import { ChaseCamera, THIRD_PERSON } from './thirdperson';
 import { TouchControls, type TouchAction } from './touch';
 import { DuelMode } from './duel/duel-mode';
 import { emptyCommand, type DuelCommand } from './duel/commands';
@@ -208,6 +211,7 @@ function collectEls() {
     btnOpacityRange: $<HTMLInputElement>('btn-opacity-range'),
     btnOpacityValue: $('btn-opacity-value'),
     touchModeGroup: $('touch-mode-group'),
+    viewModeGroup: $('view-mode-group'),
     onboard: $('onboard'),
     btnOnboardDone: $('btn-onboard-done'),
     onboardIos: $('onboard-ios'),
@@ -444,6 +448,9 @@ export class Game {
   private dashDirZ = 0;
   private invulnT = 0;
   private powers!: Powers;
+  private avatar!: Avatar;
+  private readonly chase = new ChaseCamera();
+  private thirdPerson = true;
   private keyPowerHeld = false;
   private touchPowerHeld = false;
   private powerHoldT = 0;
@@ -505,6 +512,12 @@ export class Game {
   private readonly tmpBase = new THREE.Vector3();
   private readonly tmpEnd = new THREE.Vector3();
   private readonly tmpMuzzle = new THREE.Vector3();
+  private readonly tmpHand = new THREE.Vector3();
+  private readonly tmpCastOrigin = new THREE.Vector3();
+  private readonly tmpCastDir = new THREE.Vector3();
+  private readonly tmpAimPoint = new THREE.Vector3();
+  private readonly tmpAimDir = new THREE.Vector3();
+  private readonly tmpCamA = new THREE.Vector3();
   private readonly menuAnchor = new THREE.Vector3(WORLD.SPAWN_X, 0, WORLD.SPAWN_Z);
   // Flat woodblock pigments: teal (utility), gold (crits / breacher), vermilion (pulse tracer).
   private readonly colCyan = new THREE.Color(0x2f8585);
@@ -629,6 +642,10 @@ export class Game {
     });
     this.powers = new Powers(this.scene, this.camera, this.enemies, this.effects, this.audio, this.glowTex);
     this.powers.setVisible(false);
+    this.powers.setThirdPerson(this.thirdPerson);
+    this.avatar = new Avatar(this.glowTex);
+    this.avatar.setWeapon(this.activeWeapon);
+    this.scene.add(this.avatar.root);
 
     // ---- 5. DOM references, pips, persisted settings, audio prefs
     await stage('INKING THE HUD');
@@ -724,6 +741,8 @@ export class Game {
       if (inv !== null) this.invertY = inv === '1';
       const shk = localStorage.getItem(SHAKE_KEY);
       if (shk !== null) this.shakeEnabled = shk !== '0';
+      const viewMode = localStorage.getItem(VIEW_MODE_KEY);
+      if (viewMode === 'first' || viewMode === 'third') this.thirdPerson = viewMode === 'third';
       const rawProgress = localStorage.getItem(PROGRESS_KEY);
       if (rawProgress) {
         const parsed = JSON.parse(rawProgress) as unknown;
@@ -961,6 +980,7 @@ export class Game {
     syncBtnScale();
     syncBtnOpacity();
     this.markSegmented(el.touchModeGroup, 'touchMode', this.touchModePref);
+    this.markSegmented(el.viewModeGroup, 'view', this.thirdPerson ? 'third' : 'first');
 
     el.sensRange.addEventListener('input', () => {
       this.sens = clamp(parseFloat(el.sensRange.value) || 1, 0.3, 2.5);
@@ -1064,6 +1084,16 @@ export class Game {
       if (mode === 'on') this.setInputMode(true);
       else if (mode === 'off') this.setInputMode(false);
       else this.setInputMode(this.detectTouch());
+    });
+
+    el.viewModeGroup.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest('button[data-view]') as HTMLButtonElement | null;
+      if (!btn) return;
+      const view = btn.dataset.view;
+      if (view !== 'first' && view !== 'third') return;
+      this.audio.unlock();
+      this.audio.uiClick();
+      this.setViewMode(view === 'third', true);
     });
 
     const onQualityClick = (ev: Event) => {
@@ -1218,6 +1248,7 @@ export class Game {
     this.enemies.setQuality(q);
     this.effects.particleScale = q.particleScale;
     this.powers?.setQuality(q);
+    this.avatar?.setQuality(q);
     this.dprScale = 1;
     this.perfWindow = [];
     this.perfWindowTime = 0;
@@ -1485,6 +1516,7 @@ export class Game {
         const muted = this.audio.toggleMute();
         this.showNotice(muted ? 'AUDIO MUTED' : 'AUDIO ON', true, 1.2);
       }
+      if (e.code === 'KeyT' && !e.repeat) this.toggleViewMode();
     });
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
@@ -2609,15 +2641,20 @@ export class Game {
       onHitStop: (seconds) => {
         if (this.shakeEnabled) this.hitStopT = Math.max(this.hitStopT, seconds);
       },
+      ...(this.thirdPerson && !this.duelActive && this.avatar
+        ? { handPos: this.tmpHand, castOrigin: this.tmpCastOrigin, aimDir: this.tmpAimDir }
+        : {}),
     };
   }
 
   private castPowerSlot(slot: 'light' | 'heavy' | 'move'): void {
     if (this.state !== 'playing' || this.duelActive || !this.powers) return;
     const ctx = this.buildPowerCastContext();
-    if (slot === 'light') this.powers.pressLight(ctx);
-    else if (slot === 'heavy') this.powers.pressHeavy(ctx);
-    else this.powers.pressMove(ctx);
+    const ok = slot === 'light' ? this.powers.pressLight(ctx) : slot === 'heavy' ? this.powers.pressHeavy(ctx) : this.powers.pressMove(ctx);
+    if (ok && this.thirdPerson && this.avatar) {
+      const id = this.powers.activeElement;
+      if (id) this.avatar.cast(id, slot === 'heavy' ? 0.46 : 0.3);
+    }
   }
 
   private startPowerMove(kind: 'slide' | 'dash', dirX: number, dirZ: number, speed: number, duration: number): void {
@@ -2743,6 +2780,7 @@ export class Game {
       (this.bladeThird ? WAKIZASHI.COMBO_MULT : 1);
     this.bladeHitT = WAKIZASHI.HIT_TIME;
     this.audio.bladeSwing();
+    if (this.thirdPerson && !this.duelActive) this.avatar.kick(this.bladeThird ? 1.3 : 0.9);
   }
 
   private applyBladeHit(): void {
@@ -2793,6 +2831,7 @@ export class Game {
     const def = w.def;
     const over = this.overdriveT > 0;
     if (!w.fire((over ? OVERDRIVE.RATE_MUL : 1) * this.upgrades.fireRate)) return;
+    if (this.thirdPerson && !this.duelActive) this.avatar.kick(def.id === 'breacher' ? 1.3 : def.id === 'rail' ? 1.15 : 0.75);
     this.enemies.hearNoise(this.player.pos.x, this.player.pos.z, 26);
     const s = this.stats;
     s.shots++;
@@ -2881,7 +2920,8 @@ export class Game {
       this.showHitmarker(anyCrit, anyKill);
     }
 
-    w.muzzleWorld(this.tmpMuzzle);
+    if (this.thirdPerson && !this.duelActive) this.avatar.muzzleWorld(this.tmpMuzzle);
+    else w.muzzleWorld(this.tmpMuzzle);
     const tracerCol = def.id === 'rail' ? this.colRail : def.id === 'breacher' ? this.colAmber : this.colTracer;
     const tracerW = def.id === 'rail' ? 0.065 : def.id === 'breacher' ? 0.032 : 0.02;
     this.effects.tracer(this.tmpMuzzle, this.tmpEnd, tracerCol, tracerW);
@@ -3009,11 +3049,13 @@ export class Game {
   private updateCamera(dt: number): void {
     const p = this.player;
     const cam = this.camera;
+    const third = this.thirdPerson && !this.duelActive;
     const adsAmt = this.weapon.adsAmount;
     this.dashKick = damp(this.dashKick, 0, 7, dt);
     const fovOffset = this.fovSetting - WEAPON.HIP_FOV;
+    const fovAdd = third ? THIRD_PERSON.FOV_ADD : 0;
     const fovTarget =
-      lerp(WEAPON.HIP_FOV + fovOffset, this.weapon.def.adsFov, adsAmt) +
+      lerp(WEAPON.HIP_FOV + fovOffset + fovAdd, this.weapon.def.adsFov + fovAdd, adsAmt) +
       5 * this.sprintFovT * (1 - adsAmt) +
       this.dashKick * 9 * (1 - adsAmt);
     cam.fov = damp(cam.fov, fovTarget, 13, dt);
@@ -3022,7 +3064,6 @@ export class Game {
 
     const moveFactor = clamp(this.playerSpeed / PLAYER.WALK_SPEED, 0, 1.4);
     const bobAmt = (p.onGround ? Math.sin(p.bobT * 2) * 0.034 * moveFactor : 0) * (1 - adsAmt * 0.65);
-    const strafeBob = (p.onGround ? Math.cos(p.bobT) * 0.014 * moveFactor : 0) * (1 - adsAmt * 0.7);
     this.landDip = damp(this.landDip, 0, 10, dt);
     this.shakeAmt = Math.max(0, this.shakeAmt - dt * 2.6);
     this.recoilPitch = damp(this.recoilPitch, 0, 7.5, dt);
@@ -3037,15 +3078,99 @@ export class Game {
     const gy = walkHeight(p.pos.x, p.pos.z);
     if (Math.abs(gy - this.camGroundY) > 3) this.camGroundY = gy;
     this.camGroundY = damp(this.camGroundY, gy, 20, dt);
+
+    // subtle camera roll from strafing (keyboard or touch stick)
+    const right = this.moveInput().strafe;
+    if (third) {
+      this.chase.update(
+        dt,
+        {
+          x: p.pos.x,
+          y: p.pos.y,
+          z: p.pos.z,
+          groundY: this.camGroundY,
+          yaw: p.yaw + this.recoilYaw + shakeY,
+          pitch: p.pitch + this.recoilPitch + shakeX,
+          aim: adsAmt,
+        },
+        cam,
+        (from, to) => this.cameraWallFraction(from, to),
+        walkHeight,
+      );
+      cam.rotation.z = -right * 0.01 * (1 - adsAmt) + shakeR;
+      cam.updateMatrixWorld();
+      return;
+    }
+
     cam.position.set(p.pos.x, this.camGroundY + p.pos.y + ARENA.EYE_HEIGHT + bobAmt - this.landDip, p.pos.z);
     cam.rotation.x = clamp(p.pitch + this.recoilPitch + shakeX, -1.52, 1.52);
     cam.rotation.y = p.yaw + this.recoilYaw + shakeY;
     cam.rotation.z = Math.sin(p.bobT) * 0.005 * moveFactor + shakeR;
-    // subtle camera roll from strafing (keyboard or touch stick)
-    const right = this.moveInput().strafe;
     cam.rotation.z += -right * 0.008 * (1 - adsAmt);
     cam.updateMatrixWorld();
-    void strafeBob;
+  }
+
+  /** Wall/terrain hit fraction for the third-person chase camera. */
+  private cameraWallFraction(from: THREE.Vector3, to: THREE.Vector3): number | null {
+    this.tmpCamA.subVectors(to, from);
+    const len = this.tmpCamA.length();
+    if (len < 0.01) return null;
+    this.tmpCamA.divideScalar(len);
+    const hit = raycastCity(from, this.tmpCamA, len);
+    if (!hit) return null;
+    return clamp(hit.t / len, 0, 1);
+  }
+
+  private setViewMode(third: boolean, persist: boolean): void {
+    this.thirdPerson = third;
+    this.chase.snap();
+    this.powers?.setThirdPerson(third);
+    if (persist) this.store(VIEW_MODE_KEY, third ? 'third' : 'first');
+    this.markSegmented(this.el?.viewModeGroup ?? null, 'view', third ? 'third' : 'first');
+    if (this.avatar) this.avatar.setVisible(third && this.state === 'playing' && !this.duelActive);
+    if (!third && this.weapon) this.weapon.group.visible = true;
+  }
+
+  private toggleViewMode(): void {
+    this.setViewMode(!this.thirdPerson, true);
+    this.showNotice(this.thirdPerson ? 'THIRD PERSON' : 'FIRST PERSON', true, 1.1);
+    this.audio.uiClick();
+  }
+
+  /** Place and animate the third-person avatar; view-model visibility follows the camera mode. */
+  private updateAvatar(dt: number): void {
+    if (!this.avatar) return;
+    const p = this.player;
+    this.avatar.root.position.set(p.pos.x, this.camGroundY + p.pos.y, p.pos.z);
+    this.avatar.root.rotation.y = p.yaw;
+    if (!this.thirdPerson || this.duelActive) return;
+    const element = this.powers?.activeElement ?? null;
+    this.avatar.setWeapon(this.activeWeapon);
+    this.avatar.setElement(element);
+    this.avatar.update(dt, {
+      time: this.elapsed,
+      move: clamp(this.playerSpeed / PLAYER.WALK_SPEED, 0, 1.4),
+      sprint: this.sprinting ? 1 : 0,
+      onGround: p.onGround,
+      velY: p.vel.y,
+      aiming: this.weapon.adsAmount,
+      charging: (this.keyPowerHeld || this.touchPowerHeld) && this.powerHoldT > 0.02,
+      element,
+    });
+  }
+
+  /** World-space cast anchors for third person: palm, chest ray origin and hand-to-crosshair aim. */
+  private syncCastAnchors(): void {
+    if (!this.thirdPerson || this.duelActive || !this.avatar) return;
+    this.avatar.leftHandWorld(this.tmpHand);
+    this.avatar.castOrigin(this.tmpCastOrigin);
+    this.camera.getWorldDirection(this.tmpCastDir);
+    const hit = raycastCity(this.camera.position, this.tmpCastDir, 60);
+    const dist = hit ? hit.t : 60;
+    this.tmpAimPoint.copy(this.camera.position).addScaledVector(this.tmpCastDir, dist);
+    this.tmpAimDir.subVectors(this.tmpAimPoint, this.tmpHand);
+    if (this.tmpAimDir.lengthSq() < 1e-6) this.tmpAimDir.copy(this.tmpCastDir);
+    else this.tmpAimDir.normalize();
   }
 
   private updateMenuCamera(dt: number): void {
@@ -4017,6 +4142,7 @@ export class Game {
 
   private frame(rawDt: number): void {
     this.renderer.info.reset();
+    if (this.avatar) this.avatar.setVisible(this.thirdPerson && this.state === 'playing' && !this.duelActive);
     if (rawDt > 0 && rawDt < 1.0) {
       this.perfSamples.push(rawDt);
       if (this.perfSamples.length > 300) this.perfSamples.shift();
@@ -4074,6 +4200,8 @@ export class Game {
         this.fireBuffer = Math.max(0, this.fireBuffer - dt);
         this.updatePlayer(gdt);
         this.updateCamera(dt);
+        this.updateAvatar(gdt);
+        this.syncCastAnchors();
         this.handlePowerFrame(gdt);
         if (this.vfxGalleryActive) this.updateVfxGallery(gdt);
 
@@ -4085,6 +4213,7 @@ export class Game {
           sprint: this.sprinting && !this.aiming && w.adsAmount < 0.5,
           move: clamp(this.playerSpeed / PLAYER.WALK_SPEED, 0, 1.3),
           reloadMul: this.upgrades.reload,
+          hidden: this.thirdPerson,
         });
 
         if (w.isMelee) {
@@ -4116,7 +4245,11 @@ export class Game {
         }
 
         this.enemies.update(gdt, this.elapsed, this.player.pos, this.player.vel);
-        this.powers.update(gdt, this.camera, this.player.pos);
+        if (this.thirdPerson && !this.duelActive) {
+          this.powers.update(gdt, this.camera, this.player.pos, this.tmpHand, this.tmpCastOrigin, this.tmpAimDir);
+        } else {
+          this.powers.update(gdt, this.camera, this.player.pos);
+        }
         this.pickups.update(gdt, this.elapsed, this.player.pos, (kind) => this.onPickup(kind), this.upgrades.magnet, (kind) => this.canCollectPickup(kind));
         this.updateSupplyPillar(gdt);
         this.updateWaves(gdt);
