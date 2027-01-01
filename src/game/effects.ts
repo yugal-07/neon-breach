@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import { ELEMENT_VFX, type ElementId } from './constants';
+import {
+  ELEMENT_DEBRIS,
+  hitBurstBudget,
+  killBurstBudget,
+  type HitWeight,
+} from './hitFeedback';
 import { walkHeight } from './terrain';
 import { clamp, easeOutCubic, rand, randBell } from './utils';
 
@@ -93,9 +100,406 @@ function createFlashTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+// ------------------------------------------------------------------ pooled element hit-burst quads
+
+const HIT_QUAD_VERT = /* glsl */ `
+  attribute vec3 aCenter;
+  attribute vec2 aSize;
+  attribute float aRot;
+  attribute vec3 aColor;
+  attribute float aAlpha;
+  attribute float aKind;
+  attribute float aSeed;
+  attribute float aSeg;
+  varying vec2 vP;
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vKind;
+  varying float vSeed;
+  varying float vSeg;
+  void main() {
+    vP = position.xy;
+    vColor = aColor;
+    vAlpha = aAlpha;
+    vKind = aKind;
+    vSeed = aSeed;
+    vSeg = aSeg;
+    float c = cos(aRot);
+    float s = sin(aRot);
+    vec2 rp = vec2(c * position.x - s * position.y, s * position.x + c * position.y);
+    vec4 mv = modelViewMatrix * vec4(aCenter, 1.0);
+    mv.xy += rp * aSize;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+// Same visual language as laserVfx's QuadFxLayer billboard kinds (star burst,
+// slash arc, crackle bolt, halo ring, soft glow) so enemy impacts match the
+// campaign attacks without sharing mutable state.
+const HIT_QUAD_FRAG = /* glsl */ `
+  varying vec2 vP;
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vKind;
+  varying float vSeed;
+  varying float vSeg;
+  float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+  void main() {
+    if (vAlpha <= 0.001) discard;
+    float r = length(vP);
+    if (r > 1.05) discard;
+    float ang = atan(vP.y, vP.x);
+    vec3 col = vColor;
+    float a = 0.0;
+    if (vKind < 0.5) {
+      float spk = max(2.0, vSeg);
+      float lobe = abs(cos(ang * spk * 0.5 + vSeed * 6.2831));
+      float rays = pow(lobe, 14.0);
+      float hotRay = pow(lobe, 60.0);
+      float core = exp(-r * r * 16.0);
+      float halo = pow(clamp(1.0 - r, 0.0, 1.0), 3.0);
+      float body = smoothstep(1.02, 0.05, r) * smoothstep(0.02, 0.18, r);
+      a = core * 1.55 + (rays * 0.65 + hotRay * 0.9) * body + halo * 0.35;
+      col = mix(vColor, vec3(1.0, 0.97, 0.92) * 2.1, clamp(core * 1.3, 0.0, 1.0));
+    } else if (vKind < 1.5) {
+      float d1 = length(vP - vec2(-0.10, 0.06));
+      float d2 = length(vP - vec2(0.10, -0.06));
+      float blade = smoothstep(0.94, 0.78, d1) * smoothstep(0.62, 0.8, d2);
+      float edge = smoothstep(0.04, 0.0, abs(d1 - 0.94)) * smoothstep(0.62, 0.8, d2);
+      a = blade * 0.95 + edge * 1.35;
+      col = mix(vColor, vec3(1.0), edge * 0.7 + blade * 0.14);
+    } else if (vKind < 2.5) {
+      float t = vP.x * 0.5 + 0.5;
+      float cell = floor(t * 9.0 + vSeed * 11.0);
+      float yj = (hash(cell) - 0.5) * 1.05;
+      float d = abs(vP.y - yj);
+      float core = smoothstep(0.17, 0.015, d);
+      float glow = smoothstep(0.52, 0.0, d) * 0.32;
+      float ends = smoothstep(1.0, 0.84, abs(vP.x));
+      a = (core + glow) * ends;
+      col = mix(vColor, vec3(1.0), core * 0.85);
+    } else if (vKind < 3.5) {
+      float ring = smoothstep(0.11, 0.0, abs(r - 0.82));
+      float glow = smoothstep(0.3, 0.0, abs(r - 0.82)) * 0.35;
+      a = ring * 1.25 + glow;
+      col = mix(vColor, vec3(1.0), ring * 0.6);
+    } else {
+      float core = exp(-r * r * 8.0);
+      a = core * 0.9 + pow(clamp(1.0 - r, 0.0, 1.0), 2.0) * 0.4;
+      col = mix(vColor, vec3(1.0), core * 0.35);
+    }
+    if (a <= 0.003) discard;
+    gl_FragColor = vec4(col, clamp(a * vAlpha, 0.0, 1.0));
+  }
+`;
+
+const MAX_HIT_QUADS = 40;
+const HIT_WHITE: readonly [number, number, number] = [1.7, 1.65, 1.5];
+
+interface HitQuadSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rot: number;
+  spin: number;
+  size0: number;
+  size1: number;
+  r: number;
+  g: number;
+  b: number;
+  life: number;
+  maxLife: number;
+  seed: number;
+  seg: number;
+  kind: number;
+  growT: number;
+  fadePow: number;
+  alpha: number;
+}
+
 /**
- * Pooled visual effects: sparks, shockwave rings, tracers, flashes and spawn portals.
- * Nothing here allocates per frame.
+ * Pooled, single-draw-call billboard layer for enemy impact bursts (star
+ * flashes, slash arcs, crackle bolts, halo rings and hot cores). Fixed
+ * capacity; nothing allocates per hit.
+ */
+export class HitBurstLayer {
+  readonly mesh: THREE.Mesh;
+  private readonly cap: number;
+  private readonly slots: HitQuadSlot[] = [];
+  private readonly geom: THREE.BufferGeometry;
+  private readonly mat: THREE.ShaderMaterial;
+  private readonly aCenter: THREE.BufferAttribute;
+  private readonly aSize: THREE.BufferAttribute;
+  private readonly aRot: THREE.BufferAttribute;
+  private readonly aColor: THREE.BufferAttribute;
+  private readonly aAlpha: THREE.BufferAttribute;
+  private readonly aKind: THREE.BufferAttribute;
+  private readonly aSeed: THREE.BufferAttribute;
+  private readonly aSeg: THREE.BufferAttribute;
+  private readonly center: Float32Array;
+  private readonly size: Float32Array;
+  private readonly rotA: Float32Array;
+  private readonly color: Float32Array;
+  private readonly alpha: Float32Array;
+  private readonly kindA: Float32Array;
+  private readonly seedA: Float32Array;
+  private readonly segA: Float32Array;
+  private cursor = 0;
+  private aliveCount = 0;
+
+  constructor(scene: THREE.Scene, cap = MAX_HIT_QUADS) {
+    this.cap = cap;
+    const n = cap * 4;
+    const pos = new Float32Array(n * 3);
+    const idx = new Uint16Array(cap * 6);
+    for (let i = 0; i < cap; i++) {
+      const v = i * 4;
+      pos[v * 3] = -1;
+      pos[v * 3 + 1] = -1;
+      pos[(v + 1) * 3] = 1;
+      pos[(v + 1) * 3 + 1] = -1;
+      pos[(v + 2) * 3] = 1;
+      pos[(v + 2) * 3 + 1] = 1;
+      pos[(v + 3) * 3] = -1;
+      pos[(v + 3) * 3 + 1] = 1;
+      idx[i * 6] = v;
+      idx[i * 6 + 1] = v + 1;
+      idx[i * 6 + 2] = v + 2;
+      idx[i * 6 + 3] = v;
+      idx[i * 6 + 4] = v + 2;
+      idx[i * 6 + 5] = v + 3;
+    }
+    this.center = new Float32Array(n * 3);
+    this.size = new Float32Array(n * 2);
+    this.rotA = new Float32Array(n);
+    this.color = new Float32Array(n * 3);
+    this.alpha = new Float32Array(n);
+    this.kindA = new Float32Array(n);
+    this.seedA = new Float32Array(n);
+    this.segA = new Float32Array(n);
+
+    this.aCenter = new THREE.BufferAttribute(this.center, 3);
+    this.aSize = new THREE.BufferAttribute(this.size, 2);
+    this.aRot = new THREE.BufferAttribute(this.rotA, 1);
+    this.aColor = new THREE.BufferAttribute(this.color, 3);
+    this.aAlpha = new THREE.BufferAttribute(this.alpha, 1);
+    this.aKind = new THREE.BufferAttribute(this.kindA, 1);
+    this.aSeed = new THREE.BufferAttribute(this.seedA, 1);
+    this.aSeg = new THREE.BufferAttribute(this.segA, 1);
+
+    this.geom = new THREE.BufferGeometry();
+    this.geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.geom.setAttribute('aCenter', this.aCenter);
+    this.geom.setAttribute('aSize', this.aSize);
+    this.geom.setAttribute('aRot', this.aRot);
+    this.geom.setAttribute('aColor', this.aColor);
+    this.geom.setAttribute('aAlpha', this.aAlpha);
+    this.geom.setAttribute('aKind', this.aKind);
+    this.geom.setAttribute('aSeed', this.aSeed);
+    this.geom.setAttribute('aSeg', this.aSeg);
+    this.geom.setIndex(new THREE.BufferAttribute(idx, 1));
+
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: HIT_QUAD_VERT,
+      fragmentShader: HIT_QUAD_FRAG,
+    });
+    this.mesh = new THREE.Mesh(this.geom, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 9;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+
+    for (let i = 0; i < cap; i++) {
+      this.slots.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rot: 0,
+        spin: 0,
+        size0: 1,
+        size1: 1,
+        r: 1,
+        g: 1,
+        b: 1,
+        life: 0,
+        maxLife: 1,
+        seed: 0,
+        seg: 4,
+        kind: 0,
+        growT: 0.55,
+        fadePow: 1.5,
+        alpha: 1,
+      });
+    }
+  }
+
+  get alive(): number {
+    return this.aliveCount;
+  }
+
+  spawn(
+    kind: number,
+    x: number,
+    y: number,
+    z: number,
+    size0: number,
+    size1: number,
+    life: number,
+    color: readonly [number, number, number],
+    alpha = 1,
+    rot = 0,
+    spin = 0,
+    seed = 0,
+    seg = 4,
+    growT = 0.55,
+    fadePow = 1.5,
+    vx = 0,
+    vy = 0,
+    vz = 0,
+  ): void {
+    let slot: HitQuadSlot | null = null;
+    for (let i = 0; i < this.cap; i++) {
+      const s = this.slots[(this.cursor + i) % this.cap]!;
+      if (!s.active) {
+        slot = s;
+        this.cursor = (this.cursor + i + 1) % this.cap;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = this.slots[this.cursor]!;
+      this.cursor = (this.cursor + 1) % this.cap;
+    }
+    if (!slot.active) this.aliveCount++;
+    slot.active = true;
+    slot.kind = kind;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.rot = rot;
+    slot.spin = spin;
+    slot.size0 = size0;
+    slot.size1 = size1;
+    slot.r = color[0];
+    slot.g = color[1];
+    slot.b = color[2];
+    slot.life = life;
+    slot.maxLife = life;
+    slot.seed = seed;
+    slot.seg = seg;
+    slot.growT = growT;
+    slot.fadePow = fadePow;
+    slot.alpha = alpha;
+  }
+
+  update(dt: number): void {
+    if (this.aliveCount === 0) {
+      if (this.mesh.visible) this.mesh.visible = false;
+      return;
+    }
+    let any = false;
+    for (let i = 0; i < this.cap; i++) {
+      const s = this.slots[i]!;
+      const v = i * 4;
+      if (!s.active) {
+        for (let k = 0; k < 4; k++) {
+          this.alpha[v + k] = 0;
+          this.size[(v + k) * 2] = 0;
+          this.size[(v + k) * 2 + 1] = 0;
+        }
+        continue;
+      }
+      s.life -= dt;
+      if (s.life <= 0) {
+        s.active = false;
+        this.aliveCount--;
+        for (let k = 0; k < 4; k++) {
+          this.alpha[v + k] = 0;
+          this.size[(v + k) * 2] = 0;
+          this.size[(v + k) * 2 + 1] = 0;
+        }
+        continue;
+      }
+      any = true;
+      if (s.vx !== 0 || s.vy !== 0 || s.vz !== 0) {
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+      }
+      s.rot += s.spin * dt;
+      const t = 1 - s.life / s.maxLife;
+      const grow = easeOutCubic(clamp(t / s.growT, 0, 1));
+      const sc = s.size0 + (s.size1 - s.size0) * grow;
+      const al = s.alpha * Math.pow(1 - t, s.fadePow);
+      for (let k = 0; k < 4; k++) {
+        const o3 = (v + k) * 3;
+        this.center[o3] = s.x;
+        this.center[o3 + 1] = s.y;
+        this.center[o3 + 2] = s.z;
+        this.color[o3] = s.r;
+        this.color[o3 + 1] = s.g;
+        this.color[o3 + 2] = s.b;
+        this.size[(v + k) * 2] = sc;
+        this.size[(v + k) * 2 + 1] = sc;
+        this.rotA[v + k] = s.rot;
+        this.alpha[v + k] = al;
+        this.kindA[v + k] = s.kind;
+        this.seedA[v + k] = s.seed;
+        this.segA[v + k] = s.seg;
+      }
+    }
+    this.mesh.visible = any;
+    this.aCenter.needsUpdate = true;
+    this.aSize.needsUpdate = true;
+    this.aRot.needsUpdate = true;
+    this.aColor.needsUpdate = true;
+    this.aAlpha.needsUpdate = true;
+    this.aKind.needsUpdate = true;
+    this.aSeed.needsUpdate = true;
+    this.aSeg.needsUpdate = true;
+  }
+
+  clear(): void {
+    for (let i = 0; i < this.cap; i++) {
+      this.slots[i]!.active = false;
+      const v = i * 4;
+      for (let k = 0; k < 4; k++) {
+        this.alpha[v + k] = 0;
+        this.size[(v + k) * 2] = 0;
+        this.size[(v + k) * 2 + 1] = 0;
+      }
+    }
+    this.aliveCount = 0;
+    this.mesh.visible = false;
+    this.aSize.needsUpdate = true;
+    this.aAlpha.needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.geom.dispose();
+    this.mat.dispose();
+  }
+}
+
+/**
+ * Pooled visual effects: sparks, shockwave rings, tracers, flashes, element
+ * hit bursts and spawn portals. Nothing here allocates per frame.
  */
 export class Effects {
   private readonly scene: THREE.Scene;
@@ -155,6 +559,14 @@ export class Effects {
   }> = [];
 
   particleScale = 1;
+
+  // pooled element impact quads (see setVfxTier / elementHit / elementKill)
+  private readonly hitBursts: HitBurstLayer;
+  private vfxTier = 2;
+  private readonly hitTintA = new THREE.Color();
+  private readonly hitTintB = new THREE.Color();
+  private readonly hitRingColor = new THREE.Color();
+  private readonly hitPos = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, glowTex: THREE.Texture) {
     this.scene = scene;
@@ -269,6 +681,21 @@ export class Effects {
       scene.add(sprite);
       this.flashes.push({ sprite, mat, active: false, life: 0, maxLife: 0.2, from: 1, to: 2 });
     }
+
+    this.hitBursts = new HitBurstLayer(scene);
+  }
+
+  /** Gate pooled hit-burst density per quality tier (0 = phone Turbo, 2 = full). */
+  setVfxTier(tier: number): void {
+    this.vfxTier = Math.max(0, Math.min(2, Math.round(tier)));
+  }
+
+  get activeHitBursts(): number {
+    return this.hitBursts.alive;
+  }
+
+  private tintColor(out: THREE.Color, rgb: readonly [number, number, number]): THREE.Color {
+    return out.setRGB(rgb[0], rgb[1], rgb[2]);
   }
 
   /** Height of the drawing buffer, used to keep particle sizes stable across resolutions. */
@@ -501,6 +928,162 @@ export class Effects {
     this.burst(this.tmpA.set(pos.x, gy + 0.25, pos.z), color, 30, { speed: 9, up: 0.75, life: 0.6, size: 0.14, gravity: 8, drag: 2.2, radius: 1.2 });
   }
 
+  /**
+   * Elemental hit feedback at the impact point: pooled star-burst flash,
+   * slash/crackle arcs, halo ring and element-tinted sparks. Density follows
+   * QualitySettings.vfx (phone Turbo gets a single flash plus a couple of sparks).
+   */
+  elementHit(
+    pos: THREE.Vector3,
+    element: ElementId,
+    opts: { weight?: HitWeight; crit?: boolean; combo?: boolean } = {},
+  ): void {
+    const weight = opts.weight ?? 'light';
+    const v = ELEMENT_VFX[element];
+    const b = hitBurstBudget(weight, this.vfxTier, opts.crit, opts.combo);
+    const s = b.sizeMul;
+    const x = pos.x;
+    const y = pos.y;
+    const z = pos.z;
+    const tier = this.vfxTier;
+    const starLife = weight === 'heavy' ? 0.22 : weight === 'move' ? 0.2 : weight === 'tick' ? 0.1 : 0.15;
+    for (let i = 0; i < b.stars; i++) {
+      const sc = (i === 0 ? 1 : 0.62) * s;
+      this.hitBursts.spawn(
+        0, x, y, z, sc * 0.35, sc * 1.55, i === 0 ? starLife : starLife * 0.8,
+        v.flash, i === 0 ? 1 : 0.85,
+        rand(0, Math.PI * 2), rand(-1.5, 1.5), rand(0, 1), v.spikes, 0.55, 1.5,
+      );
+    }
+    for (let i = 0; i < b.slashes; i++) {
+      this.hitBursts.spawn(
+        1, x, y, z, s * 0.7, s * 1.55, 0.18,
+        v.accent, 1, rand(0, Math.PI * 2), rand(-4, 4), rand(0, 1), 4, 0.45, 1.7,
+      );
+    }
+    for (let i = 0; i < b.bolts; i++) {
+      this.hitBursts.spawn(
+        2, x, y, z, s * 0.55, s * 1.15, rand(0.12, 0.2),
+        v.hot, 1, rand(0, Math.PI * 2), rand(-2.5, 2.5), rand(0, 1), 4, 0.3, 1.2,
+      );
+    }
+    for (let i = 0; i < b.cores; i++) {
+      this.hitBursts.spawn(
+        4, x, y, z, s * 0.35, s * (i === 0 ? 1.5 : 0.9), 0.16,
+        v.hot, 0.9, rand(0, Math.PI * 2), 0, rand(0, 1), 4, 0.4, 1.5,
+      );
+    }
+    for (let i = 0; i < b.rings; i++) {
+      this.hitBursts.spawn(
+        3, x, y, z, s * 0.5, s * (i === 0 ? 1.75 : 1.1), 0.2,
+        v.accent, 0.95, rand(0, Math.PI * 2), rand(-1.5, 1.5), rand(0, 1), 4, 0.35, 1.6,
+      );
+    }
+    if (b.sparks > 0) {
+      const spark = this.tintColor(this.hitTintA, ELEMENT_DEBRIS[element].color);
+      this.burst(this.hitPos.set(x, y, z), spark, b.sparks, {
+        speed: (weight === 'heavy' ? 6.4 : weight === 'move' ? 5.8 : weight === 'tick' ? 2.2 : 4.4) * (tier >= 1 ? 1 : 0.85),
+        up: 0.4,
+        life: weight === 'tick' ? 0.22 : 0.4,
+        size: (weight === 'heavy' ? 0.11 : 0.085) * s,
+        gravity: 9,
+        drag: 2.6,
+        radius: 0.08,
+      });
+    }
+    if (b.rings > 0 || opts.combo) {
+      const gy = walkHeight(x, z) + 0.07;
+      this.ring(this.hitPos.set(x, gy, z), this.tintColor(this.hitRingColor, v.accent), {
+        from: 0.3 * s,
+        to: (b.rings > 0 ? 2.6 : 1.8) * s,
+        life: 0.34,
+        strength: 0.85,
+      });
+    }
+  }
+
+  /** Lightweight element-tinted tick for DoT damage (burn / molten ground). */
+  elementTick(pos: THREE.Vector3, element: ElementId): void {
+    this.elementHit(pos, element, { weight: 'tick' });
+  }
+
+  /**
+   * Kill confirmation: oversized star burst, halo and floor shock rings, a
+   * white-hot core, element debris and ash/mist (embers+ash for fire, droplets
+   * for water, leaves for wind, rock dust for earth) plus an ink silhouette poof.
+   */
+  elementKill(pos: THREE.Vector3, element: ElementId, opts: { boss?: boolean; crit?: boolean } = {}): void {
+    const v = ELEMENT_VFX[element];
+    const d = ELEMENT_DEBRIS[element];
+    const b = killBurstBudget(this.vfxTier, opts.boss);
+    const s = b.sizeMul;
+    const x = pos.x;
+    const y = pos.y;
+    const z = pos.z;
+    for (let i = 0; i < b.stars; i++) {
+      const sc = s * (1 - i * 0.18);
+      this.hitBursts.spawn(
+        0, x, y, z, sc * 0.4, sc * 2.0, 0.26 - i * 0.03,
+        i === 0 ? v.flash : v.hot, 1,
+        rand(0, Math.PI * 2), rand(-1.8, 1.8), rand(0, 1), v.spikes + i * 2, 0.5, 1.5,
+      );
+    }
+    for (let i = 0; i < b.slashes; i++) {
+      this.hitBursts.spawn(
+        1, x, y, z, s * 0.85, s * 2.0, 0.22,
+        v.accent, 1, rand(0, Math.PI * 2), rand(-4, 4), rand(0, 1), 4, 0.45, 1.7,
+      );
+    }
+    for (let i = 0; i < b.cores; i++) {
+      this.hitBursts.spawn(
+        4, x, y, z, s * 0.5, s * (i === 0 ? 2.3 : 1.3), 0.24,
+        i === 0 ? HIT_WHITE : v.hot, 0.9, 0, 0, rand(0, 1), 4, 0.45, 1.4,
+      );
+    }
+    for (let i = 0; i < b.rings; i++) {
+      this.hitBursts.spawn(
+        3, x, y, z, s * (i === 0 ? 0.6 : 0.35), s * (i === 0 ? 2.2 : 1.5), 0.24,
+        v.accent, 0.95, rand(0, Math.PI * 2), rand(-1.5, 1.5), rand(0, 1), 4, 0.35, 1.6,
+      );
+    }
+    // Silhouette poof: dark ink puff collapses in from a white-hot core.
+    this.inkBurst(this.hitPos.set(x, y, z), b.poof, 0.14 * s);
+    this.burst(this.hitPos.set(x, y, z), this.tintColor(this.hitTintA, d.color), b.debris, {
+      speed: d.speed,
+      up: d.up,
+      life: 0.7,
+      size: d.size * s,
+      gravity: d.gravity,
+      drag: 2.0,
+      radius: 0.18 * s,
+    });
+    this.burst(this.hitPos.set(x, y, z), this.tintColor(this.hitTintB, d.ash), b.ash, {
+      speed: d.speed * 0.5,
+      up: 0.5,
+      life: 0.9,
+      size: d.ashSize * s,
+      gravity: d.ashGravity,
+      drag: 1.6,
+      radius: 0.3 * s,
+    });
+    const gy = walkHeight(x, z) + 0.07;
+    this.ring(this.hitPos.set(x, gy, z), this.tintColor(this.hitRingColor, v.accent), {
+      from: 0.35 * s,
+      to: b.ringRadius,
+      life: 0.46,
+      strength: 1.1,
+    });
+    if (this.vfxTier >= 2) {
+      this.ring(this.hitPos.set(x, gy + 0.01, z), this.tintColor(this.hitRingColor, v.flash), {
+        from: 0.25 * s,
+        to: b.ringRadius * 0.62,
+        life: 0.34,
+        strength: 0.9,
+      });
+    }
+    this.flash(this.hitPos.set(x, y, z), this.tintColor(this.hitRingColor, v.hot), 1.9 * s, 0.16);
+  }
+
   clear(): void {
     for (let i = 0; i < MAX_PARTICLES; i++) {
       this.pLife[i] = 0;
@@ -519,6 +1102,7 @@ export class Effects {
       f.active = false;
       f.sprite.visible = false;
     }
+    this.hitBursts.clear();
     this.pGeom.attributes.position!.needsUpdate = true;
     this.pGeom.attributes.aAlpha!.needsUpdate = true;
     this.pGeom.attributes.aColor!.needsUpdate = true;
@@ -591,6 +1175,9 @@ export class Effects {
       }
       t.mat.opacity = (t.life / t.maxLife) * 0.9;
     }
+
+    // ------------------------------------------------------------ hit bursts
+    this.hitBursts.update(dt);
 
     // ------------------------------------------------------------ flashes
     for (const f of this.flashes) {

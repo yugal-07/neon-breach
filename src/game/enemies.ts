@@ -21,6 +21,13 @@ import {
 } from './elements';
 import { walkHeight } from './terrain';
 import type { Effects } from './effects';
+import {
+  HIT_FEEDBACK,
+  hitFeedbackPlan,
+  hitTint,
+  squashPulse,
+  tumblePose,
+} from './hitFeedback';
 import { applyHorrorDetails as applyHorrorPass } from './horror';
 import { createBloodTexture, createYokaiTextures } from './textures';
 import { clamp, damp, easeOutCubic, rand, randBell, raySphere, TAU } from './utils';
@@ -155,6 +162,27 @@ export interface Enemy {
   chargeMat: THREE.SpriteMaterial;
   fxColor: THREE.Color;
   flash: number;
+  /** Elemental hit pop: 0..1 additive emissive tint on the shared cel batch. */
+  hitFlash: number;
+  hitFlashDecay: number;
+  hitTintR: number;
+  hitTintG: number;
+  hitTintB: number;
+  /** Squash amplitude/duration/remaining for the struck body. */
+  hitSquash: number;
+  hitSquashTime: number;
+  hitSquashT: number;
+  /** Visual-only hop + tumble (never touches gameplay position). */
+  hitHop: number;
+  hitHopV: number;
+  hitTumble: number;
+  hitTumbleTime: number;
+  hitTumbleT: number;
+  /** Tumble rotations applied last frame, restored before the AI pose runs. */
+  hitRollX: number;
+  hitRollZ: number;
+  /** Throttle for DoT tick impact FX. */
+  hitTickT: number;
   telegraph: number;
   attackCd: number;
   shootCd: number;
@@ -228,6 +256,10 @@ export interface EnemyHost {
   hurtPlayer(amount: number, from: THREE.Vector3): void;
   onKilled(e: Enemy, crit: boolean, byBlade: boolean): void;
   shake(amount: number): void;
+  /** Optional impact-frame hook: game.ts wires this to its hit-stop timer. */
+  hitStop?(seconds: number): void;
+  /** Optional directional camera nudge toward the hit target (dir is normalized). */
+  nudgeCamera?(dx: number, dz: number, strength: number): void;
 }
 
 interface Projectile {
@@ -245,6 +277,10 @@ interface Projectile {
 
 const MAX_PROJECTILES = 64;
 const MAX_ENEMIES = 34;
+
+/** Elemental damage sources (as opposed to gun/blade/shove). */
+const isElementSource = (s: DamageSource): s is ElementId =>
+  s === 'water' || s === 'wind' || s === 'fire' || s === 'earth';
 
 /** Deterministic 0..1 hash for per-spawn variation (seeded from Enemy.phase). */
 const hash01 = (x: number): number => {
@@ -314,6 +350,9 @@ export class EnemyManager {
   private enemyShadows = true;
   private outlines = true;
   private corpseCap = 9;
+  /** Gate so AoE hits produce one readable hit-stop / camera nudge per beat. */
+  private hitStopGate = 0;
+  private readonly hitFlashTmp = new THREE.Color();
 
   // Per-kind instancing: every live enemy writes its rigid-part matrices into shared batches.
   private readonly enemyBatches = new Map<EnemyKind, Map<string, EnemyBatch>>();
@@ -551,6 +590,7 @@ export class EnemyManager {
     this.enemyShadows = q.enemyShadows;
     this.outlines = q.outlines;
     this.corpseCap = Math.max(0, Math.floor(q.corpseCap));
+    this.effects.setVfxTier(q.vfx);
     for (const e of this.enemies) this.applyEnemyQuality(e);
     this.trimCorpses(this.corpseCap);
   }
@@ -623,6 +663,8 @@ export class EnemyManager {
             mesh.frustumCulled = false;
             mesh.castShadow = !outline && m.castShadow === true;
             mesh.receiveShadow = m.receiveShadow;
+            // Additive hit-pop tint per instance (zero = untouched cel shading).
+            mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_ENEMIES * 3), 3);
             batch = { mesh, geometry, outline, baseCast: m.castShadow === true };
             byKind!.set(key, batch);
             this.scene.add(mesh);
@@ -657,9 +699,12 @@ export class EnemyManager {
       if (e.batchSlot === undefined || !e.batchRefs || e.batchRefs.length === 0) continue;
       e.group.updateMatrixWorld(true);
       const slot = e.batchSlot;
+      const flash = e.hitFlash;
+      this.hitFlashTmp.setRGB(e.hitTintR * flash, e.hitTintG * flash, e.hitTintB * flash);
       for (const ref of e.batchRefs) {
         const m = ref.batch.mesh;
         m.setMatrixAt(slot, ref.proxy.matrixWorld);
+        if (!ref.batch.outline && m.instanceColor) m.setColorAt(slot, this.hitFlashTmp);
         const prev = topSlot.get(m);
         if (prev === undefined || slot > prev) topSlot.set(m, slot);
       }
@@ -667,6 +712,7 @@ export class EnemyManager {
     for (const [m, top] of topSlot) {
       m.count = top + 1;
       m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
   }
 
@@ -844,6 +890,22 @@ export class EnemyManager {
       chargeMat,
       fxColor,
       flash: 0,
+      hitFlash: 0,
+      hitFlashDecay: 9,
+      hitTintR: 1.5,
+      hitTintG: 1.5,
+      hitTintB: 1.5,
+      hitSquash: 0,
+      hitSquashTime: 0,
+      hitSquashT: 0,
+      hitHop: 0,
+      hitHopV: 0,
+      hitTumble: 0,
+      hitTumbleTime: 0,
+      hitTumbleT: 0,
+      hitRollX: 0,
+      hitRollZ: 0,
+      hitTickT: 0,
       telegraph: 0,
       attackCd: rand(0.4, 1.0),
       shootCd: kind === 'screamer' ? rand(4.5, 6.5) : rand(1.2, 2.2),
@@ -2874,6 +2936,9 @@ export class EnemyManager {
         e.vel.x *= 0.86;
         e.vel.z *= 0.86;
       }
+    } else if (isElementSource(source) && e.hp > 0) {
+      // Silent elemental damage (burn / molten ticks): light pop, no squash or knockback.
+      this.applyElementTick(e, source);
     }
     if (e.hp <= 0) {
       this.kill(e, crit, source);
@@ -2920,6 +2985,10 @@ export class EnemyManager {
         life: 0.35,
         strength: 0.8,
       });
+    }
+    if (hit && !opts.silent && e.state === 'active') {
+      const combo = result.added.length > 0 || result.removed.length > 0 || result.bonus > 0;
+      this.applyElementHitFeedback(e, element, slot, { crit: opts.crit, combo });
     }
     return {
       hit,
@@ -2980,6 +3049,83 @@ export class EnemyManager {
     if (len < 1e-6 || force <= 0) return;
     e.vel.x += (dx / len) * force;
     e.vel.z += (dz / len) * force;
+  }
+
+  /**
+   * Presentation feedback for one elemental hit: pooled element burst at the
+   * impact point, white-hot model pop, squash, visual hop/tumble, a small
+   * knock nudge and a throttled hit-stop + directional camera nudge.
+   * Statuses, freeze resistance and burn spread stay untouched.
+   */
+  private applyElementHitFeedback(
+    e: Enemy,
+    element: ElementId,
+    slot: PowerSlot,
+    opts: { crit?: boolean; combo?: boolean } = {},
+  ): void {
+    const plan = hitFeedbackPlan(slot, {
+      crit: opts.crit,
+      combo: opts.combo,
+      boss: e.kind === 'brute',
+    });
+    const tint = hitTint(element);
+    e.hitFlash = 1;
+    e.hitFlashDecay = 1 / Math.max(0.04, plan.flashTime);
+    e.hitTintR = tint[0];
+    e.hitTintG = tint[1];
+    e.hitTintB = tint[2];
+    if (plan.squash > 0) {
+      e.hitSquash = plan.squash;
+      e.hitSquashTime = plan.squashTime;
+      e.hitSquashT = plan.squashTime;
+    }
+    if (plan.hop > 0) {
+      e.hitHopV = Math.max(e.hitHopV, plan.hop);
+      e.hitTumble = plan.tumble * (Math.random() < 0.5 ? -1 : 1);
+      e.hitTumbleTime = plan.tumbleTime;
+      e.hitTumbleT = plan.tumbleTime;
+    }
+    const dx = e.pos.x - this.playerPos.x;
+    const dz = e.pos.z - this.playerPos.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = dx / len;
+    const nz = dz / len;
+    const gy = walkHeight(e.pos.x, e.pos.z);
+    const hitY = e.hitBaseY + gy + e.bodyY + rand(-0.12, 0.12) * e.bodyR;
+    const at = this.tmpA.set(e.pos.x + nx * e.bodyR * 0.35, hitY, e.pos.z + nz * e.bodyR * 0.35);
+    this.effects.elementHit(at, element, { weight: plan.weight, crit: opts.crit, combo: opts.combo });
+    if (plan.knock > 0 && !isFrozen(e.statuses)) this.knockback(e, nx, nz, plan.knock);
+    this.pushImpactFrame(nx, nz, plan.hitStop, plan.cameraNudge);
+  }
+
+  /** Lightweight element-tinted tick feedback for silent DoT damage. */
+  private applyElementTick(e: Enemy, element: ElementId): void {
+    if (e.state !== 'active') return;
+    const tint = hitTint(element);
+    e.hitFlash = Math.max(e.hitFlash, 0.45);
+    e.hitFlashDecay = 1 / 0.09;
+    e.hitTintR = tint[0];
+    e.hitTintG = tint[1];
+    e.hitTintB = tint[2];
+    if (e.hitTickT > 0) return;
+    e.hitTickT = 0.22;
+    const gy = walkHeight(e.pos.x, e.pos.z);
+    this.effects.elementTick(this.tmpA.set(e.pos.x, gy + e.hitBaseY + e.bodyY + e.bodyR * 0.4, e.pos.z), element);
+  }
+
+  /** Throttled hit-stop + directional camera nudge toward the struck target. */
+  private pushImpactFrame(nx: number, nz: number, hitStop: number, nudge: number): void {
+    if (this.hitStopGate > 0) return;
+    if (hitStop <= 0 && nudge <= 0) return;
+    this.hitStopGate = HIT_FEEDBACK.NUDGE_GATE;
+    if (hitStop > 0) {
+      if (this.host.hitStop) this.host.hitStop(hitStop);
+      else this.host.shake(hitStop * 1.1);
+    }
+    if (nudge > 0) {
+      if (this.host.nudgeCamera) this.host.nudgeCamera(nx, nz, nudge);
+      else this.host.shake(nudge * 0.5);
+    }
   }
 
   private updateStatusVisual(e: Enemy, elapsed: number): void {
@@ -3165,6 +3311,18 @@ export class EnemyManager {
     e.scaleRoot.scale.setScalar(e.modelScale);
     e.scaleRoot.rotation.set(0, 0, 0);
     e.scaleRoot.position.set(0, 0, 0);
+    // drop any in-flight hit squash/hop/tumble so the topple starts clean
+    e.hitSquash = 0;
+    e.hitSquashTime = 0;
+    e.hitSquashT = 0;
+    e.hitHop = 0;
+    e.hitHopV = 0;
+    e.hitTumble = 0;
+    e.hitTumbleTime = 0;
+    e.hitTumbleT = 0;
+    e.hitRollX = 0;
+    e.hitRollZ = 0;
+    e.group.scale.set(1, 1, 1);
     const gyD0 = walkHeight(e.pos.x, e.pos.z);
     e.group.rotation.set(0, e.yaw, 0);
     e.group.position.set(e.pos.x, gyD0, e.pos.z);
@@ -3212,6 +3370,21 @@ export class EnemyManager {
       this.effects.explode(fxPos, e.kind === 'spitter' || e.kind === 'screamer' ? 1.25 : e.kind === 'crawler' ? 1.05 : 0.95, e.fxColor, false);
       this.audio.kill(false);
       if (e.kind === 'spitter') this.host.shake(0.25);
+    }
+    if (isElementSource(source)) {
+      // Elemental kill confirmation: bigger burst, element debris/ash and a silhouette poof.
+      const tintK = hitTint(source);
+      e.hitFlash = 1;
+      e.hitFlashDecay = 1 / 0.16;
+      e.hitTintR = tintK[0];
+      e.hitTintG = tintK[1];
+      e.hitTintB = tintK[2];
+      this.effects.elementKill(fxPos, source, { boss: isBrute, crit });
+      const kdx = e.pos.x - this.playerPos.x;
+      const kdz = e.pos.z - this.playerPos.z;
+      const klen = Math.hypot(kdx, kdz) || 1;
+      this.pushImpactFrame(kdx / klen, kdz / klen, HIT_FEEDBACK.KILL_HIT_STOP, HIT_FEEDBACK.KILL_CAMERA_NUDGE);
+      if (!isBrute) this.host.shake(0.3);
     }
     this.host.onKilled(e, crit, source === 'blade');
     if (cap <= 0) this.removeEnemy(e);
@@ -3265,6 +3438,7 @@ export class EnemyManager {
     this.elapsed = elapsed;
     this.playerPos.copy(playerFeet);
     this.playerVel.copy(playerVel);
+    if (this.hitStopGate > 0) this.hitStopGate = Math.max(0, this.hitStopGate - dt);
 
     const px = playerFeet.x;
     const pz = playerFeet.z;
@@ -3284,6 +3458,9 @@ export class EnemyManager {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i]!;
       e.flash = Math.max(0, e.flash - dt * 6.5);
+      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt * e.hitFlashDecay);
+      if (e.hitTickT > 0) e.hitTickT = Math.max(0, e.hitTickT - dt);
+      this.restoreHitPose(e);
       e.lungeT = Math.max(0, e.lungeT - dt * 4.5);
       e.armKick = Math.max(0, e.armKick - dt * 6);
 
@@ -4354,8 +4531,57 @@ export class EnemyManager {
       if (e.state === 'active') resolveCircle(e.pos, e.radius);
     }
 
+    this.applyHitPoses(dt);
     this.syncEnemyBatches();
     this.updateProjectiles(dt, playerFeet);
+  }
+
+  /** Undo last frame's visual tumble rotations so the AI pose starts clean. */
+  private restoreHitPose(e: Enemy): void {
+    if (e.hitRollX !== 0) {
+      e.group.rotation.x -= e.hitRollX;
+      e.hitRollX = 0;
+    }
+    if (e.hitRollZ !== 0) {
+      e.group.rotation.z -= e.hitRollZ;
+      e.hitRollZ = 0;
+    }
+  }
+
+  /** Applies decaying squash, hop and tumble visuals to live enemies (never gameplay position). */
+  private applyHitPoses(dt: number): void {
+    for (const e of this.enemies) {
+      if (e.state !== 'active') {
+        if (e.group.scale.x !== 1 || e.group.scale.y !== 1 || e.group.scale.z !== 1) e.group.scale.set(1, 1, 1);
+        continue;
+      }
+      if (e.hitSquashT > 0 && e.hitSquashTime > 0) {
+        e.hitSquashT = Math.max(0, e.hitSquashT - dt);
+        const s = squashPulse(1 - e.hitSquashT / e.hitSquashTime) * e.hitSquash;
+        e.group.scale.set(1 + s * 0.5, 1 - s, 1 + s * 0.5);
+        if (e.hitSquashT <= 0) e.group.scale.set(1, 1, 1);
+      }
+      if (e.hitHop > 0 || e.hitHopV > 0) {
+        e.hitHopV -= HIT_FEEDBACK.HOP_GRAVITY * dt;
+        e.hitHop += e.hitHopV * dt;
+        if (e.hitHop <= 0) {
+          e.hitHop = 0;
+          e.hitHopV = 0;
+        } else {
+          e.group.position.y += e.hitHop;
+        }
+      }
+      if (e.hitTumbleT > 0 && e.hitTumbleTime > 0) {
+        e.hitTumbleT = Math.max(0, e.hitTumbleT - dt);
+        const ang = tumblePose(1 - e.hitTumbleT / e.hitTumbleTime) * e.hitTumble;
+        const rx = -ang;
+        const rz = ang * 0.35;
+        e.group.rotation.x += rx;
+        e.group.rotation.z += rz;
+        e.hitRollX = rx;
+        e.hitRollZ = rz;
+      }
+    }
   }
 
   private updateProjectiles(dt: number, playerFeet: THREE.Vector3): void {
