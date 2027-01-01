@@ -2336,6 +2336,7 @@ export class Game {
     this.dmgFlash = clamp(this.dmgFlash + 0.28 + amount / 42, 0, 1);
     this.heartT = Math.min(this.heartT, 0.12);
     this.shakeAmt = Math.min(1.2, this.shakeAmt + 0.2 + amount * 0.008);
+    this.avatar?.flinch(clamp(amount / 12, 0.4, 1.4));
     if (from) {
       const dx = from.x - p.pos.x;
       const dz = from.z - p.pos.z;
@@ -3148,6 +3149,11 @@ export class Game {
     const element = this.powers?.activeElement ?? null;
     this.avatar.setWeapon(this.activeWeapon);
     this.avatar.setElement(element);
+    if (this.weapon.reloading && !this.avatar.isReloading) this.avatar.reload(this.weapon.def.reloadTime);
+    const sinY = Math.sin(p.yaw);
+    const cosY = Math.cos(p.yaw);
+    const forward = (-sinY * p.vel.x - cosY * p.vel.z) / PLAYER.WALK_SPEED;
+    const strafe = (cosY * p.vel.x - sinY * p.vel.z) / PLAYER.WALK_SPEED;
     this.avatar.update(dt, {
       time: this.elapsed,
       move: clamp(this.playerSpeed / PLAYER.WALK_SPEED, 0, 1.4),
@@ -3157,7 +3163,16 @@ export class Game {
       aiming: this.weapon.adsAmount,
       charging: (this.keyPowerHeld || this.touchPowerHeld) && this.powerHoldT > 0.02,
       element,
+      forward,
+      strafe,
     });
+    const fx = this.avatar.fx;
+    if (fx.shake > 0.002 && this.shakeEnabled) this.shakeAmt = Math.min(1.2, Math.max(this.shakeAmt, fx.shake * 0.22));
+    if (fx.zoom > 0.002) this.recoilPitch = Math.min(0.05, Math.max(this.recoilPitch, fx.zoom * 0.035));
+    if (fx.flash > 0.002) {
+      this.castFlashColor = '255,255,255';
+      this.castFlashT = Math.max(this.castFlashT, clamp(fx.flash * 0.35, 0, 0.55));
+    }
   }
 
   /** World-space cast anchors for third person: palm, chest ray origin and hand-to-crosshair aim. */
@@ -4088,6 +4103,7 @@ export class Game {
     this.enemies.setQuality(reduced);
     this.effects.particleScale = reduced.particleScale;
     this.powers?.setQuality(reduced);
+    this.avatar?.setQuality(reduced);
   }
 
   private updatePerf(rawDt: number): void {
