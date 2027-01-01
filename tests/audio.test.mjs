@@ -60,6 +60,7 @@ function makeAudioHarness() {
       this.destination = node();
       this.resumeCalls = 0;
       this.suspendCalls = 0;
+      this.created = { bufferSources: 0, oscillators: 0 };
       this.resume = () => {
         this.resumeCalls++;
         this.state = 'running';
@@ -97,12 +98,14 @@ function makeAudioHarness() {
       };
     }
     createBufferSource() {
+      this.created.bufferSources++;
       return node({ buffer: null, loop: false, playbackRate: fakeParam(1), start() {}, stop() {} });
     }
     createBiquadFilter() {
       return node({ type: 'lowpass', frequency: fakeParam(350), Q: fakeParam(1), detune: fakeParam(0) });
     }
     createOscillator() {
+      this.created.oscillators++;
       return node({ type: 'sine', frequency: fakeParam(440), detune: fakeParam(0), start() {}, stop() {} });
     }
     createDelay() {
@@ -223,4 +226,26 @@ test('resume without startMusic resumes the context but starts no timer', () => 
   assert.equal(h.ctx.resumeCalls, resumes + 1);
   assert.equal(h.ctx.state, 'running');
   assert.equal(h.activeTimers(), 0);
+});
+
+test('elementAttack synthesizes cues, rate-limits rapid repeats and stays silent while suspended', () => {
+  const h = makeAudioHarness();
+  h.engine.unlock();
+  const nodes = () => h.ctx.created.bufferSources + h.ctx.created.oscillators;
+
+  const before = nodes();
+  h.engine.elementAttack('wind', 'heavy', 'impact');
+  const afterFirst = nodes();
+  assert.ok(afterFirst > before);
+
+  // Same cue inside its min gap is dropped; a different cue still plays.
+  h.engine.elementAttack('wind', 'heavy', 'impact');
+  assert.equal(nodes(), afterFirst);
+  h.engine.elementAttack('fire', 'heavy', 'impact');
+  const afterOther = nodes();
+  assert.ok(afterOther > afterFirst);
+
+  h.engine.suspend();
+  h.engine.elementAttack('earth', 'light', 'impact');
+  assert.equal(nodes(), afterOther);
 });

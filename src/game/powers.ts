@@ -506,6 +506,10 @@ export class Powers {
 
   /** Called by the input layer each frame with the power button hold state. */
   setHold(active: boolean, holdT: number): void {
+    if (active && !this.holdActive) {
+      const id = this.state.active;
+      if (id) this.audio.elementAttack(id, 'heavy', 'windup');
+    }
     this.holdActive = active;
     this.holdT = holdT;
   }
@@ -589,6 +593,7 @@ export class Powers {
     if (!canCast(this.state, id, slot, ctx.now)) return this.deny(id, slot);
     if (!castPower(this.state, id, slot, ctx.now, ctx.cooldownMul)) return this.deny(id, slot);
     this.audio.elementCast(id, slot);
+    this.audio.elementAttack(id, slot, 'cast', { charge: clamp((ctx.holdT ?? 0.35) / 1.35, 0, 1) });
     this.startCastAnim(slot);
     this.castHits = 0;
     this.executeCast(id, slot, ctx);
@@ -700,7 +705,11 @@ export class Powers {
     this.hits.length = 0;
     this.castHits = hits;
     this.vfx.waterCrescent(px, gy, pz, dx, dz, range);
-    if (hits > 0) this.audio.elementImpact('water');
+    this.audio.elementAttack('water', 'light', 'travel');
+    if (hits > 0) {
+      this.audio.elementImpact('water');
+      this.audio.elementAttack('water', 'light', 'impact');
+    }
   }
 
   /** Water 2 — Swirling Orb: held charge sphere launches forward and bursts in a foamy splash. */
@@ -741,6 +750,7 @@ export class Powers {
     o.onScreenFlash = ctx.onScreenFlash;
     o.onHitStop = ctx.onHitStop;
     this.vfx.waterOrbLaunch(ox, oy, oz, dir.x, dir.y, dir.z, speed, range / speed + 0.12, charge);
+    this.audio.elementAttack('water', 'heavy', 'travel', { charge });
     this.castHits = 0;
   }
 
@@ -775,6 +785,7 @@ export class Powers {
     w.onCameraKick = ctx.onCameraKick;
     w.onScreenFlash = ctx.onScreenFlash;
     this.vfx.tidalWaveLaunch(px, gy, pz, dir.x, dir.z, speed, range / speed + 0.25, radius);
+    this.audio.elementAttack('water', 'move', 'travel');
     this.castHits = 0;
   }
 
@@ -805,7 +816,11 @@ export class Powers {
     this.hits.length = 0;
     this.castHits = hits;
     this.vfx.windCyclone(px, gy, pz, radius);
-    if (hits > 0) this.audio.elementImpact('wind');
+    this.audio.elementAttack('wind', 'light', 'travel');
+    if (hits > 0) {
+      this.audio.elementImpact('wind');
+      this.audio.elementAttack('wind', 'light', 'impact');
+    }
   }
 
   /** Wind 2 — Vortex Orb: held charge sphere launches forward and detonates in a wind dome. */
@@ -846,6 +861,7 @@ export class Powers {
     o.onScreenFlash = ctx.onScreenFlash;
     o.onHitStop = ctx.onHitStop;
     this.vfx.windOrbLaunch(ox, oy, oz, dir.x, dir.y, dir.z, speed, range / speed + 0.12, charge);
+    this.audio.elementAttack('wind', 'heavy', 'travel', { charge });
     this.castHits = 0;
   }
 
@@ -884,8 +900,10 @@ export class Powers {
     }
     this.castHits = hits;
     this.vfx.windTunnel(origin.x, origin.y - 0.08, origin.z, dir.x, dir.y, dir.z, endT, radius);
+    this.audio.elementAttack('wind', 'move', 'travel');
     if (hits > 0) {
       this.audio.elementImpact('wind');
+      this.audio.elementAttack('wind', 'move', 'impact');
       ctx.onHitStop?.(0.04);
     }
   }
@@ -944,7 +962,11 @@ export class Powers {
       }
     }
     this.vfx.fireWhip(hand.x, hand.y, hand.z, ex, ey, ez);
-    if (hits > 0) this.audio.elementImpact('fire');
+    this.audio.elementAttack('fire', 'light', 'travel');
+    if (hits > 0) {
+      this.audio.elementImpact('fire');
+      this.audio.elementAttack('fire', 'light', 'impact');
+    }
   }
 
   /** Fire 2 — Hovering Sun: a sun orb marks the aim point, drops a fire column, then detonates. */
@@ -1020,6 +1042,7 @@ export class Powers {
     r.onCameraKick = ctx.onCameraKick;
     r.onScreenFlash = ctx.onScreenFlash;
     this.vfx.fireRingLaunch(r.x, r.y, r.z, dir.x, dir.z, speed, range / speed + 0.15);
+    this.audio.elementAttack('fire', 'move', 'travel');
     this.castHits = 0;
   }
 
@@ -1044,6 +1067,7 @@ export class Powers {
     er.onScreenFlash = ctx.onScreenFlash;
     er.onHitStop = ctx.onHitStop;
     this.vfx.earthRockRing(px, gy, pz, radius, 7);
+    this.audio.elementAttack('earth', 'light', 'travel');
     this.castHits = 0;
   }
 
@@ -1085,6 +1109,7 @@ export class Powers {
     o.onScreenFlash = ctx.onScreenFlash;
     o.onHitStop = ctx.onHitStop;
     this.vfx.earthBoulderLaunch(ox, oy, oz, dir.x, dir.y, dir.z, speed, range / speed + 0.12);
+    this.audio.elementAttack('earth', 'heavy', 'travel', { charge });
     this.castHits = 0;
   }
 
@@ -1141,6 +1166,7 @@ export class Powers {
     this.vfx.earthSpikeErupt(tx, tz, radius);
     this.placePatch(tx, tz, gy, radius * 0.9, 3.0);
     if (hits > 0) this.audio.elementImpact('earth');
+    this.audio.elementAttack('earth', 'move', 'impact');
   }
 
   // ------------------------------------------------------------------ delayed attack updates
@@ -1212,6 +1238,7 @@ export class Powers {
         su.columnDone = true;
         this.vfx.fireColumn(su.x, su.z);
         this.audio.elementImpact('fire');
+        this.audio.elementAttack('fire', 'heavy', 'travel');
       }
       if (su.t >= ORB_BLAST) {
         su.active = false;
@@ -1234,6 +1261,7 @@ export class Powers {
         su.onScreenFlash?.('fire', 0.72);
         if (hits > 0) su.onHitStop?.(0.08);
         this.audio.elementImpact('fire');
+        this.audio.elementAttack('fire', 'heavy', 'impact');
       }
     }
 
@@ -1275,6 +1303,7 @@ export class Powers {
           r.active = false;
           this.vfx.fireRingShatter(r.x, r.z);
           r.onCameraKick?.(0.18);
+          this.audio.elementAttack('fire', 'move', 'impact');
           if (this.castHits > 0) this.audio.elementImpact('fire');
         }
       }
@@ -1319,6 +1348,7 @@ export class Powers {
           this.vfx.tidalWaveCrash(w.x, w.z, w.radius);
           w.onCameraKick?.(0.2);
           w.onScreenFlash?.('water', 0.22);
+          this.audio.elementAttack('water', 'move', 'impact');
           if (this.castHits > 0) this.audio.elementImpact('water');
         }
       }
@@ -1352,6 +1382,7 @@ export class Powers {
         er.onScreenFlash?.('earth', 0.42);
         if (hits > 0) er.onHitStop?.(0.05);
         this.audio.elementImpact('earth');
+        this.audio.elementAttack('earth', 'light', 'impact');
       }
     }
   }
@@ -1380,17 +1411,20 @@ export class Powers {
       o.onCameraKick?.(0.4);
       o.onScreenFlash?.('water', 0.52);
       if (hits > 0) o.onHitStop?.(0.06);
+      this.audio.elementAttack('water', 'heavy', 'impact', { charge: o.charge });
     } else if (o.element === 'earth') {
       this.vfx.earthBoulderBurst(o.x, o.z, r);
       o.onCameraKick?.(0.46);
       o.onScreenFlash?.('earth', 0.6);
       if (hits > 0) o.onHitStop?.(0.08);
+      this.audio.elementAttack('earth', 'heavy', 'impact', { charge: o.charge });
     } else {
       const gy = walkHeight(o.x, o.z);
       this.vfx.windDome(o.x, Math.max(o.y, gy + 0.6), o.z, r);
       o.onCameraKick?.(0.42);
       o.onScreenFlash?.('wind', 0.6);
       if (hits > 0) o.onHitStop?.(0.07);
+      this.audio.elementAttack('wind', 'heavy', 'impact', { charge: o.charge });
     }
     this.audio.elementImpact(o.element);
   }
