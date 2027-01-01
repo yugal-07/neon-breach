@@ -2116,6 +2116,16 @@ export class LookV1 {
     this.clothKick = Math.min(1.2, this.clothKick + 0.45);
   }
 
+  /** Host forearm so the blade rig can ride its palm FX on the rendered arm. */
+  get leftFore(): THREE.Group {
+    return this.foreL;
+  }
+
+  /** Host weapon forearm for mounts (e.g. the animated wakizashi wrist). */
+  attachRightFore(obj: THREE.Object3D): void {
+    this.foreR.add(obj);
+  }
+
   /** Detach the decorative weapon meshes so a visible weapon rig can be driven instead. */
   detachWeapons(): void {
     for (const key of Object.keys(this.weapons) as WeaponId[]) this.foreR.remove(this.weapons[key]);

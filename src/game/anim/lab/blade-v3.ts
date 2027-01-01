@@ -850,6 +850,45 @@ export class BladeV3Avatar {
     return this.root.visible;
   }
 
+  /** True while a one-shot blade action (swing / heavy / flinch / cast) is driving the body. */
+  get hasAction(): boolean {
+    return this.act !== null;
+  }
+
+  /**
+   * Composite mode: move the blade's pooled FX and animated wakizashi onto a visible host.
+   * Root-space FX (crescents, rings, trail, focus lines, bursts, dust) parent to the avatar
+   * root; the wakizashi + glint follow a mount synced to this rig's wrist; palm FX ride the
+   * host forearm.
+   */
+  attachVisuals(hostRoot: THREE.Group, wristMount: THREE.Group, foreLHost: THREE.Group): void {
+    this.wristR.remove(this.weapons.wakizashi);
+    wristMount.add(this.weapons.wakizashi);
+    this.wristR.remove(this.glintSp.sprite);
+    wristMount.add(this.glintSp.sprite);
+    foreLHost.add(this.palmBurstSp.sprite, this.palmRingSp.sprite, this.chargeCore, this.chargeRingA, this.chargeRingB);
+    const fx: THREE.Object3D[] = [
+      this.trailMesh,
+      ...this.arcs.map((a) => a.mesh),
+      ...this.rings.map((r) => r.mesh),
+      this.chargeGround.mesh,
+      this.focusSp.sprite,
+      this.impactSp.sprite,
+      ...this.dust.map((d) => d.sp.sprite),
+    ];
+    for (const o of fx) {
+      o.userData.fx = true;
+      hostRoot.add(o);
+    }
+  }
+
+  /** Copy this rig's wrist transform onto the external mount. */
+  syncVisualMount(wristMount: THREE.Group): void {
+    wristMount.position.copy(this.wristR.position);
+    wristMount.quaternion.copy(this.wristR.quaternion);
+    wristMount.scale.copy(this.wristR.scale);
+  }
+
   setWeapon(id: WeaponId): void {
     this.weapon = id;
     for (const key of Object.keys(this.weapons) as WeaponId[]) this.weapons[key].visible = key === id;

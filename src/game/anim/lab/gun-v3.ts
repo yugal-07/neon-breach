@@ -971,6 +971,11 @@ export class GunAvatarV3 {
     }
   }
 
+  /** Hide one weapon rig (the blade rig renders the wakizashi in composite mode). */
+  hideWeapon(id: WeaponId): void {
+    this.weapons[id].root.visible = false;
+  }
+
   /** Copy the spine transform the weapon rigs live under onto the external mount. */
   syncVisualMount(mount: THREE.Group): void {
     mount.position.copy(this.spine.position);

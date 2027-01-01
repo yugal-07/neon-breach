@@ -39,6 +39,7 @@ export class Avatar {
   private readonly gun: GunAvatarV3;
   private readonly blade: BladeV3Avatar;
   private readonly gunMount = new THREE.Group();
+  private readonly bladeWristMount = new THREE.Group();
   private weapon: WeaponId = 'pulse';
   private gunKickT = 0;
 
@@ -55,6 +56,8 @@ export class Avatar {
     this.look.detachWeapons();
     this.root.add(this.gunMount);
     this.gun.attachVisuals(this.root, this.gunMount);
+    this.look.attachRightFore(this.bladeWristMount);
+    this.blade.attachVisuals(this.root, this.bladeWristMount, this.look.leftFore);
   }
 
   get visible(): boolean {
@@ -70,6 +73,7 @@ export class Avatar {
     this.look.setWeapon(id);
     this.move.setWeapon(id);
     this.gun.setWeapon(id);
+    if (id === 'wakizashi') this.gun.hideWeapon('wakizashi');
     this.blade.setWeapon(id);
   }
 
@@ -163,8 +167,11 @@ export class Avatar {
     this.gun.syncVisualMount(this.gunMount);
     this.look.setImpact(this.gun.fx.impact);
     this.blade.update(dt, s);
+    this.blade.syncVisualMount(this.bladeWristMount);
+    const bladeDrive = this.weapon === 'wakizashi' || this.blade.hasAction;
     this.copyPose(this.move, this.look, POSE_KEYS);
-    if (this.weapon === 'wakizashi') {
+    if (bladeDrive) this.copyPose(this.blade, this.look, POSE_KEYS);
+    if (bladeDrive) {
       this.copyPose(this.blade, this.look, ARM_KEYS);
     } else if (s.aiming > 0.05 || this.gun.isReloading || this.gunKickT > 0) {
       this.copyPose(this.gun, this.look, ARM_KEYS);

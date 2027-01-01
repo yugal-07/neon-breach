@@ -684,7 +684,7 @@ export const ACT_HIT2: ActionDef = {
       t: 0.08,
       k: 'arc',
       pos: [0.05, 1.12, -0.35],
-      rot: [-1.2, 0, 0.2],
+      rot: [-0.95, 0, 0.2],
       center: 118,
       span: -152,
       radius: 1.56,
@@ -716,7 +716,7 @@ export const ACT_HIT3: ActionDef = {
     { t: 0.74, ease: 'smooth', pose: READY },
   ]),
   events: [
-    { t: 0.22, k: 'glint', dur: 0.14 },
+    { t: 0.22, k: 'glint', dur: 0.2 },
     { t: 0.2, k: 'dust', x: 0.08, z: 0.12, count: 2, power: 0.4 },
     { t: 0.285, k: 'trail', dur: 0.1, mode: 'blade', color: 'blade' },
     {
@@ -758,7 +758,7 @@ export const ACT_HEAVY: ActionDef = {
   ]),
   events: [
     { t: 0.14, k: 'dust', x: 0.12, z: 0.1, count: 2, power: 0.5 },
-    { t: 0.23, k: 'glint', dur: 0.12 },
+    { t: 0.23, k: 'glint', dur: 0.18 },
     { t: 0.285, k: 'trail', dur: 0.12, mode: 'blade', color: 'blade' },
     {
       t: 0.295,
