@@ -1,4 +1,5 @@
 import type { ElementId, PowerSlot, WeaponId } from './constants';
+import { ElementCuePlayer, type ElementAudioOpts, type ElementStage } from './elementAudio';
 import type { EnemyKind } from './enemies';
 
 /** Decay time-constant (s) of the rough live-voice estimate used to trim layers under load. */
@@ -30,6 +31,7 @@ export class AudioEngine {
   private voiceLoad = 0;
   private voiceLoadT = 0;
   private saturated = false;
+  private readonly elementCues = new ElementCuePlayer();
 
   unlock(): void {
     if (this.suspended) return;
@@ -666,6 +668,26 @@ export class AudioEngine {
         }
         break;
     }
+  }
+
+  /** Attack-specific elemental one-shot: charge wind-up, cast, travel/loop or impact. */
+  elementAttack(element: ElementId, slot: PowerSlot, stage: ElementStage, opts?: ElementAudioOpts): void {
+    const ctx = this.ctx;
+    if (!ctx || this.suspended) return;
+    this.elementCues.play(
+      {
+        ctx,
+        bus: this.sfxBus,
+        noiseBuffer: this.noiseBuffer,
+        busy: this.isBusy(),
+        now: ctx.currentTime,
+        track: (nodes) => this.trackVoices(nodes),
+      },
+      element,
+      slot,
+      stage,
+      opts,
+    );
   }
 
   /** Short elemental hit/impact tick. */

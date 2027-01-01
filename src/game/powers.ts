@@ -462,6 +462,10 @@ export class Powers {
 
   /** Called by the input layer each frame with the power button hold state. */
   setHold(active: boolean, holdT: number): void {
+    if (active && !this.holdActive) {
+      const id = this.state.active;
+      if (id === 'wind' || id === 'fire') this.audio.elementAttack(id, 'heavy', 'windup');
+    }
     this.holdActive = active;
     this.holdT = holdT;
   }
@@ -560,6 +564,7 @@ export class Powers {
 
     if (!castPower(this.state, id, slot, ctx.now, ctx.cooldownMul)) return this.deny(id, slot);
     this.audio.elementCast(id, slot);
+    this.audio.elementAttack(id, slot, 'cast', { charge: clamp((ctx.holdT ?? 0.35) / 1.35, 0, 1) });
     this.startCastAnim(slot);
     this.castHits = 0;
     this.executeCast(id, slot, ctx);
@@ -729,6 +734,7 @@ export class Powers {
       });
       this.vfx.shockwave('earth', this.aimX, this.aimZ, radius * 2.4, true);
       this.vfx.groundGlyph('earth', this.aimX, this.aimZ, radius * 2.0, 1.6);
+      this.audio.elementAttack('earth', 'move', 'impact');
     }
   }
 
@@ -791,7 +797,10 @@ export class Powers {
     const hand = this.handWorld(ctx.camera, this.tmpA);
     this.vfx.beam('water', hand, end, { heavy: false, width: 0.9 });
     if (hitCount === 0) this.vfx.impact('water', end, { heavy: false, radius: 0.6 });
-    if (hitCount > 0) this.audio.elementImpact('water');
+    if (hitCount > 0) {
+      this.audio.elementImpact('water');
+      this.audio.elementAttack('water', 'light', 'impact');
+    }
   }
 
   private waterFreezeWave(ctx: PowerCastContext): void {
@@ -821,7 +830,10 @@ export class Powers {
     const gz = pz - Math.cos(ctx.yaw) * range * 0.5;
     this.vfx.shockwave('water', gx, gz, 4.6, true);
     this.vfx.groundGlyph('water', gx, gz, 3.0, 1.35);
-    if (hits > 0) this.audio.elementImpact('water');
+    if (hits > 0) {
+      this.audio.elementImpact('water');
+      this.audio.elementAttack('water', 'heavy', 'impact');
+    }
   }
 
   // ------------------------------------------------------------------ wind attacks (reference set)
@@ -851,7 +863,11 @@ export class Powers {
     this.hits.length = 0;
     this.castHits = hits;
     this.vfx.windCyclone(px, gy, pz, radius);
-    if (hits > 0) this.audio.elementImpact('wind');
+    this.audio.elementAttack('wind', 'light', 'travel');
+    if (hits > 0) {
+      this.audio.elementImpact('wind');
+      this.audio.elementAttack('wind', 'light', 'impact');
+    }
   }
 
   /** Wind 2 — Vortex Orb: held charge sphere launches forward and detonates in a wind dome. */
@@ -890,6 +906,7 @@ export class Powers {
     o.onScreenFlash = ctx.onScreenFlash;
     o.onHitStop = ctx.onHitStop;
     this.vfx.windOrbLaunch(ox, oy, oz, dir.x, dir.y, dir.z, speed, range / speed + 0.12, charge);
+    this.audio.elementAttack('wind', 'heavy', 'travel', { charge });
     this.castHits = 0;
   }
 
@@ -928,8 +945,10 @@ export class Powers {
     }
     this.castHits = hits;
     this.vfx.windTunnel(origin.x, origin.y - 0.08, origin.z, dir.x, dir.y, dir.z, endT, radius);
+    this.audio.elementAttack('wind', 'move', 'travel');
     if (hits > 0) {
       this.audio.elementImpact('wind');
+      this.audio.elementAttack('wind', 'move', 'impact');
       ctx.onHitStop?.(0.04);
     }
   }
@@ -988,7 +1007,11 @@ export class Powers {
       }
     }
     this.vfx.fireWhip(hand.x, hand.y, hand.z, ex, ey, ez);
-    if (hits > 0) this.audio.elementImpact('fire');
+    this.audio.elementAttack('fire', 'light', 'travel');
+    if (hits > 0) {
+      this.audio.elementImpact('fire');
+      this.audio.elementAttack('fire', 'light', 'impact');
+    }
   }
 
   /** Fire 2 — Hovering Sun: a sun orb marks the aim point, drops a fire column, then detonates. */
@@ -1064,6 +1087,7 @@ export class Powers {
     r.onCameraKick = ctx.onCameraKick;
     r.onScreenFlash = ctx.onScreenFlash;
     this.vfx.fireRingLaunch(r.x, r.y, r.z, dir.x, dir.z, speed, range / speed + 0.15);
+    this.audio.elementAttack('fire', 'move', 'travel');
     this.castHits = 0;
   }
 
@@ -1128,6 +1152,7 @@ export class Powers {
         su.columnDone = true;
         this.vfx.fireColumn(su.x, su.z);
         this.audio.elementImpact('fire');
+        this.audio.elementAttack('fire', 'heavy', 'travel');
       }
       if (su.t >= ORB_BLAST) {
         su.active = false;
@@ -1150,6 +1175,7 @@ export class Powers {
         su.onScreenFlash?.('fire', 0.72);
         if (hits > 0) su.onHitStop?.(0.08);
         this.audio.elementImpact('fire');
+        this.audio.elementAttack('fire', 'heavy', 'impact');
       }
     }
 
@@ -1191,6 +1217,7 @@ export class Powers {
           r.active = false;
           this.vfx.fireRingShatter(r.x, r.z);
           r.onCameraKick?.(0.18);
+          this.audio.elementAttack('fire', 'move', 'impact');
           if (this.castHits > 0) this.audio.elementImpact('fire');
         }
       }
@@ -1221,6 +1248,7 @@ export class Powers {
     o.onScreenFlash?.('wind', 0.6);
     if (hits > 0) o.onHitStop?.(0.07);
     this.audio.elementImpact('wind');
+    this.audio.elementAttack('wind', 'heavy', 'impact', { charge: o.charge });
   }
 
   private handWorld(camera: THREE.PerspectiveCamera, out: THREE.Vector3): THREE.Vector3 {
@@ -1271,6 +1299,7 @@ export class Powers {
     this.vfx.impact('earth', end, { heavy: true, radius });
     this.vfx.shockwave('earth', end.x, end.z, radius * 2.4, true);
     this.audio.elementImpact('earth');
+    this.audio.elementAttack('earth', 'light', 'impact');
   }
 
   private earthSpikes(ctx: PowerCastContext): void {
@@ -1322,6 +1351,7 @@ export class Powers {
     this.vfx.shockwave('earth', tx, tz, (spec.radius ?? 3) * 2.1, true);
     this.vfx.groundGlyph('earth', tx, tz, (spec.radius ?? 3) * 1.15, 1.9);
     this.audio.elementImpact('earth');
+    this.audio.elementAttack('earth', 'heavy', 'impact');
 
     this.placePatch(tx, tz, gy, spec.radius ?? 3, spec.patchTime ?? 5);
   }
