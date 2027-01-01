@@ -272,6 +272,7 @@
             <span><kbd>X</kbd> CYCLE ELEMENT</span>
             <span><kbd>C</kbd> LIGHT / HOLD HEAVY</span>
             <span><kbd>V</kbd> ELEMENT MOVE</span>
+            <span><kbd>T</kbd> CAMERA</span>
             <span><kbd>ESC</kbd> PAUSE</span>
           </div>
           <div class="control-strip touch-strip">
@@ -340,6 +341,13 @@
               <output id="shake-value">ON</output>
             </label>
             <div class="setting setting-row">
+              <span>CAMERA</span>
+              <div class="segmented" id="view-mode-group" role="group" aria-label="Camera view">
+                <button type="button" data-view="first">FIRST</button>
+                <button type="button" data-view="third" class="active">THIRD</button>
+              </div>
+            </div>
+            <div class="setting setting-row">
               <span>QUALITY</span>
               <div class="segmented" id="pause-quality" role="group" aria-label="Render profile">
                 <button type="button" data-quality="ultra" class="active">ULTRA</button>
@@ -385,7 +393,7 @@
           </div>
 
           <div class="pause-foot">
-            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> UNSEAL</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> BLESSING</span><span><kbd>1-4</kbd> WEAPONS</span><span><kbd>5-8</kbd> ELEMENTS</span><span><kbd>X</kbd> CYCLE</span><span><kbd>C</kbd> LIGHT / HOLD HEAVY</span><span><kbd>V</kbd> ELEMENT MOVE</span><span><kbd>M</kbd> MUTE</span></div>
+            <div class="pause-controls"><span><kbd>WASD</kbd> MOVE</span><span><kbd>Q</kbd> DASH</span><span><kbd>E</kbd> UNSEAL</span><span><kbd>F</kbd> SHOVE</span><span><kbd>U</kbd> BLESSING</span><span><kbd>1-4</kbd> WEAPONS</span><span><kbd>5-8</kbd> ELEMENTS</span><span><kbd>X</kbd> CYCLE</span><span><kbd>C</kbd> LIGHT / HOLD HEAVY</span><span><kbd>V</kbd> ELEMENT MOVE</span><span><kbd>T</kbd> CAMERA</span><span><kbd>M</kbd> MUTE</span></div>
             <div class="pause-foot-actions">
               <button id="btn-fullscreen" class="text-btn">FULLSCREEN</button>
               <button id="btn-controls" class="text-btn">CONTROLS</button>

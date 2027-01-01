@@ -49,6 +49,10 @@ export interface PowerCastContext {
   onHitStop?: (seconds: number) => void;
   /** How long the cast button was held before release (seconds). */
   holdT?: number;
+  /** Third person: world-space casting hand, chest ray origin and crosshair-converging aim dir. */
+  handPos?: THREE.Vector3;
+  castOrigin?: THREE.Vector3;
+  aimDir?: THREE.Vector3;
 }
 
 interface PatchSlot {
@@ -242,6 +246,13 @@ export class Powers {
   private energyFlash = false;
   private vfxTier = 2;
   private castHits = 0;
+  // Third-person anchors: the first-person hand view-model is hidden and casts originate
+  // from the avatar's palm / chest instead of the orbit camera.
+  private thirdPerson = false;
+  private hasAnchor = false;
+  private readonly anchorHand = new THREE.Vector3();
+  private readonly anchorOrigin = new THREE.Vector3();
+  private readonly anchorAim = new THREE.Vector3();
 
   // hand cast motion smear (pooled afterimages)
   private readonly ghosts: THREE.Mesh[] = [];
@@ -498,6 +509,12 @@ export class Powers {
     this.applyElementLook();
   }
 
+  /** Hide the first-person left-hand view-model while keeping world-space cast VFX active. */
+  setThirdPerson(on: boolean): void {
+    this.thirdPerson = on;
+    this.applyElementLook();
+  }
+
   /** Apply quality tier gating to the VFX pools and the hand smear. */
   setQuality(q: QualitySettings): void {
     this.vfxTier = Math.max(0, Math.min(2, Math.round(q.vfx)));
@@ -554,9 +571,17 @@ export class Powers {
     return Math.max(0, this.state.readyAt[id][slot] - now);
   }
 
-  update(dt: number, camera: THREE.PerspectiveCamera, playerPos: THREE.Vector3): void {
+  update(
+    dt: number,
+    camera: THREE.PerspectiveCamera,
+    playerPos: THREE.Vector3,
+    handAnchor?: THREE.Vector3,
+    originAnchor?: THREE.Vector3,
+    aimAnchor?: THREE.Vector3,
+  ): void {
     regenEnergy(this.state, dt);
     const step = Math.max(0, dt);
+    this.setAnchors(handAnchor, originAnchor, aimAnchor);
     for (let i = 0; i < this.patches.length; i++) this.updatePatch(this.patches[i]!, step);
     if (this.pillarActive) {
       this.pillarT -= step;
@@ -565,6 +590,15 @@ export class Powers {
     this.updateAttacks(step, camera, playerPos);
     this.updateHand(step);
     this.vfx.update(step, camera);
+  }
+
+  /** Copy (or clear) the third-person cast anchors used for this frame's casts. */
+  setAnchors(hand?: THREE.Vector3, origin?: THREE.Vector3, aim?: THREE.Vector3): void {
+    this.hasAnchor = !!hand;
+    if (hand) this.anchorHand.copy(hand);
+    if (origin) this.anchorOrigin.copy(origin);
+    else if (hand) this.anchorOrigin.copy(hand);
+    if (aim) this.anchorAim.copy(aim);
   }
 
   dispose(): void {
@@ -592,6 +626,7 @@ export class Powers {
     }
     if (!canCast(this.state, id, slot, ctx.now)) return this.deny(id, slot);
     if (!castPower(this.state, id, slot, ctx.now, ctx.cooldownMul)) return this.deny(id, slot);
+    this.syncCtxAnchors(ctx);
     this.audio.elementCast(id, slot);
     this.audio.elementAttack(id, slot, 'cast', { charge: clamp((ctx.holdT ?? 0.35) / 1.35, 0, 1) });
     this.startCastAnim(slot);
@@ -717,7 +752,7 @@ export class Powers {
     const spec = ELEMENTS.water.heavy;
     const hold = clamp(ctx.holdT ?? 0.35, 0.35, 1.35);
     const charge = clamp((hold - 0.35) / 1.0, 0, 1);
-    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    const dir = this.castDir(ctx, this.tmpDir);
     if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
     const hand = this.handWorld(ctx.camera, this.tmpA);
     const ox = hand.x + dir.x * 0.35;
@@ -761,7 +796,7 @@ export class Powers {
     const pz = ctx.playerPos.z;
     const gy = walkHeight(px, pz);
     const dir = this.tmpDir;
-    ctx.camera.getWorldDirection(dir);
+    this.castDir(ctx, dir);
     dir.y = 0;
     if (dir.lengthSq() < 1e-4) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw));
     dir.normalize();
@@ -828,7 +863,7 @@ export class Powers {
     const spec = ELEMENTS.wind.heavy;
     const hold = clamp(ctx.holdT ?? 0.35, 0.35, 1.35);
     const charge = clamp((hold - 0.35) / 1.0, 0, 1);
-    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    const dir = this.castDir(ctx, this.tmpDir);
     if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
     const hand = this.handWorld(ctx.camera, this.tmpA);
     const ox = hand.x + dir.x * 0.35;
@@ -868,8 +903,8 @@ export class Powers {
   /** Wind 3 — Gale Cannon: spiral ring tunnel piercing push downrange with debris drag and end burst. */
   private windGaleCannon(ctx: PowerCastContext): void {
     const spec = ELEMENTS.wind.move;
-    const origin = ctx.camera.position;
-    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    const origin = this.castRayOrigin(ctx, this.tmpB);
+    const dir = this.castDir(ctx, this.tmpDir);
     if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
     const range = spec.range ?? 22;
     const radius = spec.radius ?? 1.5;
@@ -940,7 +975,8 @@ export class Powers {
     this.hits.length = 0;
     this.castHits = hits;
     const hand = this.handWorld(ctx.camera, this.tmpA);
-    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    const dir = this.castDir(ctx, this.tmpDir);
+    const origin = this.castRayOrigin(ctx, this.tmpB);
     let ex: number;
     let ey: number;
     let ez: number;
@@ -950,15 +986,15 @@ export class Powers {
       ey = gyE + nearest.hitBaseY + nearest.bodyY;
       ez = nearest.pos.z;
     } else {
-      const wall = raycastCity(ctx.camera.position, dir, range);
+      const wall = raycastCity(origin, dir, range);
       if (wall) {
         ex = wall.x;
         ey = wall.y;
         ez = wall.z;
       } else {
-        ex = ctx.camera.position.x + dir.x * range * 0.75;
-        ey = ctx.camera.position.y + dir.y * range * 0.75 - 0.25;
-        ez = ctx.camera.position.z + dir.z * range * 0.75;
+        ex = origin.x + dir.x * range * 0.75;
+        ey = origin.y + dir.y * range * 0.75 - 0.25;
+        ez = origin.z + dir.z * range * 0.75;
       }
     }
     this.vfx.fireWhip(hand.x, hand.y, hand.z, ex, ey, ez);
@@ -973,8 +1009,8 @@ export class Powers {
   private fireHoveringSun(ctx: PowerCastContext): void {
     const spec = ELEMENTS.fire.heavy;
     const range = spec.range ?? 16;
-    const origin = ctx.camera.position;
-    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    const origin = this.castRayOrigin(ctx, this.tmpB);
+    const dir = this.castDir(ctx, this.tmpDir);
     if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
     const wall = raycastCity(origin, dir, range);
     const hitEnemy = this.enemies.raycast(origin, dir, wall ? wall.t : range);
@@ -1019,7 +1055,7 @@ export class Powers {
     const pz = ctx.playerPos.z;
     const gy = walkHeight(px, pz);
     const dir = this.tmpDir;
-    ctx.camera.getWorldDirection(dir);
+    this.castDir(ctx, dir);
     dir.y = 0;
     if (dir.lengthSq() < 1e-4) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw));
     dir.normalize();
@@ -1076,7 +1112,7 @@ export class Powers {
     const spec = ELEMENTS.earth.heavy;
     const hold = clamp(ctx.holdT ?? 0.35, 0.35, 1.35);
     const charge = clamp((hold - 0.35) / 1.0, 0, 1);
-    const dir = ctx.camera.getWorldDirection(this.tmpDir);
+    const dir = this.castDir(ctx, this.tmpDir);
     if (dir.lengthSq() < 1e-6) dir.set(-Math.sin(ctx.yaw), 0, -Math.cos(ctx.yaw)).normalize();
     const hand = this.handWorld(ctx.camera, this.tmpA);
     const ox = hand.x + dir.x * 0.35;
@@ -1120,9 +1156,9 @@ export class Powers {
     const pz = ctx.playerPos.z;
     const range = spec.range ?? 18;
     const radius = spec.radius ?? 2.6;
-    const camera = ctx.camera;
-    camera.getWorldDirection(this.tmpDir);
-    const wall = raycastCity(camera.position, this.tmpDir, range);
+    this.castDir(ctx, this.tmpDir);
+    const origin = this.castRayOrigin(ctx, this.tmpA);
+    const wall = raycastCity(origin, this.tmpDir, range);
     let tx: number;
     let tz: number;
     if (wall) {
@@ -1430,7 +1466,31 @@ export class Powers {
   }
 
   private handWorld(camera: THREE.PerspectiveCamera, out: THREE.Vector3): THREE.Vector3 {
+    if (this.hasAnchor) return out.copy(this.anchorHand);
     return out.set(-0.28, -0.24, -0.45).applyQuaternion(camera.quaternion).add(camera.position);
+  }
+
+  /** Aim direction for a cast: camera forward in first person, hand-to-crosshair in third. */
+  private castDir(ctx: PowerCastContext, out: THREE.Vector3): THREE.Vector3 {
+    if (ctx.aimDir) return out.copy(ctx.aimDir);
+    if (this.hasAnchor) return out.copy(this.anchorAim);
+    return ctx.camera.getWorldDirection(out);
+  }
+
+  /** Ray/emitter origin for a cast: the orbit camera in first person, the avatar chest in third. */
+  private castRayOrigin(ctx: PowerCastContext, out: THREE.Vector3): THREE.Vector3 {
+    if (ctx.castOrigin) return out.copy(ctx.castOrigin);
+    if (this.hasAnchor) return out.copy(this.anchorOrigin);
+    return out.copy(ctx.camera.position);
+  }
+
+  private syncCtxAnchors(ctx: PowerCastContext): void {
+    if (!ctx.handPos) return;
+    this.hasAnchor = true;
+    this.anchorHand.copy(ctx.handPos);
+    if (ctx.castOrigin) this.anchorOrigin.copy(ctx.castOrigin);
+    else this.anchorOrigin.copy(ctx.handPos);
+    if (ctx.aimDir) this.anchorAim.copy(ctx.aimDir);
   }
 
   // ------------------------------------------------------------------ Earth patches + molten
@@ -1529,7 +1589,7 @@ export class Powers {
   // ------------------------------------------------------------------ hand view-model
 
   private flatForward(ctx: PowerCastContext, out: THREE.Vector3): void {
-    ctx.camera.getWorldDirection(out);
+    this.castDir(ctx, out);
     out.y = 0;
     const len = out.length();
     if (len > 1e-4) {
@@ -1566,7 +1626,7 @@ export class Powers {
 
   private applyElementLook(): void {
     const id = this.state.active;
-    this.handRoot.visible = this.handVisible && id !== null;
+    this.handRoot.visible = this.handVisible && !this.thirdPerson && id !== null;
     if (!id) return;
     this.orbMat.color.copy(this.hdrColor[id]);
     this.spriteMat.color.copy(this.hdrColor[id]);
@@ -1657,7 +1717,7 @@ export class Powers {
     for (let i = gh.length - 1; i > 0; i--) gh[i]!.copy(gh[i - 1]!);
     gh[0]!.set(gx, gy, gz);
     if (this.smearT > 0) this.smearT = Math.max(0, this.smearT - dt * 3.4);
-    const smearOn = this.vfxTier >= 1 && this.handVisible && this.smearT > 0.01;
+    const smearOn = this.vfxTier >= 1 && this.handVisible && !this.thirdPerson && this.smearT > 0.01;
     for (let i = 0; i < this.ghosts.length; i++) {
       const gm = this.ghosts[i]!;
       const mat = this.ghostMats[i]!;
