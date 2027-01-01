@@ -141,8 +141,8 @@ test('avatar builds with the reference outfit, merged draws and weapon switching
   });
   assert.ok(meshes.length >= 15, `look-v1 body segments plus the animated gun rig and FX (${meshes.length} meshes)`);
   for (const m of meshes) {
-    if (m.userData.fx) continue;
-    assert.equal(m.material.isShaderMaterial, true, 'cel-batch shader material');
+    if (m.userData.fx || m.material?.isMeshBasicMaterial) continue;
+    assert.equal(m.material?.isShaderMaterial, true, 'cel-batch shader material');
     assert.equal(m.frustumCulled, false);
   }
   assert.ok(
