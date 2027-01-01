@@ -6,11 +6,16 @@ import { clamp, damp, lerp } from './utils';
 import { breathe, castArmPose, walkCycle, weaponArmPose, type BreathPose, type WalkPose } from './thirdperson';
 
 /**
- * Third-person player avatar: the reference monk (bald head with blue arrow, red/orange
- * tunic, yellow wrap and baggy trousers, brown boots, staff across the back) built from
- * merged low-poly primitives with the game's cel shader. Every animated segment bakes
- * its paint into vertex attributes so the whole character draws through one cel-batch
- * material (one lit draw per animated group) plus optional shared ink outlines.
+ * Third-person player avatar: the reference martial-arts brawler (spiky black hair with
+ * loose trailing strands, black sleeveless gi with a gold dragon on the chest and a
+ * gold-trimmed collar, crossed cream sash lapels over a white undershirt, layered
+ * pauldron on the left shoulder, brown rope belt with hanging cloth tabs, white forearm
+ * wraps with fingerless dark gloves and a prayer-bead bracelet on the left wrist,
+ * lightning-blue crackle around both fists, baggy black trousers and brown lace-up
+ * combat boots) built from merged low-poly primitives with the game's cel shader.
+ * Every animated segment bakes its paint into vertex attributes so the whole character
+ * draws through one cel-batch material (one lit draw per animated group) plus optional
+ * shared ink outlines.
  */
 
 interface Paint {
@@ -22,26 +27,49 @@ interface Paint {
 }
 
 const PAINT = {
-  skin: { color: 0xe2ac7c, shadowMix: 0.42, shadowDarken: 0.78, rim: 0.09 },
-  tunic: { color: 0xd6502c, shadowMix: 0.5, shadowDarken: 0.7, rim: 0.11 },
-  tunicDark: { color: 0x9a3220, shadowMix: 0.5, shadowDarken: 0.68, rim: 0.08 },
-  wrap: { color: 0xf0c667, shadowMix: 0.46, shadowDarken: 0.74, rim: 0.08 },
-  trousers: { color: 0xdca83c, shadowMix: 0.48, shadowDarken: 0.72, rim: 0.08 },
-  boot: { color: 0x6d4327, shadowMix: 0.5, shadowDarken: 0.7, rim: 0.07 },
-  bootDark: { color: 0x4d2f1d, shadowMix: 0.5, shadowDarken: 0.7, rim: 0.05 },
-  wood: { color: 0x8a562f, shadowMix: 0.48, shadowDarken: 0.72, rim: 0.08 },
-  woodDark: { color: 0x5c3720, shadowMix: 0.5, shadowDarken: 0.7, rim: 0.06 },
-  arrow: { color: 0x2f74d8, shadowMix: 0.35, shadowDarken: 0.8, rim: 0.14, emissive: [0.02, 0.07, 0.16] },
+  skin: { color: 0xd9a075, shadowMix: 0.44, shadowDarken: 0.76, rim: 0.11 },
+  skinShade: { color: 0xb0784f, shadowMix: 0.44, shadowDarken: 0.74, rim: 0.06 },
+  hair: { color: 0x16171d, shadowMix: 0.34, shadowDarken: 0.8, rim: 0.07 },
+  hairSheen: { color: 0x2d3548, shadowMix: 0.32, shadowDarken: 0.82, rim: 0.16 },
+  gi: { color: 0x22252e, shadowMix: 0.42, shadowDarken: 0.66, rim: 0.12 },
+  giDark: { color: 0x14161d, shadowMix: 0.4, shadowDarken: 0.7, rim: 0.08 },
+  gold: { color: 0xd2a03e, shadowMix: 0.46, shadowDarken: 0.66, rim: 0.18, emissive: [0.1, 0.06, 0.012] },
+  goldBright: { color: 0xe8bd58, shadowMix: 0.44, shadowDarken: 0.68, rim: 0.2, emissive: [0.15, 0.09, 0.02] },
+  lapel: { color: 0xe9dfc4, shadowMix: 0.46, shadowDarken: 0.72, rim: 0.08 },
+  lapelShade: { color: 0xc2b491, shadowMix: 0.46, shadowDarken: 0.72, rim: 0.06 },
+  shirt: { color: 0xf0eee6, shadowMix: 0.44, shadowDarken: 0.76, rim: 0.06 },
+  rope: { color: 0x8f6131, shadowMix: 0.5, shadowDarken: 0.68, rim: 0.08 },
+  ropeDark: { color: 0x69431e, shadowMix: 0.5, shadowDarken: 0.7, rim: 0.06 },
+  tasset: { color: 0x7c562f, shadowMix: 0.5, shadowDarken: 0.68, rim: 0.06 },
+  tassetCream: { color: 0xd8c9a6, shadowMix: 0.48, shadowDarken: 0.7, rim: 0.06 },
+  trousers: { color: 0x1c1f27, shadowMix: 0.4, shadowDarken: 0.66, rim: 0.11 },
+  boot: { color: 0x6e4726, shadowMix: 0.5, shadowDarken: 0.68, rim: 0.08 },
+  bootDark: { color: 0x4a2e19, shadowMix: 0.5, shadowDarken: 0.7, rim: 0.06 },
+  sole: { color: 0x2b2118, shadowMix: 0.45, shadowDarken: 0.72, rim: 0.05 },
+  lace: { color: 0xc2a274, shadowMix: 0.46, shadowDarken: 0.72, rim: 0.08 },
+  wrap: { color: 0xece5d4, shadowMix: 0.46, shadowDarken: 0.72, rim: 0.08 },
+  glove: { color: 0x1b1d24, shadowMix: 0.36, shadowDarken: 0.76, rim: 0.1 },
+  glovePlate: { color: 0x353a46, shadowMix: 0.36, shadowDarken: 0.74, rim: 0.16 },
+  pauldron: { color: 0x3e4554, shadowMix: 0.36, shadowDarken: 0.72, rim: 0.16 },
+  pauldronLit: { color: 0x7c8795, shadowMix: 0.34, shadowDarken: 0.74, rim: 0.22 },
+  bead: { color: 0x6a4421, shadowMix: 0.46, shadowDarken: 0.72, rim: 0.14 },
+  beadLight: { color: 0xa3753e, shadowMix: 0.46, shadowDarken: 0.72, rim: 0.16 },
+  iris: { color: 0x7a4519, shadowMix: 0.4, shadowDarken: 0.74, rim: 0.1 },
   ink: { color: 0x1b1714, shadowMix: 0.3, shadowDarken: 0.85, rim: 0.02 },
+  bolt: { color: 0x6fc8ff, shadowMix: 0.1, shadowDarken: 0.9, rim: 0.1, emissive: [0.16, 0.72, 1.55] },
   iron: { color: 0x3d4550, shadowMix: 0.34, shadowDarken: 0.76, rim: 0.14 },
   ironDark: { color: 0x1d1f26, shadowMix: 0.3, shadowDarken: 0.82, rim: 0.1 },
   brass: { color: 0xc8963e, shadowMix: 0.46, shadowDarken: 0.68, rim: 0.16, emissive: [0.14, 0.08, 0.02] },
   steel: { color: 0xcbd5d8, shadowMix: 0.36, shadowDarken: 0.72, rim: 0.22 },
+  wood: { color: 0x8a562f, shadowMix: 0.48, shadowDarken: 0.72, rim: 0.08 },
+  woodDark: { color: 0x5c3720, shadowMix: 0.5, shadowDarken: 0.7, rim: 0.06 },
   tealGlow: { color: 0x2f8585, shadowMix: 0.2, shadowDarken: 0.9, rim: 0.1, emissive: [0.3, 1.4, 2.0] },
   ember: { color: 0xc8402a, shadowMix: 0.2, shadowDarken: 0.9, rim: 0.1, emissive: [2.2, 0.8, 0.25] },
 } as const satisfies Record<string, Paint>;
 
 type PaintKey = keyof typeof PAINT;
+
+const BOLT_GLOW: readonly [number, number, number] = [0.4, 1.05, 1.85];
 
 function matrix(
   x = 0,
@@ -156,6 +184,8 @@ export class Avatar {
   private readonly body = new THREE.Group();
   private readonly spine = new THREE.Group();
   private readonly head = new THREE.Group();
+  private readonly hairTail = new THREE.Group();
+  private readonly sash = new THREE.Group();
   private readonly armL = new THREE.Group();
   private readonly foreL = new THREE.Group();
   private readonly armR = new THREE.Group();
@@ -170,6 +200,8 @@ export class Avatar {
   private readonly muzzle = new THREE.Object3D();
   private readonly glow: THREE.Sprite;
   private readonly glowMat: THREE.SpriteMaterial;
+  private readonly spark: THREE.Sprite;
+  private readonly sparkMat: THREE.SpriteMaterial;
   private readonly batchMat: THREE.ShaderMaterial;
   private readonly outlineMat: THREE.ShaderMaterial;
   private readonly glowBase = new THREE.Color(1, 1, 1);
@@ -198,6 +230,11 @@ export class Avatar {
     this.body.add(hipMesh);
     hipMesh.position.set(0, HIP_Y + 0.02, 0);
 
+    // swaying belt tabs / sash tails, pivoted at the belt line
+    this.sash.position.set(0, HIP_Y + 0.02, 0);
+    this.body.add(this.sash);
+    this.sash.add(this.makeMesh(this.sashBucket(), false));
+
     // legs
     this.legL.position.set(-0.105, HIP_Y - 0.015, 0);
     this.legR.position.set(0.105, HIP_Y - 0.015, 0);
@@ -220,18 +257,23 @@ export class Avatar {
     this.spine.add(this.head);
     this.head.add(this.makeMesh(this.headBucket()));
 
+    // loose hair strands trailing behind the head (sway)
+    this.hairTail.position.set(0, 0.15, 0.115);
+    this.head.add(this.hairTail);
+    this.hairTail.add(this.makeMesh(this.hairTailBucket(), false));
+
     // arms
     this.armL.position.set(-SHOULDER_X, SHOULDER_Y, 0);
     this.armR.position.set(SHOULDER_X, SHOULDER_Y, 0);
     this.spine.add(this.armL, this.armR);
-    this.armL.add(this.makeMesh(this.upperArmBucket()));
-    this.armR.add(this.makeMesh(this.upperArmBucket()));
+    this.armL.add(this.makeMesh(this.upperArmBucket(-1)));
+    this.armR.add(this.makeMesh(this.upperArmBucket(1)));
     this.foreL.position.set(0, -0.27, 0);
     this.foreR.position.set(0, -0.27, 0);
     this.armL.add(this.foreL);
     this.armR.add(this.foreR);
-    this.foreL.add(this.makeMesh(this.forearmBucket(), false));
-    this.foreR.add(this.makeMesh(this.forearmBucket(), false));
+    this.foreL.add(this.makeMesh(this.forearmBucket(-1), false));
+    this.foreR.add(this.makeMesh(this.forearmBucket(1), false));
 
     // hand + muzzle anchors
     this.leftHand.position.set(0, -0.292, -0.02);
@@ -248,7 +290,7 @@ export class Avatar {
       this.weapons[id] = mesh;
     }
 
-    // elemental cast glow anchored to the left palm
+    // elemental cast glow anchored to the left palm (also flickers as idle fist crackle)
     this.glowMat = new THREE.SpriteMaterial({
       map: glowTex,
       color: 0xffffff,
@@ -258,107 +300,308 @@ export class Avatar {
       blending: THREE.AdditiveBlending,
     });
     this.glow = new THREE.Sprite(this.glowMat);
-    this.glow.position.set(0, -0.33, -0.09);
+    this.glow.position.set(0, -0.325, -0.06);
     this.glow.scale.setScalar(0.42);
     this.glow.visible = false;
     this.foreL.add(this.glow);
+
+    // idle lightning crackle around the right fist
+    this.sparkMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: new THREE.Color(BOLT_GLOW[0], BOLT_GLOW[1], BOLT_GLOW[2]),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.spark = new THREE.Sprite(this.sparkMat);
+    this.spark.position.set(0, -0.325, -0.06);
+    this.spark.scale.setScalar(0.24);
+    this.foreR.add(this.spark);
 
     this.setWeapon('pulse');
     this.root.visible = false;
     this.applyPose(0, { time: 0, move: 0, sprint: 0, onGround: true, velY: 0, aiming: 0, charging: false, element: null });
   }
 
-  // ---- geometry builders (local pivots: limbs extend down -Y, character faces -Z)
+  // ---- geometry builders (local pivots: limbs extend down -Y, character faces -Z, left = -X)
 
   private pelvisBucket(): Bucket {
     const b = new Bucket();
-    b.add(new THREE.SphereGeometry(0.17, 8, 6), 'trousers', matrix(0, 0.01, 0, 0, 0, 0, 1.05, 0.72, 0.85));
-    b.add(new THREE.BoxGeometry(0.07, 0.2, 0.03), 'wrap', matrix(0.06, -0.06, 0.15, 0.25, 0, 0.18));
-    b.add(new THREE.BoxGeometry(0.06, 0.16, 0.025), 'wrap', matrix(-0.05, -0.04, 0.15, 0.22, 0, -0.2));
+    // black baggy trouser seat
+    b.add(new THREE.SphereGeometry(0.172, 8, 6), 'trousers', matrix(0, 0.01, 0, 0, 0, 0, 1.06, 0.72, 0.9));
+    // gi hem over the hips
+    b.add(new THREE.CylinderGeometry(0.192, 0.204, 0.085, 8), 'giDark', matrix(0, 0.0, 0, 0, 0, 0, 1, 1, 0.84));
+    // brown rope belt: double wrap with a front knot and two hanging rope ends
+    b.add(new THREE.TorusGeometry(0.178, 0.024, 5, 12), 'rope', matrix(0, 0.125, 0, Math.PI / 2, 0, 0, 1, 0.84, 1));
+    b.add(new THREE.TorusGeometry(0.18, 0.02, 5, 12), 'ropeDark', matrix(0, 0.096, 0, Math.PI / 2, 0, 0, 1, 0.84, 1));
+    b.add(new THREE.SphereGeometry(0.042, 6, 5), 'rope', matrix(0.055, 0.115, -0.155, 0, 0, 0, 1.1, 0.9, 0.8));
+    b.add(new THREE.CylinderGeometry(0.016, 0.012, 0.16, 5), 'rope', matrix(0.085, 0.03, -0.158, 0.12, 0, -0.22));
+    b.add(new THREE.CylinderGeometry(0.015, 0.011, 0.13, 5), 'ropeDark', matrix(0.02, 0.04, -0.162, 0.1, 0, 0.18));
+    return b;
+  }
+
+  private sashBucket(): Bucket {
+    const b = new Bucket();
+    // cream back tail (left of spine)
+    b.add(new THREE.BoxGeometry(0.088, 0.46, 0.024), 'lapel', matrix(-0.06, -0.14, 0.155, -0.14, 0, 0.06));
+    b.add(new THREE.BoxGeometry(0.094, 0.038, 0.03), 'gold', matrix(-0.087, -0.355, 0.222, -0.14, 0, 0.06));
+    // brown patterned back tail (right of spine)
+    b.add(new THREE.BoxGeometry(0.078, 0.5, 0.024), 'tasset', matrix(0.066, -0.17, 0.16, -0.17, 0, -0.05));
+    b.add(new THREE.BoxGeometry(0.07, 0.05, 0.03), 'tassetCream', matrix(0.093, -0.405, 0.242, -0.17, 0, -0.05));
+    for (let i = 0; i < 3; i++) {
+      b.add(
+        new THREE.BoxGeometry(0.034, 0.034, 0.03),
+        'gold',
+        matrix(0.05 + i * 0.008, -0.06 - i * 0.1, 0.178 + i * 0.017, -0.17, 0, Math.PI / 4 - 0.05),
+      );
+    }
+    // long patterned front-left tab hanging from the belt
+    b.add(new THREE.BoxGeometry(0.082, 0.5, 0.024), 'tasset', matrix(-0.075, -0.19, -0.16, 0.1, 0, 0.07));
+    b.add(new THREE.BoxGeometry(0.086, 0.04, 0.03), 'tassetCream', matrix(-0.105, -0.425, -0.19, 0.1, 0, 0.07));
+    for (let i = 0; i < 3; i++) {
+      b.add(
+        new THREE.BoxGeometry(0.036, 0.036, 0.03),
+        'gold',
+        matrix(-0.055 - i * 0.009, -0.07 - i * 0.11, -0.178 - i * 0.012, 0.1, 0, Math.PI / 4 + 0.07),
+      );
+    }
+    // side cream tab on the right hip
+    b.add(new THREE.BoxGeometry(0.07, 0.42, 0.022), 'tassetCream', matrix(0.188, -0.15, 0.015, 0, 0, -0.14));
+    b.add(new THREE.BoxGeometry(0.075, 0.036, 0.028), 'tasset', matrix(0.218, -0.345, 0.015, 0, 0, -0.14));
     return b;
   }
 
   private torsoBucket(): Bucket {
     const b = new Bucket();
-    // chest tunic
-    b.add(new THREE.CylinderGeometry(0.213, 0.185, 0.4, 8), 'tunic', matrix(0, 0.28, 0, 0, 0, 0, 1, 1, 0.82));
-    // draped shoulder cape mass
-    b.add(new THREE.SphereGeometry(0.235, 8, 6), 'tunic', matrix(0, 0.425, 0, 0, 0, 0, 1.12, 0.5, 0.86));
-    // shoulder trim
-    b.add(new THREE.CylinderGeometry(0.196, 0.21, 0.07, 8), 'tunicDark', matrix(0, 0.47, 0, 0, 0, 0, 1, 1, 0.84));
-    // yellow waist wrap and dark belt
-    b.add(new THREE.CylinderGeometry(0.185, 0.196, 0.17, 8), 'wrap', matrix(0, 0.05, 0, 0, 0, 0, 1, 1, 0.84));
-    b.add(new THREE.CylinderGeometry(0.199, 0.199, 0.045, 8), 'tunicDark', matrix(0, 0.128, 0, 0, 0, 0, 1, 1, 0.84));
-    // collar + neck
-    b.add(new THREE.CylinderGeometry(0.095, 0.155, 0.09, 8), 'tunicDark', matrix(0, 0.5, 0, 0, 0, 0, 1, 1, 0.85));
-    b.add(new THREE.CylinderGeometry(0.06, 0.068, 0.11, 7), 'skin', matrix(0, 0.56, 0));
-    // wooden staff slung diagonally across the back (+Z is behind)
-    const staff = matrix(0.03, 0.27, 0.215, -0.06, 0, 0.62);
-    b.add(new THREE.CylinderGeometry(0.032, 0.036, 1.62, 6), 'wood', staff);
-    b.add(new THREE.CylinderGeometry(0.042, 0.042, 0.075, 6), 'woodDark', matrix(0.03, 0.27, 0.215, -0.06, 0, 0.62).multiply(matrix(0, 0.54, 0)));
-    b.add(new THREE.CylinderGeometry(0.042, 0.042, 0.075, 6), 'woodDark', matrix(0.03, 0.27, 0.215, -0.06, 0, 0.62).multiply(matrix(0, -0.54, 0)));
-    b.add(new THREE.SphereGeometry(0.045, 6, 5), 'woodDark', matrix(0.03, 0.27, 0.215, -0.06, 0, 0.62).multiply(matrix(0, 0.83, 0, 0, 0, 0, 1, 1, 1)));
+    // black sleeveless gi: tapered chest with a slight forward pectoral mass
+    b.add(new THREE.CylinderGeometry(0.228, 0.168, 0.38, 8), 'gi', matrix(0, 0.27, 0, 0, 0, 0, 1, 1, 0.8));
+    b.add(new THREE.SphereGeometry(0.2, 8, 6), 'gi', matrix(0, 0.335, -0.012, 0, 0, 0, 1.1, 0.66, 0.72));
+    // sleeveless armhole caps (tucked in so the bare shoulders stay visible)
+    b.add(new THREE.SphereGeometry(0.074, 7, 5), 'gi', matrix(0.2, 0.428, 0, 0, 0, -0.2, 0.8, 0.88, 0.95));
+    b.add(new THREE.SphereGeometry(0.074, 7, 5), 'gi', matrix(-0.2, 0.428, 0, 0, 0, 0.2, 0.8, 0.88, 0.95));
+
+    // white undershirt draped in the open V neckline
+    const shirtShape = new THREE.Shape();
+    shirtShape.moveTo(-0.078, 0.085);
+    shirtShape.lineTo(0.078, 0.085);
+    shirtShape.lineTo(0, -0.07);
+    shirtShape.closePath();
+    b.add(new THREE.ShapeGeometry(shirtShape), 'shirt', matrix(0, 0.395, -0.17, -0.08, Math.PI, 0));
+
+    // crossed cream sash lapels (kimono wrap): left shoulder → right waist over the top,
+    // right shoulder tucked underneath at the sternum
+    b.add(new THREE.BoxGeometry(0.058, 0.4, 0.03), 'lapel', matrix(-0.021, 0.305, -0.166, -0.11, 0, 0.592));
+    b.add(new THREE.BoxGeometry(0.054, 0.28, 0.028), 'lapelShade', matrix(0.06, 0.355, -0.157, -0.11, 0, -0.559));
+    // gold piping along the inner neckline edges of both lapels
+    b.add(new THREE.BoxGeometry(0.015, 0.39, 0.014), 'gold', matrix(0.017, 0.305, -0.17, -0.11, 0, 0.592));
+    b.add(new THREE.BoxGeometry(0.014, 0.27, 0.014), 'gold', matrix(0.025, 0.355, -0.161, -0.11, 0, -0.559));
+    // bunched sash knot where the lapels meet the belt
+    b.add(new THREE.SphereGeometry(0.05, 6, 5), 'lapel', matrix(0.055, 0.115, -0.152, 0, 0, 0, 1.2, 0.85, 0.7));
+
+    // gold-trimmed standing collar + neck
+    b.add(new THREE.CylinderGeometry(0.108, 0.15, 0.088, 8), 'giDark', matrix(0, 0.475, 0, 0, 0, 0, 1, 1, 0.85));
+    b.add(new THREE.TorusGeometry(0.11, 0.014, 4, 10), 'gold', matrix(0, 0.516, 0, Math.PI / 2, 0, 0, 1, 0.85, 1));
+    b.add(new THREE.CylinderGeometry(0.06, 0.068, 0.11, 7), 'skin', matrix(0, 0.545, 0));
+
+    // gold dragon embroidery coiling over the left chest, laid on top of the lapel
+    const frontZ = (x: number) => -0.188 + Math.abs(x) * 0.08;
+    const dragon: Array<[number, number, number, number]> = [
+      // x, y, radius, tilt
+      [-0.134, 0.398, 0.024, 0.5], // head
+      [-0.106, 0.373, 0.017, 0.2],
+      [-0.084, 0.344, 0.016, 0.9],
+      [-0.107, 0.314, 0.016, 0.4],
+      [-0.117, 0.278, 0.015, 1.1],
+      [-0.084, 0.252, 0.015, 0.2],
+      [-0.056, 0.27, 0.014, 1.0],
+      [-0.031, 0.242, 0.013, 0.4],
+      [-0.023, 0.206, 0.012, 0.9],
+      [-0.047, 0.178, 0.01, 0.5],
+    ];
+    for (const [x, y, r, tilt] of dragon) {
+      b.add(
+        new THREE.SphereGeometry(r, 6, 4),
+        'goldBright',
+        matrix(x, y, frontZ(x) - 0.006, 0, 0, tilt, 1, 1.15, 0.42),
+      );
+    }
+    // dragon horns, snout and whisker spikes
+    b.add(new THREE.BoxGeometry(0.034, 0.012, 0.012), 'gold', matrix(-0.155, 0.42, frontZ(-0.155) - 0.006, 0, 0, -0.75));
+    b.add(new THREE.BoxGeometry(0.03, 0.011, 0.012), 'gold', matrix(-0.163, 0.398, frontZ(-0.163) - 0.006, 0, 0, -0.15));
+    b.add(new THREE.BoxGeometry(0.012, 0.052, 0.012), 'gold', matrix(-0.108, 0.32, frontZ(-0.108) - 0.006, 0, 0, 0.5));
+    b.add(new THREE.BoxGeometry(0.012, 0.052, 0.012), 'gold', matrix(-0.062, 0.294, frontZ(-0.062) - 0.006, 0, 0, -0.5));
+
+    // gold trim down the spine + back emblem so the rear silhouette still reads
+    b.add(new THREE.BoxGeometry(0.026, 0.3, 0.02), 'gold', matrix(0, 0.29, 0.176, 0.08, 0, 0));
+    b.add(new THREE.BoxGeometry(0.075, 0.075, 0.024), 'gold', matrix(0, 0.365, 0.172, 0.08, 0, Math.PI / 4));
+    b.add(new THREE.SphereGeometry(0.022, 6, 4), 'giDark', matrix(0, 0.365, 0.184, 0, 0, 0, 1, 1, 0.5));
+    b.add(new THREE.BoxGeometry(0.19, 0.024, 0.02), 'giDark', matrix(0, 0.435, 0.156, 0.12, 0, 0));
     return b;
   }
 
   private headBucket(): Bucket {
     const b = new Bucket();
-    // skull
-    b.add(new THREE.SphereGeometry(0.135, 10, 8), 'skin', matrix(0, 0.11, 0, 0, 0, 0, 0.95, 1.04, 0.98));
+    // skull + jawline
+    b.add(new THREE.SphereGeometry(0.132, 10, 8), 'skin', matrix(0, 0.11, 0, 0, 0, 0, 0.94, 1.04, 0.97));
+    b.add(new THREE.SphereGeometry(0.095, 8, 6), 'skin', matrix(0, 0.05, -0.04, 0, 0, 0, 0.94, 0.86, 0.86));
     // ears
-    b.add(new THREE.SphereGeometry(0.028, 6, 5), 'skin', matrix(0.126, 0.1, 0.005, 0, 0, 0, 0.5, 1, 0.8));
-    b.add(new THREE.SphereGeometry(0.028, 6, 5), 'skin', matrix(-0.126, 0.1, 0.005, 0, 0, 0, 0.5, 1, 0.8));
-    // eyes + brows
-    b.add(new THREE.SphereGeometry(0.013, 6, 4), 'ink', matrix(0.05, 0.114, -0.122, 0, 0, 0, 1, 1.3, 0.35));
-    b.add(new THREE.SphereGeometry(0.013, 6, 4), 'ink', matrix(-0.05, 0.114, -0.122, 0, 0, 0, 1, 1.3, 0.35));
-    b.add(new THREE.BoxGeometry(0.048, 0.011, 0.014), 'ink', matrix(0.052, 0.15, -0.117, 0, 0.16, -0.14));
-    b.add(new THREE.BoxGeometry(0.048, 0.011, 0.014), 'ink', matrix(-0.052, 0.15, -0.117, 0, -0.16, -0.14));
-    // blue arrow tattoo: tail down the back of the skull, stripe over the crown, arrowhead on the brow
-    b.add(new THREE.BoxGeometry(0.052, 0.19, 0.018), 'arrow', matrix(0, 0.115, 0.127, -0.06, 0, 0));
-    b.add(new THREE.BoxGeometry(0.052, 0.018, 0.2), 'arrow', matrix(0, 0.247, 0.002, 0, 0, 0));
-    const arrowShape = new THREE.Shape();
-    arrowShape.moveTo(0, -0.048);
-    arrowShape.lineTo(0.05, 0.048);
-    arrowShape.lineTo(-0.05, 0.048);
-    arrowShape.closePath();
-    const arrowGeo = new THREE.ShapeGeometry(arrowShape);
-    arrowGeo.rotateY(Math.PI);
-    b.add(arrowGeo, 'arrow', matrix(0, 0.188, -0.129, -0.12, 0, 0));
-    // side stripes connecting crown to back
-    b.add(new THREE.BoxGeometry(0.052, 0.055, 0.05), 'arrow', matrix(0, 0.216, 0.1, -0.55, 0, 0));
+    b.add(new THREE.SphereGeometry(0.03, 6, 5), 'skin', matrix(0.124, 0.105, 0.01, 0, 0, 0, 0.42, 1, 0.75));
+    b.add(new THREE.SphereGeometry(0.03, 6, 5), 'skin', matrix(-0.124, 0.105, 0.01, 0, 0, 0, 0.42, 1, 0.75));
+    // sharp eyes: narrow white slits, amber iris, dark pupil
+    for (const side of [-1, 1] as const) {
+      const x = side * 0.052;
+      b.add(new THREE.SphereGeometry(0.016, 6, 4), 'shirt', matrix(x, 0.118, -0.114, 0, 0, side * 0.16, 1.25, 0.4, 0.35));
+      b.add(new THREE.SphereGeometry(0.0095, 6, 4), 'iris', matrix(x - side * 0.002, 0.117, -0.121, 0, 0, 0, 0.95, 1.0, 0.5));
+      b.add(new THREE.SphereGeometry(0.0045, 5, 4), 'ink', matrix(x - side * 0.002, 0.117, -0.125));
+      // sharp brows angled down toward the nose
+      b.add(new THREE.BoxGeometry(0.062, 0.017, 0.018), 'hair', matrix(x, 0.147, -0.116, 0, side * 0.14, side * 0.3));
+    }
+    // nose + confident smirk (tilted mouth line with a lifted corner)
+    b.add(new THREE.BoxGeometry(0.018, 0.042, 0.03), 'skin', matrix(0, 0.088, -0.123, 0.24, 0, 0));
+    b.add(new THREE.BoxGeometry(0.026, 0.01, 0.014), 'skinShade', matrix(0, 0.07, -0.12));
+    b.add(new THREE.BoxGeometry(0.042, 0.007, 0.012), 'ink', matrix(0.011, 0.041, -0.124, 0, 0, 0.12));
+    b.add(new THREE.BoxGeometry(0.008, 0.016, 0.01), 'ink', matrix(0.031, 0.049, -0.12, 0, 0, 0.12));
+
+    // black tousled hair: cap sits back from the face, spikes over the crown and brow
+    b.add(new THREE.SphereGeometry(0.138, 9, 7), 'hair', matrix(0, 0.15, 0.035, 0, 0, 0, 0.99, 0.9, 1.0));
+    // forehead fringe
+    b.add(new THREE.ConeGeometry(0.05, 0.15, 5), 'hair', matrix(0.0, 0.205, -0.09, -1.75, 0, 0.05));
+    b.add(new THREE.ConeGeometry(0.047, 0.14, 5), 'hair', matrix(0.068, 0.198, -0.078, -1.85, 0, -0.42));
+    b.add(new THREE.ConeGeometry(0.047, 0.14, 5), 'hair', matrix(-0.068, 0.198, -0.078, -1.85, 0, 0.42));
+    b.add(new THREE.ConeGeometry(0.045, 0.13, 5), 'hair', matrix(0.116, 0.168, -0.04, -1.7, 0, -0.75));
+    b.add(new THREE.ConeGeometry(0.045, 0.13, 5), 'hair', matrix(-0.116, 0.168, -0.04, -1.7, 0, 0.75));
+    // crown spikes (tousled, uneven directions)
+    b.add(new THREE.ConeGeometry(0.058, 0.18, 5), 'hair', matrix(0.01, 0.26, 0.0, 0.18, 0, -0.16));
+    b.add(new THREE.ConeGeometry(0.052, 0.16, 5), 'hair', matrix(-0.072, 0.25, 0.02, 0.12, 0, 0.46));
+    b.add(new THREE.ConeGeometry(0.052, 0.16, 5), 'hair', matrix(0.078, 0.25, 0.025, -0.05, 0, -0.52));
+    b.add(new THREE.ConeGeometry(0.05, 0.17, 5), 'hair', matrix(0.0, 0.24, 0.092, 0.62, 0, 0.08));
+    b.add(new THREE.ConeGeometry(0.046, 0.15, 5), 'hair', matrix(-0.072, 0.22, 0.1, 0.56, 0, 0.52));
+    b.add(new THREE.ConeGeometry(0.046, 0.15, 5), 'hair', matrix(0.072, 0.22, 0.1, 0.56, 0, -0.52));
+    b.add(new THREE.ConeGeometry(0.044, 0.14, 5), 'hair', matrix(0.032, 0.252, -0.05, -0.4, 0, -0.28));
+    // blue-black sheen strands on the crown
+    b.add(new THREE.BoxGeometry(0.02, 0.095, 0.022), 'hairSheen', matrix(-0.036, 0.252, 0.012, 0.25, 0.3, 0.32));
+    b.add(new THREE.BoxGeometry(0.018, 0.08, 0.02), 'hairSheen', matrix(0.05, 0.238, 0.05, 0.3, -0.3, -0.3));
+    // sideburns and nape hair
+    b.add(new THREE.BoxGeometry(0.02, 0.08, 0.04), 'hair', matrix(0.121, 0.112, -0.042, 0, 0, 0.08));
+    b.add(new THREE.BoxGeometry(0.02, 0.08, 0.04), 'hair', matrix(-0.121, 0.112, -0.042, 0, 0, -0.08));
+    b.add(new THREE.BoxGeometry(0.175, 0.1, 0.07), 'hair', matrix(0, 0.065, 0.11, 0, 0, 0));
+    b.add(new THREE.ConeGeometry(0.04, 0.11, 5), 'hair', matrix(0.062, 0.03, 0.118, 2.85, 0, -0.15));
+    b.add(new THREE.ConeGeometry(0.04, 0.11, 5), 'hair', matrix(-0.062, 0.03, 0.118, 2.85, 0, 0.15));
+    b.add(new THREE.ConeGeometry(0.045, 0.13, 5), 'hair', matrix(0, 0.015, 0.128, 2.95, 0, 0.05));
     return b;
   }
 
-  private upperArmBucket(): Bucket {
+  private hairTailBucket(): Bucket {
     const b = new Bucket();
-    b.add(new THREE.SphereGeometry(0.088, 7, 5), 'tunic', matrix(0, 0.005, 0, 0, 0, 0, 1, 0.78, 0.95));
-    b.add(new THREE.CylinderGeometry(0.083, 0.074, 0.17, 7), 'tunic', matrix(0, -0.08, 0, 0, 0, 0, 1.04, 1, 0.94));
-    b.add(new THREE.CylinderGeometry(0.052, 0.047, 0.15, 7), 'skin', matrix(0, -0.205, 0));
+    // loose strands trailing down and back from the nape (swayed by the hairTail group)
+    b.add(new THREE.ConeGeometry(0.044, 0.3, 5), 'hair', matrix(0.0, -0.11, 0.06, 2.6, 0, 0));
+    b.add(new THREE.ConeGeometry(0.036, 0.23, 5), 'hair', matrix(0.048, -0.08, 0.05, 2.5, 0, -0.26));
+    b.add(new THREE.ConeGeometry(0.034, 0.21, 5), 'hair', matrix(-0.048, -0.07, 0.055, 2.56, 0, 0.24));
+    b.add(new THREE.ConeGeometry(0.03, 0.16, 5), 'hairSheen', matrix(0.012, -0.05, 0.075, 2.45, 0, -0.08));
     return b;
   }
 
-  private forearmBucket(): Bucket {
+  private upperArmBucket(side: -1 | 1): Bucket {
     const b = new Bucket();
-    b.add(new THREE.CylinderGeometry(0.047, 0.042, 0.24, 7), 'skin', matrix(0, -0.13, 0));
-    b.add(new THREE.CylinderGeometry(0.049, 0.047, 0.075, 7), 'boot', matrix(0, -0.222, 0));
-    b.add(new THREE.SphereGeometry(0.052, 8, 6), 'skin', matrix(0, -0.292, 0, 0, 0, 0, 0.82, 1.12, 0.78));
+    // bare muscular arm: deltoid, bicep, elbow
+    b.add(new THREE.SphereGeometry(0.088, 7, 5), 'skin', matrix(0, 0.01, 0, 0, 0, 0, 1.02, 0.9, 0.98));
+    b.add(new THREE.CylinderGeometry(0.072, 0.058, 0.19, 7), 'skin', matrix(0, -0.1, 0));
+    b.add(new THREE.SphereGeometry(0.066, 7, 5), 'skin', matrix(0, -0.095, -0.012, 0, 0, 0, 0.95, 1.14, 0.9));
+    b.add(new THREE.SphereGeometry(0.054, 6, 5), 'skin', matrix(0, -0.2, 0));
+    if (side === 1) {
+      // white cloth band wrapped around the right bicep with trailing tails
+      b.add(new THREE.CylinderGeometry(0.077, 0.073, 0.055, 8), 'wrap', matrix(0, -0.09, 0, 0, 0, 0.06));
+      b.add(new THREE.BoxGeometry(0.022, 0.14, 0.014), 'wrap', matrix(0.022, -0.115, 0.085, 0.5, 0, 0.22));
+      b.add(new THREE.BoxGeometry(0.02, 0.1, 0.012), 'lapelShade', matrix(-0.005, -0.11, 0.09, 0.68, 0, 0.34));
+    } else {
+      // layered left-shoulder pauldron with gold rim, top ridge and emblem
+      b.add(new THREE.SphereGeometry(0.118, 8, 6), 'pauldron', matrix(-0.022, 0.042, 0, 0, 0, -0.12, 1.12, 0.78, 1.02));
+      b.add(new THREE.SphereGeometry(0.108, 8, 5), 'giDark', matrix(-0.036, -0.022, 0, 0, 0, -0.16, 1.02, 0.52, 0.96));
+      b.add(new THREE.TorusGeometry(0.102, 0.013, 4, 12), 'gold', matrix(-0.022, 0.008, 0, Math.PI / 2 + 0.08, 0, 0, 1.1, 0.95, 1));
+      b.add(new THREE.BoxGeometry(0.024, 0.022, 0.17), 'pauldronLit', matrix(-0.044, 0.105, 0, 0, 0, -0.22));
+      b.add(new THREE.SphereGeometry(0.026, 6, 4), 'gold', matrix(-0.086, 0.05, -0.055, 0, 0, 0, 1, 1, 0.6));
+      b.add(new THREE.BoxGeometry(0.05, 0.014, 0.07), 'pauldronLit', matrix(-0.075, -0.055, 0, 0, 0, -0.45));
+    }
+    return b;
+  }
+
+  private forearmBucket(side: -1 | 1): Bucket {
+    const b = new Bucket();
+    // muscular forearm upper half, then white cloth wraps down to the wrist
+    b.add(new THREE.CylinderGeometry(0.054, 0.05, 0.1, 7), 'skin', matrix(0, -0.05, 0));
+    b.add(new THREE.SphereGeometry(0.058, 7, 5), 'skin', matrix(0, -0.048, -0.008, 0, 0, 0, 0.95, 1.12, 0.9));
+    b.add(new THREE.CylinderGeometry(0.058, 0.055, 0.066, 8), 'wrap', matrix(0, -0.118, 0, 0, 0, 0.14));
+    b.add(new THREE.CylinderGeometry(0.056, 0.053, 0.064, 8), 'lapelShade', matrix(0, -0.172, 0, 0, 0, -0.12));
+    b.add(new THREE.CylinderGeometry(0.053, 0.049, 0.06, 8), 'wrap', matrix(0, -0.224, 0, 0, 0, 0.15));
+    // dark fingerless glove: cuff, palm, knuckle plate, exposed fingertips
+    b.add(new THREE.CylinderGeometry(0.053, 0.05, 0.036, 8), 'glove', matrix(0, -0.252, 0));
+    b.add(new THREE.SphereGeometry(0.05, 8, 6), 'glove', matrix(0, -0.292, 0, 0, 0, 0, 0.86, 1.1, 0.82));
+    b.add(new THREE.BoxGeometry(0.064, 0.03, 0.05), 'glovePlate', matrix(0, -0.316, -0.02));
+    b.add(new THREE.BoxGeometry(0.017, 0.05, 0.03), 'skin', matrix(-0.022, -0.348, -0.014));
+    b.add(new THREE.BoxGeometry(0.018, 0.054, 0.032), 'skin', matrix(0.0, -0.352, -0.016));
+    b.add(new THREE.BoxGeometry(0.017, 0.05, 0.03), 'skin', matrix(0.022, -0.348, -0.014));
+    b.add(new THREE.BoxGeometry(0.018, 0.042, 0.03), 'glove', matrix(-0.044, -0.305, -0.018, 0, 0, 0.3));
+    if (side === -1) {
+      // prayer-bead bracelet around the left wrist, with a small hanging bead
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const bx = Math.cos(a) * 0.058;
+        const bz = Math.sin(a) * 0.056;
+        b.add(new THREE.SphereGeometry(0.014, 5, 4), i % 2 === 0 ? 'bead' : 'beadLight', matrix(bx, -0.205, bz));
+      }
+      b.add(new THREE.SphereGeometry(0.016, 5, 4), 'beadLight', matrix(0.024, -0.238, -0.048));
+      b.add(new THREE.CylinderGeometry(0.006, 0.006, 0.03, 4), 'ropeDark', matrix(0.022, -0.222, -0.045, 0.2, 0, 0.1));
+    }
+    // lightning-blue crackle woven around the fist and forearm
+    const bolts: Array<[number, number, number, number, number, number]> = [
+      // x, y, z, rz, rx, length
+      [0.048, -0.3, -0.032, 0.5, 0.3, 0.12],
+      [-0.048, -0.3, -0.036, -0.55, -0.2, 0.1],
+      [0.022, -0.36, -0.046, 0.32, 0.5, 0.075],
+      [-0.028, -0.345, -0.048, -0.42, 0.4, 0.07],
+      [0.052, -0.17, -0.03, 0.9, 0.1, 0.08],
+      [-0.052, -0.205, -0.03, -0.85, -0.1, 0.07],
+    ];
+    for (const [x, y, z, rz, rx, len] of bolts) {
+      b.add(new THREE.BoxGeometry(0.012, len, 0.012), 'bolt', matrix(x, y, z, rx, 0, rz));
+    }
+    b.add(new THREE.SphereGeometry(0.016, 5, 4), 'bolt', matrix(side * 0.02, -0.325, -0.04, 0, 0, 0, 1.2, 0.8, 0.5));
     return b;
   }
 
   private thighBucket(): Bucket {
     const b = new Bucket();
-    b.add(new THREE.CylinderGeometry(0.12, 0.102, THIGH_LEN, 7), 'trousers', matrix(0, -THIGH_LEN / 2, 0, 0, 0, 0, 1.03, 1, 0.95));
+    // baggy black martial-arts trouser leg
+    b.add(
+      new THREE.CylinderGeometry(0.132, 0.104, THIGH_LEN, 8),
+      'trousers',
+      matrix(0, -THIGH_LEN / 2, 0, 0, 0, 0, 1.02, 1, 0.98),
+    );
+    b.add(new THREE.SphereGeometry(0.126, 8, 5), 'trousers', matrix(0, -0.1, 0, 0, 0, 0, 1.06, 0.55, 1.04));
+    b.add(new THREE.SphereGeometry(0.102, 7, 5), 'trousers', matrix(0, -THIGH_LEN + 0.02, 0, 0, 0, 0, 1.02, 0.82, 1.0));
     return b;
   }
 
   private shinBucket(): Bucket {
     const b = new Bucket();
-    b.add(new THREE.CylinderGeometry(0.105, 0.09, 0.15, 7), 'trousers', matrix(0, -0.06, 0, 0, 0, 0, 1.02, 1, 0.95));
-    b.add(new THREE.CylinderGeometry(0.072, 0.06, 0.3, 7), 'boot', matrix(0, -0.28, 0));
-    b.add(new THREE.CylinderGeometry(0.075, 0.073, 0.03, 7), 'bootDark', matrix(0, -0.2, 0));
-    b.add(new THREE.CylinderGeometry(0.066, 0.064, 0.03, 7), 'bootDark', matrix(0, -0.33, 0));
-    b.add(new THREE.BoxGeometry(0.1, 0.07, 0.21), 'boot', matrix(0, -0.455, -0.05));
-    b.add(new THREE.BoxGeometry(0.1, 0.045, 0.06), 'bootDark', matrix(0, -0.465, -0.145));
+    // trouser leg blousing over the top of the boot
+    b.add(new THREE.CylinderGeometry(0.114, 0.088, 0.17, 8), 'trousers', matrix(0, -0.075, 0, 0, 0, 0, 1.02, 1, 0.98));
+    b.add(new THREE.CylinderGeometry(0.1, 0.092, 0.05, 8), 'trousers', matrix(0, -0.165, 0, 0, 0, 0, 1.02, 1, 1.0));
+    // brown combat boot: cloth wrap, shaft, straps, laces, toe cap and sole
+    b.add(new THREE.CylinderGeometry(0.088, 0.082, 0.048, 8), 'bootDark', matrix(0, -0.205, 0));
+    b.add(new THREE.CylinderGeometry(0.08, 0.07, 0.19, 8), 'boot', matrix(0, -0.3, 0));
+    b.add(new THREE.CylinderGeometry(0.083, 0.083, 0.02, 8), 'bootDark', matrix(0, -0.252, 0));
+    b.add(new THREE.CylinderGeometry(0.075, 0.072, 0.02, 8), 'bootDark', matrix(0, -0.33, 0));
+    for (let i = 0; i < 3; i++) {
+      const y = -0.235 - i * 0.045;
+      b.add(new THREE.BoxGeometry(0.05, 0.011, 0.012), 'lace', matrix(0, y, -0.074, 0, 0, 0.5));
+      b.add(new THREE.BoxGeometry(0.05, 0.011, 0.012), 'lace', matrix(0, y, -0.074, 0, 0, -0.5));
+    }
+    b.add(new THREE.BoxGeometry(0.105, 0.075, 0.23), 'boot', matrix(0, -0.41, -0.05));
+    b.add(new THREE.BoxGeometry(0.098, 0.066, 0.075), 'bootDark', matrix(0, -0.412, -0.152));
+    b.add(new THREE.BoxGeometry(0.1, 0.05, 0.06), 'bootDark', matrix(0, -0.42, 0.055));
+    b.add(new THREE.BoxGeometry(0.112, 0.03, 0.25), 'sole', matrix(0, -0.46, -0.055));
     return b;
   }
 
@@ -416,7 +659,6 @@ export class Avatar {
     if (id) {
       const g = ELEMENTS[id].glow;
       this.glowBase.setRGB(g[0], g[1], g[2]);
-      this.glowMat.color.copy(this.glowBase);
     }
   }
 
@@ -430,7 +672,6 @@ export class Avatar {
     this.element = element;
     const g = ELEMENTS[element].glow;
     this.glowBase.setRGB(g[0], g[1], g[2]);
-    this.glowMat.color.copy(this.glowBase);
     this.castT = Math.max(this.castT, duration);
   }
 
@@ -491,6 +732,15 @@ export class Avatar {
     this.spine.rotation.y = walk.twist * (1 - this.aimT * 0.7) - this.castBlend * 0.16;
     this.spine.rotation.z = Math.sin(this.phase) * 0.02 * amp;
 
+    // hair strands + belt tabs / sash tails trail back with speed and sway idly
+    const drag = this.sprintT * 0.22 + Math.min(this.moveT, 1.2) * 0.15;
+    this.hairTail.rotation.x =
+      -0.04 - drag * 0.85 - this.airT * 0.12 + Math.sin(s.time * 2.3) * 0.055 + Math.sin(this.phase) * 0.07 * amp;
+    this.hairTail.rotation.z = Math.sin(s.time * 1.7 + 0.6) * 0.045 + Math.sin(this.phase * 0.5) * 0.08 * amp;
+    this.sash.rotation.x =
+      -drag * 0.7 - this.airT * 0.18 + Math.sin(s.time * 1.6) * 0.03 + Math.sin(this.phase + 0.6) * 0.07 * amp;
+    this.sash.rotation.z = Math.sin(s.time * 1.25 + 1.2) * 0.025 + Math.sin(this.phase * 0.5) * 0.055 * amp;
+
     // head: stays level, looks where the aim goes
     this.head.rotation.x = -walk.lean * 0.55 - this.aimT * 0.03 + br.head;
     this.head.rotation.y = -this.spine.rotation.y * 0.6;
@@ -526,14 +776,24 @@ export class Avatar {
     this.foreL.rotation.x = lerp(idleFore, cFore, this.castBlend);
     this.foreL.rotation.z = 0;
 
-    // cast glow on the palm
-    const showGlow = this.castBlend > 0.02 && this.element !== null;
-    this.glow.visible = showGlow;
-    if (showGlow) {
+    // cast glow on the left palm, or a faint lightning-blue idle crackle when not casting
+    const casting = this.castBlend > 0.02 && this.element !== null;
+    if (casting) {
       const pulse = 0.55 + 0.25 * Math.sin(s.time * 13);
+      this.glowMat.color.copy(this.glowBase);
       this.glowMat.opacity = this.castBlend * (0.5 + pulse * 0.45);
       const scale = (0.34 + this.chargeT * 0.16 + this.castBlend * 0.1) * (0.9 + 0.1 * Math.sin(s.time * 17));
       this.glow.scale.setScalar(scale);
+      this.glow.visible = true;
+    } else {
+      const flicker = 0.5 + 0.3 * Math.sin(s.time * 11) + 0.2 * Math.sin(s.time * 23 + 1.3);
+      this.glowMat.color.setRGB(BOLT_GLOW[0], BOLT_GLOW[1], BOLT_GLOW[2]);
+      this.glowMat.opacity = 0.16 + 0.14 * Math.max(0, flicker);
+      this.glow.scale.setScalar(0.2 + 0.035 * Math.sin(s.time * 19));
+      this.glow.visible = true;
     }
+    const sparkFlicker = 0.55 + 0.3 * Math.sin(s.time * 12.5 + 0.9) + 0.2 * Math.sin(s.time * 21.5);
+    this.sparkMat.opacity = 0.2 + 0.18 * Math.max(0, sparkFlicker);
+    this.spark.scale.setScalar(0.22 + 0.04 * Math.sin(s.time * 17.5 + 0.4));
   }
 }
