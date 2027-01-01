@@ -618,6 +618,14 @@ export class Game {
       shake: (amount) => {
         this.shakeAmt = Math.min(1.2, this.shakeAmt + amount);
       },
+      hitStop: (seconds) => {
+        if (this.shakeEnabled) this.hitStopT = Math.max(this.hitStopT, seconds);
+      },
+      nudgeCamera: (_dx, _dz, strength) => {
+        if (!this.shakeEnabled) return;
+        this.shakeAmt = Math.min(1.2, this.shakeAmt + strength);
+        this.recoilPitch = Math.min(0.05, this.recoilPitch + strength * 0.06);
+      },
     });
     this.powers = new Powers(this.scene, this.camera, this.enemies, this.effects, this.audio, this.glowTex);
     this.powers.setVisible(false);

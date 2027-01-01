@@ -315,12 +315,18 @@ const batchCelVert = /* glsl */ `
   varying vec3 vColor;
   varying vec3 vEmissive;
   varying vec3 vCel;
+  varying vec3 vHitFlash;
   #include <fog_pars_vertex>
   void main() {
     vUv = uv;
     vColor = aColor;
     vEmissive = aEmissive;
     vCel = aCel;
+    // Per-instance hit pop (InstancedMesh.instanceColor holds the additive tint; zero = none).
+    vHitFlash = vec3(0.0);
+    #ifdef USE_INSTANCING_COLOR
+      vHitFlash = instanceColor;
+    #endif
     mat4 instModel = modelMatrix;
     #ifdef USE_INSTANCING
       instModel = modelMatrix * instanceMatrix;
@@ -350,6 +356,7 @@ const batchCelFrag = /* glsl */ `
   varying vec3 vColor;
   varying vec3 vEmissive;
   varying vec3 vCel;
+  varying vec3 vHitFlash;
   #include <fog_pars_fragment>
 
   void main() {
@@ -372,6 +379,8 @@ const batchCelFrag = /* glsl */ `
     float rimMask = smoothstep(-0.35, 0.35, dot(N, normalize(uRimDir)));
     col += uRimColor * fres * rimMask * vCel.z;
     col += vEmissive;
+    // Additive white-hot / element-tinted hit pop on the struck batch instance.
+    col += vHitFlash;
 
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
