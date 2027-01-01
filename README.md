@@ -61,8 +61,11 @@ generated in code. There are no servers, accounts, or external assets to downloa
   combo, and ammo drops.
 - **Movement:** Sprint, jump, aim down sights, dash with brief invulnerability (`Q`), and shove (`F`).
 - **Third-person camera:** the campaign defaults to a chase/over-the-shoulder camera following a
-  procedural cel-shaded monk avatar (bald head with the blue arrow, red/orange tunic, yellow wrap
-  and baggy trousers, brown boots, staff slung across the back). Mouse orbits the shoulder camera,
+  procedural cel-shaded martial-arts brawler avatar (spiky black hair with loose trailing strands,
+  black sleeveless gi with a gold dragon and gold-trimmed collar, crossed cream sash lapels over a
+  white undershirt, a pauldron on the left shoulder, brown rope belt with hanging cloth tabs,
+  white forearm wraps with fingerless gloves and a prayer-bead bracelet, lightning crackle at the
+  fists, baggy black trousers and brown lace-up combat boots). Mouse orbits the shoulder camera,
   WASD is camera-relative, and the crosshair stays the true aim line for shots and elemental casts.
   Buildings, terrain and earth pillars pull the camera in; it eases back out. Press `T` (or
   Pause → `CAMERA`) to flip between first and third person; the choice is saved. In third person
@@ -203,7 +206,7 @@ src/
     laserVfx.ts       Pooled element laser streams and impact animations (Three.js)
     enemies.ts        Yōkai models/AI, statuses + merged draw groups and quality flags
     weapon.ts         Gun + wakizashi view-models, shooting, reloads and slashes
-    avatar.ts         Procedural cel-shaded third-person monk avatar + procedural animation
+    avatar.ts         Procedural cel-shaded third-person brawler avatar + procedural animation
     thirdperson.ts    Chase/over-the-shoulder camera rig and pure walk/breath/arm pose math
     world.ts          Province layout, collision, shrine seals, culling/sky quality
     city.ts           Province dressing and streets

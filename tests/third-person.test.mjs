@@ -139,7 +139,7 @@ test('avatar builds with the reference outfit, merged draws and weapon switching
   avatar.root.traverse((o) => {
     if (o.isMesh && !o.userData.inkOutline) meshes.push(o);
   });
-  assert.equal(meshes.length, 15, '11 body segments + 4 weapon meshes');
+  assert.equal(meshes.length, 17, '11 body segments + hair tail + belt/sash sway + 4 weapon meshes');
   for (const m of meshes) {
     assert.equal(m.material.isShaderMaterial, true, 'cel-batch shader material');
     assert.equal(m.frustumCulled, false);
