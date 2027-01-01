@@ -155,6 +155,9 @@ const BATCH_FRAG = /* glsl */ `
   uniform vec3 uRimDir2;
   uniform float uDotSize;
   uniform float uDetail;
+  uniform float uImpact;
+  uniform vec3 uImpactColor;
+  uniform float uImpactRim;
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
   varying vec3 vColor;
@@ -184,7 +187,8 @@ const BATCH_FRAG = /* glsl */ `
     float rimB = smoothstep(0.66, 0.73, fres) * smoothstep(0.05, 0.38, dot(N, normalize(uRimDir2)));
     col += uRimColor * rimA * vCel.z;
     col += uRimColor2 * rimB * vCel.z * 0.9;
-    col += vEmissive;
+    col = mix(col, uImpactColor + (uRimColor * rimA + uRimColor2 * rimB) * uImpactRim, uImpact);
+    col += vEmissive * (1.0 - uImpact);
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -909,6 +913,9 @@ export class LookV1 {
         uRimDir2: { value: RIM_DIR_B.clone() },
         uDotSize: { value: 5.5 },
         uDetail: { value: 1 },
+        uImpact: { value: 0 },
+        uImpactColor: { value: new THREE.Color(1, 1, 1) },
+        uImpactRim: { value: 0 },
       },
     ]);
     uniforms.uTime = this.timeU;
@@ -2107,6 +2114,30 @@ export class LookV1 {
     this.glowBase.setRGB(g[0], g[1], g[2]);
     this.castT = Math.max(this.castT, duration);
     this.clothKick = Math.min(1.2, this.clothKick + 0.45);
+  }
+
+  /** Detach the decorative weapon meshes so a visible weapon rig can be driven instead. */
+  detachWeapons(): void {
+    for (const key of Object.keys(this.weapons) as WeaponId[]) this.foreR.remove(this.weapons[key]);
+  }
+
+  /** Impact-frame silhouette pulse fed from the gun rig (1 = white-hot, 0.65 = ink). */
+  setImpact(impact: number): void {
+    const u = this.batchMat.uniforms;
+    const on = u.uImpact as { value: number };
+    const col = u.uImpactColor.value as THREE.Color;
+    const rim = u.uImpactRim as { value: number };
+    if (impact >= 0.9) {
+      on.value = 1;
+      col.setRGB(3.6, 3.2, 2.7);
+      rim.value = 0;
+    } else if (impact > 0.3) {
+      on.value = 1;
+      col.setRGB(0.012, 0.014, 0.026);
+      rim.value = 1.8;
+    } else {
+      on.value = 0;
+    }
   }
 
   /** Keep the halftone cell size constant in screen fraction across resolutions. */

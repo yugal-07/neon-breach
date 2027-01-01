@@ -38,6 +38,7 @@ export class Avatar {
   private readonly move: MoveV1Avatar;
   private readonly gun: GunAvatarV3;
   private readonly blade: BladeV3Avatar;
+  private readonly gunMount = new THREE.Group();
   private weapon: WeaponId = 'pulse';
   private gunKickT = 0;
 
@@ -51,6 +52,9 @@ export class Avatar {
     this.blade.setVisible(false);
     this.root = this.look.root;
     this.weapons = this.look.weapons;
+    this.look.detachWeapons();
+    this.root.add(this.gunMount);
+    this.gun.attachVisuals(this.root, this.gunMount);
   }
 
   get visible(): boolean {
@@ -78,6 +82,12 @@ export class Avatar {
 
   setQuality(q: QualitySettings): void {
     this.look.setQuality(q);
+    this.root.traverse((o) => {
+      if (o.userData.fx && o.userData.fx !== 'body') {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) m.castShadow = false;
+      }
+    });
     this.move.setQuality(q);
     this.gun.setQuality(q);
     this.blade.setQuality(q);
@@ -150,6 +160,8 @@ export class Avatar {
     this.look.update(dt, s);
     this.move.update(dt, s as MoveUpdate);
     this.gun.update(dt, s);
+    this.gun.syncVisualMount(this.gunMount);
+    this.look.setImpact(this.gun.fx.impact);
     this.blade.update(dt, s);
     this.copyPose(this.move, this.look, POSE_KEYS);
     if (this.weapon === 'wakizashi') {

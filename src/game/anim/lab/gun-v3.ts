@@ -937,6 +937,47 @@ export class GunAvatarV3 {
     return this.root.visible;
   }
 
+  /**
+   * Composite mode: move the animated weapon rigs, smear ghosts and FX meshes onto a visible
+   * host avatar. Weapon rigs go into `spineMount` (synced to this rig's spine each frame), the
+   * root-space FX go straight into `hostRoot`.
+   */
+  attachVisuals(hostRoot: THREE.Group, spineMount: THREE.Group): void {
+    for (const id of WEAPON_IDS) {
+      spineMount.add(this.weapons[id].root);
+      const gs = this.ghosts[id];
+      spineMount.add(gs[0], gs[1]);
+      gs[0].userData.fx = true;
+      gs[1].userData.fx = true;
+    }
+    const fx: THREE.Object3D[] = [
+      this.burst.mesh,
+      this.trail.mesh,
+      this.tension.mesh,
+      this.flashSprite,
+      this.flashLight,
+      this.arrowMesh,
+      this.flyingMag,
+      this.handMag,
+      this.flyingShell,
+      this.handShell,
+      this.pulseShells,
+      this.breacherShells,
+      ...this.smoke.sprites,
+    ];
+    for (const o of fx) {
+      o.userData.fx = true;
+      hostRoot.add(o);
+    }
+  }
+
+  /** Copy the spine transform the weapon rigs live under onto the external mount. */
+  syncVisualMount(mount: THREE.Group): void {
+    mount.position.copy(this.spine.position);
+    mount.quaternion.copy(this.spine.quaternion);
+    mount.scale.copy(this.spine.scale);
+  }
+
   setWeapon(id: WeaponId): void {
     if (id === this.weapon) return;
     const prev = this.weapon;
