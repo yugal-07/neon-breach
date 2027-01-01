@@ -71,6 +71,26 @@ test('every master has combo, heavy, cast, area and closer attacks', () => {
   }
 });
 
+test('elemental masters carry the campaign 3-attack sets', () => {
+  const sig = (id) =>
+    MASTERS[id].moves
+      .filter((m) => m.attack)
+      .map((m) => `${m.attack.element}:${m.attack.slot}=${m.name}`);
+  assert.deepEqual(sig('gale-monks'), ['wind:light=CYCLONE', 'wind:heavy=VORTEX ORB', 'wind:move=GALE CANNON']);
+  assert.deepEqual(sig('ember-twins'), ['fire:light=FLAME WHIP', 'fire:heavy=HOVERING SUN', 'fire:move=FIRE RING']);
+  assert.equal(sig('stone-guards').length, 3);
+  assert.equal(sig('tide-keeper').length, 3);
+  assert.equal(sig('ink-sovereign').length, 0);
+  // Every signature move is a fair master move (wind-up, damage band, guardable vs heavy).
+  for (const id of MASTER_ORDER) {
+    for (const m of MASTERS[id].moves.filter((x) => x.attack)) {
+      assert.ok(m.windup >= DUEL.FAIR.MIN_WINDUP, `${m.id} wind-up`);
+      if (m.heavy) assert.ok(m.damage >= DUEL.FAIR.HEAVY_MIN && m.damage <= DUEL.FAIR.HEAVY_MAX, `${m.id} heavy`);
+      else assert.ok(m.damage >= DUEL.FAIR.LIGHT_MIN && m.damage <= DUEL.FAIR.LIGHT_MAX, `${m.id} light`);
+    }
+  }
+});
+
 test('fair difficulty numbers: wind-ups, damage ranges and no one-hit kills', () => {
   for (const id of MASTER_ORDER) {
     for (const m of MASTERS[id].moves) {

@@ -6,6 +6,7 @@ import {
   isFrozen,
   stepStatus,
   statusMoveFactor,
+  type DuelAttackSlot,
   type ElementId,
   type StatusState,
 } from './powers';
@@ -72,6 +73,8 @@ export interface Fighter {
   comboIndex: number;
   comboWindow: number;
   castElement: ElementId | null;
+  /** Attack slot of the current elemental cast (`light` / `heavy` / `move`), if any. */
+  castSlot: DuelAttackSlot | null;
   staggerT: number;
   kneelT: number;
   hitFlash: number;
@@ -118,6 +121,7 @@ export function createFighter(cfg: FighterConfig): Fighter {
     comboIndex: -1,
     comboWindow: 0,
     castElement: null,
+    castSlot: null,
     staggerT: 0,
     kneelT: 0,
     hitFlash: 0,
@@ -151,6 +155,7 @@ export function resetFighter(f: Fighter, x: number, z: number, yaw: number): voi
   f.comboIndex = -1;
   f.comboWindow = 0;
   f.castElement = null;
+  f.castSlot = null;
   f.staggerT = 0;
   f.kneelT = 0;
   f.hitFlash = 0;
@@ -237,6 +242,30 @@ export function startCast(f: Fighter, element: ElementId): boolean {
   f.actionT = 0;
   f.actionDur = DUEL.CAST.TIME;
   f.castElement = element;
+  f.castSlot = null;
+  f.guarding = false;
+  return true;
+}
+
+/**
+ * Start one cast from the 3-per-element attack set (duel attack rules). The energy cost
+ * and cast lock come from the attack definition; returns false when busy or short on energy.
+ */
+export function startAttackCast(
+  f: Fighter,
+  element: ElementId,
+  slot: DuelAttackSlot,
+  cost: number,
+  duration: number,
+): boolean {
+  if (!canAct(f) || !(cost > 0 ? f.energy >= cost : true)) return false;
+  f.energy = Math.max(0, f.energy - cost);
+  f.energyDelayT = f.energyDelay;
+  f.action = 'cast';
+  f.actionT = 0;
+  f.actionDur = duration;
+  f.castElement = element;
+  f.castSlot = slot;
   f.guarding = false;
   return true;
 }
@@ -493,6 +522,7 @@ export function stepFighter(f: Fighter, dt: number): StepEvents {
         f.actionT = 0;
         f.actionDur = 0;
         f.castElement = null;
+        f.castSlot = null;
       }
       break;
     }
