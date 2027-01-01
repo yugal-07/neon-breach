@@ -97,6 +97,10 @@ generated in code. There are no servers, accounts, or external assets to downloa
 | `M` | Mute |
 | `Esc` | Pause |
 
+Duel arena (`?arena=1`) uses the same element controls: `5`–`8` or `X` select Water/Wind/Fire/Earth,
+tap `C` for the light attack, hold `C` (0.35 s) and release for heavy, and `V` for the element's
+third attack.
+
 ### Phones + tablets (touch)
 
 Touch devices automatically switch to touch mode; `Pause → Touch Controls` can force

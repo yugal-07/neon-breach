@@ -1,5 +1,12 @@
 import { DUEL } from '../constants';
-import type { ElementId } from './powers';
+import {
+  duelAttack,
+  duelAttackDamage,
+  type DuelAttackDef,
+  type DuelAttackShape,
+  type DuelAttackSlot,
+  type ElementId,
+} from './powers';
 
 /**
  * Data for each big master (plan.md section 5). Tuning numbers live here or in
@@ -36,6 +43,8 @@ export interface MasterMoveDef {
   unlockPhase: number;
   /** True for heavy attacks: cannot be blocked, must be dodged. */
   heavy?: boolean;
+  /** Elemental attack from the duel's 3-per-element set (`light` / `heavy` / `move`). */
+  attack?: { element: ElementId; slot: DuelAttackSlot };
 }
 
 export interface MasterDef {
@@ -71,74 +80,128 @@ export interface MasterDef {
   roles?: string[];
 }
 
-function tideKeeperMoves(): MasterMoveDef[] {
+/**
+ * Which brain move kind each 3-per-element attack runs as:
+ * radial/point area casts (`CYCLONE`, `HOVERING SUN`, `SPIKES`) telegraph as `area`,
+ * line/cone/projectile casts as `cast`, and the water ice slide as a `closer` dash.
+ */
+const SIGNATURE_KIND: Record<DuelAttackShape, MoveKind> = {
+  cyclone: 'area',
+  orb: 'cast',
+  tunnel: 'cast',
+  whip: 'cast',
+  sun: 'area',
+  disc: 'cast',
+  arc: 'cast',
+  slide: 'closer',
+  rock: 'cast',
+  spikes: 'area',
+  pillar: 'cast',
+};
+
+function signatureCastRange(atk: DuelAttackDef): number {
+  switch (atk.shape) {
+    case 'cyclone':
+    case 'pillar':
+      return atk.range + 1.5;
+    case 'whip':
+    case 'arc':
+      return atk.range + 1;
+    case 'slide':
+      return 14;
+    default:
+      return atk.range;
+  }
+}
+
+/** One move built from the campaign-style elemental attack set. */
+function signatureMove(prefix: string, element: ElementId, slot: DuelAttackSlot): MasterMoveDef {
+  const atk = duelAttack(element, slot);
+  if (!atk) throw new Error(`no attack for ${element}:${slot}`);
+  // The wide water freeze wave counts as an area cast so the water master keeps an area option.
+  const kind: MoveKind = atk.shape === 'arc' && atk.heavy ? 'area' : SIGNATURE_KIND[atk.shape];
+  const isDash = kind === 'closer';
+  const cd = slot === 'heavy' ? atk.cooldown : slot === 'light' ? 4 : 6;
+  return {
+    id: `${prefix}-${slot}`,
+    name: atk.name,
+    kind,
+    windup: atk.windup,
+    damage: duelAttackDamage(atk, 'master'),
+    hits: 1,
+    range: isDash ? 4.2 : 0,
+    arcDeg: isDash ? 100 : atk.arcDeg,
+    radius: atk.radius,
+    castRange: signatureCastRange(atk),
+    dashSpeed: isDash ? atk.speed : undefined,
+    cooldown: isDash ? Math.max(8, cd) : cd,
+    unlockPhase: 1,
+    heavy: atk.heavy,
+    attack: { element, slot },
+  };
+}
+
+/** Melee trio every master keeps alongside its elemental attack set. */
+function meleeMoves(prefix: string, names: [string, string, string]): MasterMoveDef[] {
   return [
     {
-      id: 'tide-combo',
-      name: 'TIDE SWEEP',
+      id: `${prefix}-combo`,
+      name: names[0],
       kind: 'combo',
-      windup: DUEL.FAIR.MIN_WINDUP + 0.05,
+      windup: 0.55,
       damage: 16,
-      hits: 3,
+      hits: 2,
       hitInterval: 0.5,
-      range: 4.6,
+      range: 4.2,
       arcDeg: 100,
-      cooldown: 4.5,
+      cooldown: 4.2,
       unlockPhase: 1,
     },
     {
-      id: 'tide-heavy',
-      name: 'CRUSHING WAVE',
+      id: `${prefix}-heavy`,
+      name: names[1],
       kind: 'heavy',
       windup: DUEL.FAIR.HEAVY_MIN_WINDUP + 0.05,
-      damage: 42,
-      range: 4.4,
+      damage: 40,
+      range: 4.2,
       arcDeg: 90,
       cooldown: 9,
       unlockPhase: 1,
       heavy: true,
     },
     {
-      id: 'tide-cast',
-      name: 'TIDE DART',
-      kind: 'cast',
-      windup: 0.6,
-      damage: 15,
-      hits: 1,
-      projectileSpeed: 13,
-      projectileRadius: 0.7,
-      projectileRange: 34,
-      castRange: 30,
-      range: 0,
-      cooldown: 5,
-      unlockPhase: 1,
-    },
-    {
-      id: 'tide-surge',
-      name: 'RIPTIDE',
-      kind: 'area',
-      windup: 1.1,
-      damage: 38,
-      radius: 5,
-      castRange: 16,
-      range: 0,
-      cooldown: 11,
-      unlockPhase: 1,
-      heavy: true,
-    },
-    {
-      id: 'tide-step',
-      name: 'UNDERTOW STEP',
+      id: `${prefix}-closer`,
+      name: names[2],
       kind: 'closer',
       windup: 0.55,
       damage: 16,
-      range: 4.4,
+      range: 4.2,
       arcDeg: 100,
       dashSpeed: 15,
       castRange: 14,
       cooldown: 8,
       unlockPhase: 1,
     },
+  ];
+}
+
+/**
+ * Elemental master moveset: melee trio + the same 3-per-element attack set the
+ * campaign uses (light / heavy / move) with the duel-side fair wind-ups.
+ */
+function elementalMoves(prefix: string, element: ElementId, names: [string, string, string]): MasterMoveDef[] {
+  return [
+    ...meleeMoves(prefix, names),
+    signatureMove(prefix, element, 'light'),
+    signatureMove(prefix, element, 'heavy'),
+    signatureMove(prefix, element, 'move'),
+  ];
+}
+
+/** Tide Keeper adds two phase moves on top of the shared water set. */
+function tideKeeperMoves(): MasterMoveDef[] {
+  return [
+    ...elementalMoves('tide', 'water', ['TIDE SWEEP', 'CRUSHING WAVE', 'UNDERTOW STEP']),
     {
       id: 'tide-rip',
       name: 'TWIN TIDE',
@@ -170,34 +233,10 @@ function tideKeeperMoves(): MasterMoveDef[] {
   ];
 }
 
-/** Shared moveset for the later masters (each element renames the same fair timings). */
-function elementalMoves(prefix: string, names: [string, string, string, string, string]): MasterMoveDef[] {
+/** Shared moveset for the void sovereign (no elemental set). */
+function genericMoves(prefix: string, names: [string, string, string, string, string]): MasterMoveDef[] {
   return [
-    {
-      id: `${prefix}-combo`,
-      name: names[0],
-      kind: 'combo',
-      windup: 0.55,
-      damage: 16,
-      hits: 2,
-      hitInterval: 0.5,
-      range: 4.2,
-      arcDeg: 100,
-      cooldown: 4.2,
-      unlockPhase: 1,
-    },
-    {
-      id: `${prefix}-heavy`,
-      name: names[1],
-      kind: 'heavy',
-      windup: 0.95,
-      damage: 40,
-      range: 4.2,
-      arcDeg: 90,
-      cooldown: 9,
-      unlockPhase: 1,
-      heavy: true,
-    },
+    ...meleeMoves(prefix, [names[0], names[1], names[4]]),
     {
       id: `${prefix}-cast`,
       name: names[2],
@@ -225,19 +264,6 @@ function elementalMoves(prefix: string, names: [string, string, string, string, 
       cooldown: 11,
       unlockPhase: 1,
       heavy: true,
-    },
-    {
-      id: `${prefix}-closer`,
-      name: names[4],
-      kind: 'closer',
-      windup: 0.55,
-      damage: 16,
-      range: 4.2,
-      arcDeg: 100,
-      dashSpeed: 15,
-      castRange: 14,
-      cooldown: 8,
-      unlockPhase: 1,
     },
   ];
 }
@@ -285,7 +311,7 @@ export const MASTERS: Record<string, MasterDef> = {
     accent: 0xc8963e,
     glow: 0xff7a2a,
     phases: 3,
-    moves: elementalMoves('ember', ['CINDER CUT', 'LANTERN CRUSH', 'EMBER DART', 'PYRE BLOOM', 'FLASHPOINT']),
+    moves: elementalMoves('ember', 'fire', ['CINDER CUT', 'LANTERN CRUSH', 'FLASHPOINT']),
     storyBefore: 'Two lanterns still burn in the empty market. Both have names.',
     storyAfter: 'The twins lower their lanterns. The market light is warm again.',
     roles: ['rusher', 'caster'],
@@ -309,7 +335,7 @@ export const MASTERS: Record<string, MasterDef> = {
     accent: 0xe2cfA9,
     glow: 0x9fe3c2,
     phases: 3,
-    moves: elementalMoves('gale', ['WHIRL KICK', 'SKY BREAKER', 'GUST SHARD', 'CYCLONE EYE', 'PEARL LEAP']),
+    moves: elementalMoves('gale', 'wind', ['WHIRL KICK', 'SKY BREAKER', 'PEARL LEAP']),
     storyBefore: 'The windmills turn without wind. The monks are already circling.',
     storyAfter: 'The monks land softly. The wind returns to the sails.',
     roles: ['inner', 'outer'],
@@ -333,7 +359,7 @@ export const MASTERS: Record<string, MasterDef> = {
     accent: 0xc8963e,
     glow: 0xd8b56a,
     phases: 3,
-    moves: elementalMoves('stone', ['SLAB SWEEP', 'MOON QUAKE', 'SHARD THROW', 'PAGODA FALL', 'EARTH RUSH']),
+    moves: elementalMoves('stone', 'earth', ['SLAB SWEEP', 'MOON QUAKE', 'EARTH RUSH']),
     storyBefore: 'Three stone guards wake beneath the moon. They do not hurry.',
     storyAfter: 'The guards kneel and sleep. The pagoda stands quiet.',
     roles: ['shield', 'wall', 'smash'],
@@ -358,7 +384,7 @@ export const MASTERS: Record<string, MasterDef> = {
     glow: 0xb46cff,
     phases: 3,
     moves: [
-      ...elementalMoves('sovereign', ['INK SWEEP', 'CROWN BREAKER', 'VOID LANCE', 'SUMII STORM', 'SHADOW STEP']),
+      ...genericMoves('sovereign', ['INK SWEEP', 'CROWN BREAKER', 'VOID LANCE', 'SUMII STORM', 'SHADOW STEP']),
       {
         id: 'sovereign-flood',
         name: 'FIVE-COLOR FLOOD',

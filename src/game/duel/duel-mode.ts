@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DASH, DUEL } from '../constants';
+import { DASH, DUEL, ELEMENTS, type ElementId as AttackElement } from '../constants';
 import { clamp, damp, makeRng } from '../utils';
 import { walkHeight } from '../terrain';
 import { raycastCity, resolveCircle, segmentBlocked } from '../city';
@@ -11,12 +11,14 @@ import {
   addPosture,
   angleDiff,
   applyBladeHit,
+  applyDamage,
   createFighter,
   endGuard,
   moveSpeedMultiplier,
   resetFighter,
   resolveIncoming,
   startAttack,
+  startAttackCast,
   startDodge,
   startGuard,
   stepFighter,
@@ -25,6 +27,21 @@ import {
   type ActionKind,
   type Fighter,
 } from './fighter';
+import {
+  applyCast,
+  createField,
+  duelAttack,
+  stepField,
+  type DuelAttackDef,
+  type DuelAttackSlot,
+  type StatusState,
+} from './powers';
+import {
+  DuelAttackRuntime,
+  type AttackCast,
+  type AttackCue,
+  type AttackTarget,
+} from './attack-runtime';
 import {
   AttackGate,
   decide,
@@ -57,6 +74,8 @@ export interface DuelHost {
   camera: THREE.PerspectiveCamera;
   effects: Effects;
   audio: AudioEngine;
+  /** Optional shared glow texture for the pooled attack VFX (a local one is made when omitted). */
+  glowTex?: THREE.Texture;
   brainDebug: boolean;
   notice(text: string, amber: boolean, duration: number): void;
   banner(kicker: string, title: string, sub: string, mode?: string): void;
@@ -147,6 +166,27 @@ const ARENA_COLORS = {
   posture: new THREE.Color(0xc8963e),
 } as const;
 
+/** Attack element colours for hit feedback (matches the campaign element tints). */
+const ELEMENT_COLORS: Record<AttackElement, THREE.Color> = {
+  water: new THREE.Color(ELEMENTS.water.color),
+  wind: new THREE.Color(ELEMENTS.wind.color),
+  fire: new THREE.Color(ELEMENTS.fire.color),
+  earth: new THREE.Color(ELEMENTS.earth.color),
+};
+
+/** Element keys for the arena's light / heavy / move attack sets (5-8, like the campaign). */
+const ELEMENT_KEYS: Record<string, AttackElement> = {
+  Digit5: 'water',
+  Digit6: 'wind',
+  Digit7: 'fire',
+  Digit8: 'earth',
+};
+
+const ARENA_ELEMENT_ORDER: readonly AttackElement[] = ['water', 'wind', 'fire', 'earth'];
+
+/** Hold-C threshold before the cast becomes the heavy attack (campaign ENERGY.HOLD_HEAVY). */
+const HOLD_HEAVY = 0.35;
+
 function observablePlayerAction(p: Fighter, moving: boolean): ObservablePlayerAction {
   if (p.dead) return 'dead';
   if (p.kneelT > 0) return 'kneeling';
@@ -180,6 +220,19 @@ export class DuelMode {
   private readonly projectiles: Projectile[] = [];
   private readonly projectileMat: THREE.MeshBasicMaterial;
   private readonly color: THREE.Color;
+
+  private readonly attacks: DuelAttackRuntime;
+  private readonly field = createField();
+  private readonly playerCds: Record<string, number> = {};
+  private element: AttackElement = 'wind';
+  private pendingCast: { element: AttackElement; slot: DuelAttackSlot } | null = null;
+  private holdingC = false;
+  private holdC = 0;
+  private slideT = 0;
+  private slideX = 0;
+  private slideZ = 0;
+  private onKeyDown: ((e: KeyboardEvent) => void) | null = null;
+  private onKeyUp: ((e: KeyboardEvent) => void) | null = null;
 
   private pvx = 0;
   private pvz = 0;
@@ -298,6 +351,18 @@ export class DuelMode {
       });
     }
 
+    // ---- duel attack runtime: same pooled LaserVfx signatures as the campaign
+    this.attacks = new DuelAttackRuntime(
+      host.scene,
+      {
+        targets: (ownerId) => this.attackTargets(ownerId),
+        onHit: (cast, def, target, damage, pushX, pushZ) => this.onAttackHit(cast, def, target, damage, pushX, pushZ),
+        onCue: (cue, cast, def, x, z) => this.onAttackCue(cue, cast, def, x, z),
+      },
+      host.glowTex,
+    );
+    this.bindCastKeys();
+
     // ---- Tide Keeper (Milestone 3 master)
     this.spawnMaster('tide-keeper', 0, 0, 0);
 
@@ -308,11 +373,58 @@ export class DuelMode {
       this.els.hud.setAttribute('aria-hidden', 'false');
     }
     if (this.els.brain) this.els.brain.classList.toggle('hidden', !host.brainDebug);
-    if (this.els.hint) {
-      this.els.hint.textContent =
-        'WASD MOVE · MOUSE LOOK · LMB ATTACK · RMB GUARD · SHIFT DODGE · SPACE JUMP · TAB LOCK · ESC PAUSE';
-    }
+    this.updateHint();
     this.resetFight();
+  }
+
+  private updateHint(): void {
+    if (!this.els.hint) return;
+    this.els.hint.textContent =
+      `WASD MOVE · MOUSE LOOK · LMB ATTACK · RMB GUARD · SHIFT DODGE · SPACE JUMP · TAB LOCK · 5-8 ELEMENT (${this.element.toUpperCase()}) · C CAST (HOLD HEAVY) · V MOVE · ESC PAUSE`;
+  }
+
+  // ------------------------------------------------------------------ elemental attack input
+
+  /** 5-8 pick the element, C taps light / holds heavy, V casts the move (same as the campaign). */
+  private bindCastKeys(): void {
+    if (typeof window === 'undefined') return;
+    this.onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      const picked = ELEMENT_KEYS[e.code];
+      if (picked) {
+        this.selectElement(picked);
+        return;
+      }
+      if (e.code === 'KeyX') {
+        const idx = ARENA_ELEMENT_ORDER.indexOf(this.element);
+        this.selectElement(ARENA_ELEMENT_ORDER[(idx + 1) % ARENA_ELEMENT_ORDER.length]!);
+        return;
+      }
+      if (e.code === 'KeyC') {
+        this.holdingC = true;
+        this.holdC = 0;
+        return;
+      }
+      if (e.code === 'KeyV') {
+        this.pendingCast = { element: this.element, slot: 'move' };
+      }
+    };
+    this.onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'KeyC' && this.holdingC) {
+        this.holdingC = false;
+        this.pendingCast = { element: this.element, slot: this.holdC >= HOLD_HEAVY ? 'heavy' : 'light' };
+      }
+    };
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+  }
+
+  private selectElement(element: AttackElement): void {
+    if (this.element === element) return;
+    this.element = element;
+    const name = duelAttack(element, 'light')?.name ?? element.toUpperCase();
+    this.host.notice(`${element.toUpperCase()} — ${name}`, false, 1.0);
+    this.updateHint();
   }
 
   private spawnMaster(defId: string, offsetX: number, offsetZ: number, yaw: number): MasterUnit {
@@ -378,6 +490,16 @@ export class DuelMode {
     this.victoryShown = false;
     this.attackQueued = false;
     this.lockId = null;
+    this.attacks.clear();
+    this.pendingCast = null;
+    this.holdingC = false;
+    this.holdC = 0;
+    this.slideT = 0;
+    for (const k of Object.keys(this.playerCds)) this.playerCds[k] = 0;
+    this.field.steam = 0;
+    this.field.fire = 0;
+    this.field.fireScale = 1;
+    this.field.wall = 0;
 
     this.units.forEach((u, i) => {
       resetFighter(u.fighter, C.x + (i === 0 ? 0 : (i % 2 === 0 ? -3 : 3)), C.z - 4, Math.PI);
@@ -414,6 +536,13 @@ export class DuelMode {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (typeof window !== 'undefined') {
+      if (this.onKeyDown) window.removeEventListener('keydown', this.onKeyDown);
+      if (this.onKeyUp) window.removeEventListener('keyup', this.onKeyUp);
+    }
+    this.onKeyDown = null;
+    this.onKeyUp = null;
+    this.attacks.dispose();
     this.playerRig.dispose();
     this.dummy.rig.dispose();
     for (const u of this.units) u.rig.dispose();
@@ -462,6 +591,7 @@ export class DuelMode {
         this.host.audio.end(false);
       }
       this.deathT += dt;
+      this.stepDuelTimers(dt);
       this.updateCamera(dt);
       this.updateRigs(dt);
       this.updateProjectiles(dt);
@@ -486,6 +616,7 @@ export class DuelMode {
     // ---- player controls
     if (cmd.lockOn) this.cycleLock();
     if (!this.player.dead) this.followCam.look(cmd.lookYaw, cmd.lookPitch);
+    this.stepDuelTimers(dt);
     this.updatePlayer(dt, cmd);
     this.updateCamera(dt);
     this.updateUnits(dt);
@@ -582,6 +713,13 @@ export class DuelMode {
       }
     }
 
+    // Elemental attack input: cast the pending light / heavy / move from the element's set.
+    if (this.pendingCast) {
+      const req = this.pendingCast;
+      this.pendingCast = null;
+      this.tryPlayerCast(req.element, req.slot);
+    }
+
     // Blade input: fire on press, or queue the next swing during a swing.
     if (cmd.attack) {
       if (!this.tryPlayerAttack()) this.attackQueued = true;
@@ -593,7 +731,12 @@ export class DuelMode {
     if (takeAttackHit(p)) this.resolvePlayerBlade();
 
     // Movement velocity.
-    if (p.action === 'dodge') {
+    if (this.slideT > 0) {
+      // Water ice slide: keep the cast momentum, damping out over the slide window.
+      this.slideT = Math.max(0, this.slideT - dt);
+      this.pvx = this.slideX;
+      this.pvz = this.slideZ;
+    } else if (p.action === 'dodge') {
       this.pvx = p.dodgeDirX * DASH.SPEED;
       this.pvz = p.dodgeDirZ * DASH.SPEED;
     } else {
@@ -941,7 +1084,7 @@ export class DuelMode {
       dashX: 0,
       dashZ: 0,
     };
-    if (move.kind === 'area') {
+    if (move.kind === 'area' && !move.attack) {
       const r = move.radius ?? 4;
       // Ground mark at the player's current spot (with a little aim error).
       const err = aimError(this.rng) * 2;
@@ -951,7 +1094,7 @@ export class DuelMode {
       this.areaMarker.scale.setScalar(r);
       this.areaMarker.visible = true;
       this.host.audio.duelArea();
-    } else if (move.kind === 'cast') {
+    } else if (move.kind === 'cast' && !move.attack) {
       this.host.audio.duelCast();
     } else if (move.kind === 'heavy') {
       this.host.audio.duelHeavy();
@@ -978,7 +1121,7 @@ export class DuelMode {
       if (isHeavy || move.kind === 'area') {
         unit.rig.setTelegraph(clamp(t / windup, 0, 1) * 0.85 + 0.15 * Math.sin(this.time * 24));
       }
-      if (move.kind === 'area') {
+      if (move.kind === 'area' && !move.attack) {
         const pulse = 0.5 + 0.35 * Math.sin(this.time * 16);
         this.areaMat.opacity = 0.45 + 0.3 * pulse;
         this.areaFillMat.opacity = 0.1 + 0.12 * pulse;
@@ -990,6 +1133,7 @@ export class DuelMode {
     if (!a.released) {
       a.released = true;
       unit.rig.setTelegraph(0);
+      if (move.attack) this.castMasterAttack(unit, move.attack);
       if (move.kind === 'combo') {
         // Combo hits are handled below at each hit time.
       } else if (move.kind === 'heavy') {
@@ -1001,9 +1145,9 @@ export class DuelMode {
         );
         this.host.audio.land();
         this.host.audio.bladeHit(false);
-      } else if (move.kind === 'cast') {
+      } else if (move.kind === 'cast' && !move.attack) {
         this.spawnProjectiles(unit, move);
-      } else if (move.kind === 'area') {
+      } else if (move.kind === 'area' && !move.attack) {
         this.detonateArea(unit, a);
       } else if (move.kind === 'closer') {
         const dx = this.player.x - f.x;
@@ -1103,12 +1247,24 @@ export class DuelMode {
   }
 
   private applyIncomingToPlayer(unit: MasterUnit, move: MasterMoveDef, fromX: number, fromZ: number): void {
+    this.resolvePlayerHit(unit, move.damage * unit.damageMul, !!move.heavy, fromX, fromZ);
+  }
+
+  /** Resolve one incoming hit on the player (melee, generic projectile, area or elemental attack). */
+  private resolvePlayerHit(
+    unit: MasterUnit | null,
+    damage: number,
+    heavy: boolean,
+    fromX: number,
+    fromZ: number,
+    element?: AttackElement,
+  ): void {
     const p = this.player;
-    const f = unit.fighter;
-    const damage = move.damage * unit.damageMul;
-    const kind = move.heavy ? 'heavy' : 'light';
+    if (p.dead) return;
+    const kind = heavy ? 'heavy' : 'light';
     const res = resolveIncoming(p, { damage, kind, fromX, fromZ });
     const hitPoint = this.tmpA.set(p.x, walkHeight(p.x, p.z) + p.y + 1.2, p.z);
+    const color = element ? ELEMENT_COLORS[element] : heavy ? ARENA_COLORS.heavy : ARENA_COLORS.water;
     if (res.outcome === 'dodged') {
       this.host.notice('DODGE', false, 0.7);
       return;
@@ -1119,13 +1275,16 @@ export class DuelMode {
       this.host.effects.impact(hitPoint, ARENA_COLORS.parry, true);
       this.host.shake(0.12);
       this.host.notice('PARRY', true, 0.9);
-      const broke = addPosture(f, res.parryPosture);
-      if (broke) {
-        this.cancelAttack(unit, true);
-        unit.rig.setTelegraph(0);
-        endGuard(f);
-        this.host.audio.duelPosture();
-        this.host.notice('POSTURE BROKEN', true, 1.4);
+      const owner = unit ?? this.units.find((u) => !u.fighter.dead) ?? null;
+      if (owner) {
+        const broke = addPosture(owner.fighter, res.parryPosture);
+        if (broke) {
+          this.cancelAttack(owner, true);
+          owner.rig.setTelegraph(0);
+          endGuard(owner.fighter);
+          this.host.audio.duelPosture();
+          this.host.notice('POSTURE BROKEN', true, 1.4);
+        }
       }
       return;
     }
@@ -1138,7 +1297,7 @@ export class DuelMode {
     }
     if (res.outcome === 'guard-broken') {
       this.host.audio.duelPosture();
-      this.host.effects.impact(hitPoint, ARENA_COLORS.heavy, true);
+      this.host.effects.impact(hitPoint, color, true);
       this.host.notice('GUARD BROKEN', true, 1.2);
       this.host.onPlayerHurt(res.damage);
       this.host.shake(0.24);
@@ -1146,11 +1305,21 @@ export class DuelMode {
     }
     if (res.outcome === 'hit') {
       this.host.audio.hurt();
-      this.host.effects.impact(hitPoint, move.heavy ? ARENA_COLORS.heavy : ARENA_COLORS.water, !!move.heavy);
+      this.host.effects.impact(hitPoint, color, heavy);
       this.host.onPlayerHurt(res.damage);
-      this.host.shake(move.heavy ? 0.34 : 0.16);
+      this.host.shake(heavy ? 0.34 : 0.16);
+      if (element) this.applyElementStatus(element, p.status);
       if (p.dead) this.deathT = 0;
     }
+  }
+
+  /** Apply the duel's elemental status/combo rules to a fighter hit by an attack. */
+  private applyElementStatus(element: AttackElement, status: StatusState): void {
+    const res = applyCast(element, status, this.field);
+    if (res.combo === 'freeze') this.host.notice('FROZEN', false, 0.9);
+    else if (res.combo === 'slow') this.host.notice('SLOWED', false, 0.9);
+    else if (res.combo === 'steam') this.host.notice('STEAM', false, 0.9);
+    else if (res.combo === 'fire-grow') this.host.notice('FIRE GROWN', true, 0.9);
   }
 
   private spawnProjectiles(unit: MasterUnit, move: MasterMoveDef): void {
@@ -1319,6 +1488,227 @@ export class DuelMode {
         const C = DUEL_ARENA;
         resetFighter(d.fighter, C.x - 4.5, C.z + 1.5, Math.PI * 0.5);
       }
+    }
+  }
+
+  // ------------------------------------------------------------------ elemental attacks
+
+  /** Per-frame duel timers: field effects, player cooldowns, hold charge, attack runtime. */
+  private stepDuelTimers(dt: number): void {
+    stepField(this.field, dt);
+    for (const k of Object.keys(this.playerCds)) this.playerCds[k] = Math.max(0, (this.playerCds[k] ?? 0) - dt);
+    if (this.holdingC) this.holdC = Math.min(1.5, this.holdC + dt);
+    this.attacks.update(dt, this.host.camera);
+  }
+
+  /** Player cast from the active element's attack set (light / heavy / move). */
+  private tryPlayerCast(element: AttackElement, slot: DuelAttackSlot): boolean {
+    const p = this.player;
+    const def = duelAttack(element, slot);
+    if (!def) return false;
+    const key = `${element}:${slot}`;
+    if ((this.playerCds[key] ?? 0) > 0) {
+      this.host.audio.emptyClick();
+      this.host.notice('COOLDOWN', false, 0.6);
+      return false;
+    }
+    if (!startAttackCast(p, element, slot, def.energy, def.castTime)) {
+      this.host.audio.emptyClick();
+      if (p.energy < def.energy) this.host.notice('NO ENERGY', false, 0.7);
+      return false;
+    }
+    this.playerCds[key] = def.cooldown;
+    this.host.audio.elementCast(element, slot);
+    const cast = this.playerCastContext(def);
+    this.attacks.cast(cast);
+    if (def.shape === 'slide') {
+      this.slideT = def.duration;
+      this.slideX = cast.dirX * def.speed;
+      this.slideZ = cast.dirZ * def.speed;
+    }
+    return true;
+  }
+
+  /** World cast context for the player: toward the lock target, else the facing direction. */
+  private playerCastContext(def: DuelAttackDef): AttackCast {
+    const p = this.player;
+    const lock = this.findLockTarget();
+    let dirX = -Math.sin(p.yaw);
+    let dirZ = -Math.cos(p.yaw);
+    let aimDist = Math.min(def.range, 10);
+    if (lock) {
+      const dx = lock.x - p.x;
+      const dz = lock.z - p.z;
+      const d = Math.hypot(dx, dz) || 1;
+      dirX = dx / d;
+      dirZ = dz / d;
+      aimDist = d;
+    }
+    aimDist = Math.min(aimDist, def.range);
+    if (def.shape === 'sun' || def.shape === 'spikes') {
+      aimDist = Math.min(aimDist, this.arenaReach(p.x, p.z, dirX, dirZ, def.range));
+    }
+    return {
+      ownerId: p.id,
+      side: 'player',
+      element: def.element,
+      slot: def.slot,
+      x: p.x,
+      z: p.z,
+      yaw: p.yaw,
+      dirX,
+      dirZ,
+      aimDist,
+      damageMul: 1,
+      height: p.height,
+    };
+  }
+
+  /** World cast context for a master: aimed at the player with the brain's aim error. */
+  private masterCastContext(unit: MasterUnit, def: DuelAttackDef): AttackCast {
+    const f = unit.fighter;
+    const p = this.player;
+    const dx = p.x - f.x;
+    const dz = p.z - f.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const err = aimError(this.rng);
+    const cs = Math.cos(err);
+    const sn = Math.sin(err);
+    const dirX = (dx / d) * cs - (dz / d) * sn;
+    const dirZ = (dx / d) * sn + (dz / d) * cs;
+    const aimDist = Math.min(d, this.arenaReach(f.x, f.z, dirX, dirZ, def.range));
+    return {
+      ownerId: f.id,
+      side: 'master',
+      element: def.element,
+      slot: def.slot,
+      x: f.x,
+      z: f.z,
+      yaw: f.yaw,
+      dirX,
+      dirZ,
+      aimDist,
+      damageMul: unit.damageMul,
+      height: f.height,
+    };
+  }
+
+  private castMasterAttack(unit: MasterUnit, ref: NonNullable<MasterMoveDef['attack']>): void {
+    const def = duelAttack(ref.element, ref.slot);
+    if (!def) return;
+    this.host.audio.elementCast(def.element, def.slot);
+    this.attacks.cast(this.masterCastContext(unit, def));
+  }
+
+  /** Distance to the arena edge along a unit direction (keeps aim points inside the ring). */
+  private arenaReach(x: number, z: number, dirX: number, dirZ: number, max: number): number {
+    const C = DUEL_ARENA;
+    const ox = x - C.x;
+    const oz = z - C.z;
+    const b = ox * dirX + oz * dirZ;
+    const c = ox * ox + oz * oz - (C.radius - 0.4) ** 2;
+    const disc = b * b - c;
+    if (disc <= 0) return max;
+    return Math.max(0.5, Math.min(max, -b + Math.sqrt(disc)));
+  }
+
+  /** Living targets for an attack owner: the player hits masters + dummy, a master hits the player. */
+  private attackTargets(ownerId: string): AttackTarget[] {
+    const out: AttackTarget[] = [];
+    if (ownerId === 'player') {
+      for (const u of this.units) {
+        if (u.fighter.dead) continue;
+        out.push({ id: u.fighter.id, x: u.fighter.x, z: u.fighter.z, radius: u.fighter.radius, height: u.fighter.height });
+      }
+      if (!this.dummy.fighter.dead) {
+        const d = this.dummy.fighter;
+        out.push({ id: d.id, x: d.x, z: d.z, radius: d.radius, height: d.height });
+      }
+    } else if (!this.player.dead) {
+      const p = this.player;
+      out.push({ id: p.id, x: p.x, z: p.z, radius: p.radius, height: p.height });
+    }
+    return out;
+  }
+
+  private targetFighter(id: string): Fighter | null {
+    if (id === 'player') return this.player;
+    if (id === 'dummy') return this.dummy.fighter;
+    return this.units.find((u) => u.fighter.id === id)?.fighter ?? null;
+  }
+
+  /** One target hit by an attack: masters hit the player via the parry/guard rules, the player damages them. */
+  private onAttackHit(
+    cast: AttackCast,
+    def: DuelAttackDef,
+    target: AttackTarget,
+    damage: number,
+    pushX: number,
+    pushZ: number,
+  ): void {
+    if (cast.side === 'master') {
+      const unit = this.units.find((u) => u.fighter.id === cast.ownerId) ?? null;
+      this.resolvePlayerHit(unit, damage, def.heavy, cast.x, cast.z, def.element);
+      return;
+    }
+    if (cast.side !== 'player') return;
+    const f = this.targetFighter(target.id);
+    if (!f || f.dead) return;
+    const applied = applyDamage(f, damage);
+    addPosture(f, def.heavy ? 18 : 10);
+    this.applyElementStatus(def.element, f.status);
+    if (def.knockback > 0) this.knockTarget(f, pushX, pushZ, def.knockback * (def.heavy ? 0.11 : 0.07));
+    const gy = walkHeight(f.x, f.z);
+    const point = this.tmpA.set(f.x, gy + Math.min(1.6, f.height * 0.55), f.z);
+    this.host.effects.impact(point, ELEMENT_COLORS[def.element], def.heavy);
+    this.host.audio.bladeHit(def.heavy);
+    this.host.shake(def.heavy ? 0.2 : 0.08);
+    if (applied > 0) this.host.notice(`${def.name}  -${Math.round(applied)}`, false, 0.6);
+    if (f.id === 'dummy' && f.dead) {
+      this.dummy.respawnT = 2.5;
+    }
+    const unit = this.units.find((u) => u.fighter === f);
+    if (unit) {
+      unit.wasHurt = true;
+      unit.nextDecisionT = Math.min(unit.nextDecisionT, 0.25);
+      if (f.dead) this.onMasterDeath(unit);
+    }
+  }
+
+  /** Push a fighter along a unit direction (direct nudge for masters, impulse for the player). */
+  private knockTarget(f: Fighter, pushX: number, pushZ: number, amount: number): void {
+    if (amount <= 0) return;
+    const len = Math.hypot(pushX, pushZ);
+    if (len < 1e-6) return;
+    const nx = pushX / len;
+    const nz = pushZ / len;
+    if (f.id === 'player') {
+      this.pvx += nx * amount * 9;
+      this.pvz += nz * amount * 9;
+      return;
+    }
+    f.x += nx * amount;
+    f.z += nz * amount;
+    this.clampArena(f);
+  }
+
+  /** Delayed cue from the attack runtime (explosions, columns, shatters) for audio and shake. */
+  private onAttackCue(cue: AttackCue, cast: AttackCast, def: DuelAttackDef, x: number, z: number): void {
+    const color = ELEMENT_COLORS[def.element];
+    if (cue === 'sun-blast') {
+      this.host.audio.elementImpact(def.element);
+      this.host.effects.shockwave(this.tmpA.set(x, walkHeight(x, z), z), color, def.radius * 1.6);
+      this.host.shake(0.3);
+      if (cast.side === 'player') this.host.notice(def.name, true, 0.7);
+    } else if (cue === 'sun-column' || cue === 'orb-blast' || cue === 'spikes') {
+      this.host.audio.elementImpact(def.element);
+      this.host.shake(def.heavy ? 0.22 : 0.12);
+      if (cast.side === 'player' && def.heavy) this.host.notice(def.name, true, 0.7);
+    } else if (cue === 'ring-shatter' || cue === 'rock-impact') {
+      this.host.audio.elementImpact(def.element);
+      this.host.shake(0.07);
+    } else if (cue === 'slide') {
+      this.host.audio.dash();
     }
   }
 
